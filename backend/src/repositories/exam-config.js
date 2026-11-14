@@ -324,6 +324,12 @@ export async function configDeletionImpact(prisma, configId) {
   if (!config || !isAddressable(config)) throw notFound('exam_config', configId);
   const active = await activeConfigId(prisma);
   const { blockers, impact } = await deletionState(prisma, config, { activeConfigId: active });
+  // `deletable` is advisory, so it also answers the post-mutation question: would removing this row promote another
+  // config to the resolver's pick? That is what the DELETE's final invariant refuses.
+  const promotesReplacement = active !== configId && (await activeConfigId(prisma, [configId])) !== active;
+  if (promotesReplacement) {
+    blockers.push({ reason: 'is_active_default', message: 'Menghapus konfigurasi ini akan mengganti acuan aktif tryout ke konfigurasi lain; tetapkan penggantinya lebih dulu.' });
+  }
   return { configId, deletable: blockers.length === 0, blockers, impact };
 }
 
@@ -332,14 +338,17 @@ export async function configDeletionImpact(prisma, configId) {
  * (CPNS, seed, verified or provisional; `official_verified` first, then newest version). The order is expressed in
  * SQL because `state` sorts by name, not by the precedence the resolver applies.
  * @param {import('../generated/prisma/client.ts').PrismaClient | object} client a Prisma client or transaction client
+ * @param {string[]} [excluding] ids to answer for as if they were already gone (the deletion-impact preview)
  * @returns {Promise<string | null>}
  */
-async function activeConfigId(client) {
+async function activeConfigId(client, excluding = []) {
   const [row] = await client.$queryRawUnsafe(
     `SELECT "id" FROM "exam_config"
       WHERE "pathway" = 'CPNS' AND "dataProvenance" = 'seed' AND "state" IN ('official_verified', 'provisional')
+        AND NOT ("id" = ANY($1::text[]))
       ORDER BY ("state" = 'official_verified') DESC, "configVersion" DESC, "id" ASC
       LIMIT 1`,
+    [excluding],
   );
   return row?.id ?? null;
 }
@@ -367,8 +376,9 @@ export async function deleteExamConfig(prisma, configId) {
     const config = await tx.examConfig.findUnique({ where: { id: configId } });
     if (!config || !isAddressable(config)) throw notFound('exam_config', configId);
 
-    const active = await activeConfigId(tx);
-    const { blockers } = await deletionState(tx, config, { activeConfigId: active });
+    // The config a new session binds before this delete; `is_active_default` refuses it up front.
+    const previousActive = await activeConfigId(tx);
+    const { blockers } = await deletionState(tx, config, { activeConfigId: previousActive });
     if (blockers.length > 0) {
       throw new AppError('CONFLICT', 'The configuration is in use and cannot be deleted.', {
         resource: 'exam_config',
@@ -377,6 +387,9 @@ export async function deleteExamConfig(prisma, configId) {
       });
     }
     await tx.examConfig.delete({ where: { id: configId } });
+    // Post-mutation invariants, not pre-checks: what matters is the state a resolver sees *after* this commits.
+    // Deleting the last usable config empties the set; deleting one the resolver would pick promotes the next row to
+    // the default. Neither is visible to the advisory checks above, and both roll the delete back (AUD-99 C2a, C6).
     const [remaining] = await tx.$queryRawUnsafe(
       `SELECT count(*)::int AS n FROM "exam_config"
         WHERE "pathway" = 'CPNS' AND "dataProvenance" = 'seed' AND "state" IN ('official_verified', 'provisional')`,
@@ -385,6 +398,12 @@ export async function deleteExamConfig(prisma, configId) {
       throw new AppError('CONFLICT', 'Deleting this configuration would leave no usable one.', {
         resource: 'exam_config',
         reason: 'last_usable_config',
+      });
+    }
+    if ((await activeConfigId(tx)) !== previousActive) {
+      throw new AppError('CONFLICT', 'Deleting this configuration would change the config new tryouts use.', {
+        resource: 'exam_config',
+        reason: 'is_active_default',
       });
     }
   }, { isolationLevel: 'ReadCommitted' });
