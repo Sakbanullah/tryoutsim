@@ -270,3 +270,122 @@ export async function approveConfig(prisma, configId, body, nowIso) {
   const { id: _id, acknowledgedWarningsJson: _json, ...wire } = approval;
   return { approval: { ...wire, acknowledgedWarnings: acknowledged }, config: toConfigSummary(config, loaded.thresholds) };
 }
+
+/** The reasons a config cannot be deleted (AUD-99), most decisive first. */
+export const DELETION_BLOCKERS = Object.freeze([
+  'in_use_by_session',
+  'has_approval_history',
+  'has_package_pins',
+  'is_active_default',
+]);
+
+/**
+ * Why this config cannot be deleted, with the counts the reader needs to understand each reason.
+ *
+ * Read-only and advisory: the `DELETE` route repeats every check inside its own transaction and never trusts this
+ * answer, so a blocker can appear between the two calls and the delete is still refused.
+ * @param {import('../generated/prisma/client.ts').PrismaClient} prisma
+ * @param {object} config `exam_config` row
+ * @param {{activeConfigId: string | null}} input the config the resolver currently binds
+ * @returns {Promise<{blockers: Array<{reason: string, count?: number, message: string}>, impact: {basisRefsRemoved: number, thresholdsRemoved: number}}>}
+ */
+async function deletionState(prisma, config, { activeConfigId }) {
+  const [sessions, approvals, pins, basisRefs, thresholds] = await Promise.all([
+    prisma.session.count({ where: { examConfigId: config.id } }),
+    prisma.provisionalApproval.count({ where: { configId: config.id } }),
+    prisma.packageVersion.count({ where: { examConfigId: config.id } }),
+    prisma.basisRef.count({ where: { examConfigId: config.id } }),
+    prisma.thresholds.count({ where: { examConfigId: config.id } }),
+  ]);
+  const blockers = [];
+  if (sessions > 0) {
+    blockers.push({ reason: 'in_use_by_session', count: sessions, message: `${sessions} sesi mereferensikan konfigurasi ini; riwayat sesi tidak boleh hilang.` });
+  }
+  if (approvals > 0) {
+    blockers.push({ reason: 'has_approval_history', count: approvals, message: `${approvals} persetujuan tercatat untuk konfigurasi ini; riwayat persetujuan bersifat tetap.` });
+  }
+  if (pins > 0) {
+    blockers.push({ reason: 'has_package_pins', count: pins, message: `${pins} versi paket menyematkan konfigurasi ini; paket akan kehilangan acuan aturannya.` });
+  }
+  if (activeConfigId === config.id) {
+    blockers.push({ reason: 'is_active_default', message: 'Konfigurasi ini sedang menjadi acuan aktif tryout; hapus hanya setelah konfigurasi lain menggantikannya.' });
+  }
+  return { blockers, impact: { basisRefsRemoved: basisRefs, thresholdsRemoved: thresholds } };
+}
+
+/**
+ * GET /exam-configs/:id/deletion-impact (API_ENDPOINTS §2, AUD-99).
+ * @param {import('../generated/prisma/client.ts').PrismaClient} prisma
+ * @param {string} configId
+ * @returns {Promise<{configId: string, deletable: boolean, blockers: object[], impact: object}>}
+ */
+export async function configDeletionImpact(prisma, configId) {
+  const config = await prisma.examConfig.findUnique({ where: { id: configId } });
+  if (!config || !isAddressable(config)) throw notFound('exam_config', configId);
+  const active = await activeConfigId(prisma);
+  const { blockers, impact } = await deletionState(prisma, config, { activeConfigId: active });
+  return { configId, deletable: blockers.length === 0, blockers, impact };
+}
+
+/**
+ * The config the resolver binds now — the same predicate and order as `repositories/session.js` `resolveConfig`
+ * (CPNS, seed, verified or provisional; `official_verified` first, then newest version). The order is expressed in
+ * SQL because `state` sorts by name, not by the precedence the resolver applies.
+ * @param {import('../generated/prisma/client.ts').PrismaClient | object} client a Prisma client or transaction client
+ * @returns {Promise<string | null>}
+ */
+async function activeConfigId(client) {
+  const [row] = await client.$queryRawUnsafe(
+    `SELECT "id" FROM "exam_config"
+      WHERE "pathway" = 'CPNS' AND "dataProvenance" = 'seed' AND "state" IN ('official_verified', 'provisional')
+      ORDER BY ("state" = 'official_verified') DESC, "configVersion" DESC, "id" ASC
+      LIMIT 1`,
+  );
+  return row?.id ?? null;
+}
+
+/**
+ * DELETE /exam-configs/:id (API_ENDPOINTS §2, AUD-99). A hard delete, allowed only for a config nothing depends on:
+ * no session, no approval history, no package pin, and not the config a new session would bind. `basis_ref` and
+ * `thresholds` go with it (their foreign keys cascade); approvals, sessions and pins are never touched.
+ *
+ * One transaction, `READ COMMITTED`, lock order global → per id (the same order every writer uses). Every blocker is
+ * re-checked here; the `deletion-impact` answer is never trusted. After the delete the usable set is re-counted: a
+ * delete that would leave none is rolled back and answered `409 last_usable_config`. That is a post-mutation
+ * invariant, not a pre-check — the other blockers already refuse a default or last config in practice.
+ * @param {import('../generated/prisma/client.ts').PrismaClient} prisma
+ * @param {string} configId
+ * @returns {Promise<void>} resolves on delete; throws `NOT_FOUND` or `CONFLICT` with `details.reason`
+ */
+export async function deleteExamConfig(prisma, configId) {
+  await prisma.$transaction(async (tx) => {
+    await tx.$queryRawUnsafe('SELECT pg_advisory_xact_lock(hashtext($1))::text', [RESOLVE_LOCK]);
+    await lockConfigId(tx, configId);
+    // `FOR UPDATE` after the advisory lock: the row cannot change under the checks below.
+    const [locked] = await tx.$queryRawUnsafe('SELECT id FROM "exam_config" WHERE id = $1 FOR UPDATE', configId);
+    if (locked === undefined) throw notFound('exam_config', configId);
+    const config = await tx.examConfig.findUnique({ where: { id: configId } });
+    if (!config || !isAddressable(config)) throw notFound('exam_config', configId);
+
+    const active = await activeConfigId(tx);
+    const { blockers } = await deletionState(tx, config, { activeConfigId: active });
+    if (blockers.length > 0) {
+      throw new AppError('CONFLICT', 'The configuration is in use and cannot be deleted.', {
+        resource: 'exam_config',
+        reason: blockers[0].reason,
+        blockers,
+      });
+    }
+    await tx.examConfig.delete({ where: { id: configId } });
+    const [remaining] = await tx.$queryRawUnsafe(
+      `SELECT count(*)::int AS n FROM "exam_config"
+        WHERE "pathway" = 'CPNS' AND "dataProvenance" = 'seed' AND "state" IN ('official_verified', 'provisional')`,
+    );
+    if (remaining.n === 0) {
+      throw new AppError('CONFLICT', 'Deleting this configuration would leave no usable one.', {
+        resource: 'exam_config',
+        reason: 'last_usable_config',
+      });
+    }
+  }, { isolationLevel: 'ReadCommitted' });
+}

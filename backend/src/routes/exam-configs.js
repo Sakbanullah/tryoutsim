@@ -7,7 +7,7 @@
  */
 
 import { parseBody } from '../domain/validate.js';
-import { approveConfig, createExamConfig, getExamConfig, listExamConfigs } from '../repositories/exam-config.js';
+import { approveConfig, configDeletionImpact, createExamConfig, deleteExamConfig, getExamConfig, listExamConfigs } from '../repositories/exam-config.js';
 
 /**
  * Register the exam-config routes.
@@ -37,5 +37,16 @@ export function registerExamConfigRoutes(router, { prisma, nowIso }) {
       { name: 'acknowledgedWarnings', required: true, kind: 'stringArray', itemMax: 100 },
     ]);
     return { data: await approveConfig(prisma, params.id, input, nowIso()) };
+  });
+
+  /** What deleting this config would remove, and why it may not be deleted (200, 404). Advisory only. */
+  router.add('GET', '/exam-configs/:id/deletion-impact', async ({ params }) => ({
+    data: await configDeletionImpact(prisma, params.id),
+  }));
+
+  /** Hard-delete a config nothing depends on (204, 404, 409 with `details.reason`). */
+  router.add('DELETE', '/exam-configs/:id', async ({ params }) => {
+    await deleteExamConfig(prisma, params.id);
+    return { status: 204, data: null };
   });
 }
