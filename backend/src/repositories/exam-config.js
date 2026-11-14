@@ -1,16 +1,18 @@
 /**
- * Exam-config aggregate: management list, detail and approval (API_ENDPOINTS §2, API_SPECIFICATION §7.2,
+ * Exam-config aggregate: management list, detail, create and approval (API_ENDPOINTS §2, API_SPECIFICATION §7.2,
  * CPNS_2026_REGULATIONS §4.1–§4.4).
  *
  * Only `pathway: 'CPNS'` rows with `dataProvenance: 'seed'` are addressable: a retained `legacy` row is evidence only
  * and is never returned by a selectable route (AGENTS.md constraint 2). Approval appends one row and changes nothing
- * on the config itself (§4.3).
+ * on the config itself (§4.3). Creating a config changes the usable-config set, so it takes the global resolution
+ * lock before its first read and holds it through its write (AUD-99).
  */
 
 import { randomUUID } from 'node:crypto';
-import { AppError, conflict, notFound } from '../errors.js';
+import { AppError, conflict, notFound, validationError } from '../errors.js';
 import { currentApproval } from '../domain/approval.js';
-import { toConfigSummary, toExamConfig } from '../domain/exam-config.js';
+import { acknowledgementsFor, toConfigSummary, toExamConfig } from '../domain/exam-config.js';
+import { nextConfigVersion, parseCreateConfig, RESOLVE_LOCK } from '../domain/exam-config-create.js';
 import { LOCAL_USER } from './session.js';
 
 /** Newest approval first; `id` breaks ties (two rows can share a timestamp within one millisecond). */
@@ -26,29 +28,45 @@ function isAddressable(config) {
 }
 
 /**
- * The approval with the highest `approvedByUserAt` (CPNS_2026_REGULATIONS §4.3: "the newest is current").
- * @param {object[]} rows `provisional_approval` rows, newest first
- * @returns {object | null}
+ * The acknowledgements the §7.2 request must carry — the fixed `UNV-` list of `domain/exam-config.js`
+ * `acknowledgementsFor`, read off the config's state. Free text is never scanned.
+ * @param {object} config `exam_config` row
+ * @returns {Array<{id: string, text: string}>}
  */
-export function newestApproval(rows) {
-  return rows.length === 0 ? null : currentApproval({ configId: rows[0].configId, configVersion: rows[0].configVersion }, rows);
+export function outstandingWarnings(config) {
+  return acknowledgementsFor(config);
 }
 
 /**
- * Which of the config's carried `UNV-*` ids the §7.2 request must acknowledge. No stored column lists them (open
- * question recorded in the task report), so the set is derived from the config's own strings: `notice` and each
- * `basis_ref.title` are scanned for `UNV-…` tokens. Nothing is ever inferred beyond what those strings say.
- * @param {object} config
- * @param {object[]} basisRefs
- * @returns {string[]} distinct ids, in first-appearance order
+ * Check the client's acknowledgements against the set the config requires right now: every required id exactly
+ * once, no unknown id, no duplicate (duplicates are already refused by the parser, this guards direct callers).
+ * @param {unknown} acknowledged the request's `acknowledgedWarnings`
+ * @param {Array<{id: string}>} required `outstandingWarnings(config)`
+ * @returns {Array<{path: string, message: string, rule: string}>} empty when the sets are equal
  */
-export function outstandingWarnings(config, basisRefs) {
-  const text = [config.notice, ...basisRefs.map((row) => row.title)].join('\n');
-  return [...new Set(text.match(/\bUNV-[A-Za-z0-9_-]*[A-Za-z0-9]\b/g) ?? [])];
+function acknowledgementFailures(acknowledged, required) {
+  if (!Array.isArray(acknowledged) || !acknowledged.every((id) => typeof id === 'string')) {
+    return [{ path: 'acknowledgedWarnings', message: 'acknowledgedWarnings must be an array of strings.', rule: 'acknowledgement_exact_set' }];
+  }
+  const wanted = required.map((warning) => warning.id);
+  const given = new Set(acknowledged);
+  const fields = [];
+  const missing = wanted.filter((id) => !given.has(id));
+  const extra = [...given].filter((id) => !wanted.includes(id));
+  if (missing.length > 0) {
+    fields.push({ path: 'acknowledgedWarnings', message: `Every outstanding warning must be acknowledged: ${missing.join(', ')}.`, rule: 'acknowledgement_exact_set' });
+  }
+  if (extra.length > 0) {
+    fields.push({ path: 'acknowledgedWarnings', message: `Not an outstanding warning: ${extra.join(', ')}.`, rule: 'acknowledgement_exact_set' });
+  }
+  if (acknowledged.length !== given.size) {
+    fields.push({ path: 'acknowledgedWarnings', message: 'An acknowledgement may be listed only once.', rule: 'acknowledgement_exact_set' });
+  }
+  return fields;
 }
 
 /**
- * Every approval for a config version.
+ * Every approval for a config, newest first.
  * @param {import('../generated/prisma/client.ts').PrismaClient} prisma
  * @param {string} configId
  * @returns {Promise<object[]>}
@@ -88,22 +106,114 @@ export async function listExamConfigs(prisma) {
 }
 
 /**
- * One config with its basis, thresholds and newest approval, or `NOT_FOUND` (a `legacy` row is not addressable).
+ * One config with its basis, thresholds and current approval, or `NOT_FOUND` (a `legacy` row is not addressable).
+ *
+ * The approval is the one binding *this* `(configId, configVersion)` pair (AUD-98). An approval recorded for an
+ * earlier version of the same id never applies to a later version — that was the version-blind defect.
  * @param {import('../generated/prisma/client.ts').PrismaClient} prisma
  * @param {string} configId
- * @returns {Promise<object>} `toExamConfig` plus `config` (the raw row, for internal callers)
+ * @returns {Promise<{config: object, basisRefs: object[], thresholds: object | null, approval: object | null}>}
  */
 async function loadConfig(prisma, configId) {
   const config = await prisma.examConfig.findUnique({ where: { id: configId } });
   if (!config || !isAddressable(config)) throw notFound('exam_config', configId);
+  // `basis_ref.id` is `<configId>:<number>` and would sort against the request order, so the order comes from
+  // `accessedAt` (one creation instant per request) with the id only breaking ties between fixtures.
   const [basisRefs, thresholds, approvals] = await Promise.all([
-    prisma.basisRef.findMany({ where: { examConfigId: configId }, orderBy: { id: 'asc' } }),
+    prisma.basisRef.findMany({ where: { examConfigId: configId }, orderBy: [{ accessedAt: 'asc' }, { id: 'asc' }] }),
     prisma.thresholds.findUnique({ where: { examConfigId: configId } }),
     approvalsFor(prisma, configId),
   ]);
-  return { config, basisRefs, thresholds, approval: newestApproval(approvals) };
+  const approval = currentApproval({ configId: config.id, configVersion: config.configVersion }, approvals);
+  return { config, basisRefs, thresholds, approval };
 }
 
+/**
+ * POST /exam-configs (API_ENDPOINTS §2, FR-E5). One transaction under the resolution lock, then the id's own lock
+ * (AUD-99 lock order: global → per id). The three inserts either all happen or none does, and no resolver can
+ * observe a half-written config.
+ *
+ * `exam_config` is keyed by `id` alone (one row per config), so `configVersion` is the row's own version, taken one
+ * above any version an approval already recorded for that id — a version that carries an approval is never reused.
+ * @param {import('../generated/prisma/client.ts').PrismaClient} prisma
+ * @param {unknown} body the raw request body
+ * @param {string} nowIso server clock, recorded as each basis ref's `accessedAt`
+ * @returns {Promise<object>} the created config, as `GET /exam-configs/:id` returns it
+ */
+export async function createExamConfig(prisma, body, nowIso) {
+  /** @type {string} */
+  let createdId;
+  try {
+    await prisma.$transaction(async (tx) => {
+      // `pg_advisory_xact_lock` returns `void`, which the Prisma adapter cannot deserialize; cast to text.
+      await tx.$queryRawUnsafe('SELECT pg_advisory_xact_lock(hashtext($1))::text', [RESOLVE_LOCK]);
+      const requested = typeof body === 'object' && body !== null ? body.id : undefined;
+      if (typeof requested === 'string') await lockConfigId(tx, requested);
+      // Read under the locks: whether this id is taken, and the highest version an approval already claims for it.
+      const taken = typeof requested === 'string' ? await tx.examConfig.findUnique({ where: { id: requested } }) : null;
+      const approvalOfId = typeof requested === 'string'
+        ? await tx.provisionalApproval.aggregate({ where: { configId: requested }, _max: { configVersion: true } })
+        : null;
+      const draft = parseCreateConfig(body, { takenIds: taken === null ? [] : [requested] });
+      createdId = draft.config.id;
+      const configVersion = nextConfigVersion(null, approvalOfId?._max.configVersion);
+      await tx.examConfig.create({ data: { ...draft.config, configVersion } });
+      await tx.basisRef.createMany({
+        data: draft.basisRefs.map((ref) => ({
+          // `<configId>:<number>` keeps two instruments sharing a number addressable, and the order stable.
+          id: `${createdId}:${ref.number}`,
+          examConfigId: createdId,
+          tier: ref.tier,
+          pathway: 'CPNS',
+          title: ref.document,
+          source: ref.scope,
+          url: ref.sourceUrl,
+          accessedAt: nowIso,
+        })),
+      });
+      if (draft.thresholds !== null) {
+        await tx.thresholds.create({ data: { examConfigId: createdId, ...toThresholdRow(draft.thresholds, draft.basisRefs) } });
+      }
+    }, { isolationLevel: 'ReadCommitted' });
+  } catch (error) {
+    if (error instanceof AppError) throw error;
+    // The id check above runs under the per-id lock, so a unique violation here is a basis ref id already used.
+    if (/** @type {any} */ (error)?.code === 'P2002') {
+      throw validationError([{ path: 'basisRefs', message: 'Two basis refs share a number; each is stored once per config.', rule: 'unique_items' }]);
+    }
+    throw error;
+  }
+  return getExamConfig(prisma, /** @type {string} */ (createdId));
+}
+
+/**
+ * Take the per-id lock, after the global one (AUD-99 lock order: global → per id).
+ * @param {{$queryRawUnsafe: (sql: string, ...params: unknown[]) => Promise<unknown>}} tx
+ * @param {string} configId
+ * @returns {Promise<void>}
+ */
+async function lockConfigId(tx, configId) {
+  await tx.$queryRawUnsafe('SELECT pg_advisory_xact_lock(hashtext($1))::text', [`exam_config:${configId}`]);
+}
+
+/**
+ * The `thresholds` columns for a threshold set: the mode's values, everything else explicitly `null` (the table's
+ * `thresholds_values_check` requires exactly that), and the evidence the threshold cites — the first basis ref the
+ * create request carried, the tier and pathway PF-09/PF-10 read.
+ * @param {{mode: string} & Record<string, number>} thresholds
+ * @param {Array<{number: string, tier: string}>} basisRefs
+ * @returns {{mode: string, twk: number | null, tiu: number | null, tkp: number | null, total: number | null, sourceJson: string}}
+ */
+function toThresholdRow(thresholds, basisRefs) {
+  return {
+    mode: thresholds.mode,
+    twk: thresholds.TWK ?? null,
+    tiu: thresholds.TIU ?? null,
+    tkp: thresholds.TKP ?? null,
+    total: thresholds.total ?? null,
+    sourceJson: JSON.stringify({ number: basisRefs[0]?.number ?? null, tier: basisRefs[0]?.tier ?? null, pathway: 'CPNS' }),
+  };
+}
 /**
  * GET /exam-configs/:id (API_ENDPOINTS §2).
  * @param {import('../generated/prisma/client.ts').PrismaClient} prisma
@@ -130,11 +240,8 @@ export async function approveConfig(prisma, configId, body, nowIso) {
   const fields = [];
   if (body.configId !== configId) fields.push({ path: 'configId', message: 'configId must equal the path id.', rule: 'matches_path' });
   const acknowledged = /** @type {string[]} */ (body.acknowledgedWarnings);
-  const outstanding = outstandingWarnings(config, loaded.basisRefs);
-  const missing = outstanding.filter((id) => !acknowledged.includes(id));
-  if (missing.length > 0) {
-    fields.push({ path: 'acknowledgedWarnings', message: `Every outstanding warning must be acknowledged: ${missing.join(', ')}.`, rule: 'acknowledge_all' });
-  }
+  // Recomputed here from the config read in this call, never taken from the client or from an earlier response.
+  fields.push(...acknowledgementFailures(acknowledged, outstandingWarnings(config)));
   if (fields.length > 0) throw new AppError('VALIDATION_FAILED', 'One or more fields are invalid.', { fields });
 
   if (config.state !== 'provisional') {

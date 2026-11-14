@@ -7,7 +7,7 @@
  */
 
 import { parseBody } from '../domain/validate.js';
-import { approveConfig, getExamConfig, listExamConfigs } from '../repositories/exam-config.js';
+import { approveConfig, createExamConfig, getExamConfig, listExamConfigs } from '../repositories/exam-config.js';
 
 /**
  * Register the exam-config routes.
@@ -17,6 +17,15 @@ import { approveConfig, getExamConfig, listExamConfigs } from '../repositories/e
 export function registerExamConfigRoutes(router, { prisma, nowIso }) {
   /** List CPNS configs with state and approval status (200). */
   router.add('GET', '/exam-configs', async () => ({ data: await listExamConfigs(prisma) }));
+
+  /**
+   * Create a temporary CPNS config from documented values (201, 400, 409 `id_exists`). The body is validated by
+   * `parseCreateConfig`, which owns the whole shape (it derives every server-owned field).
+   */
+  router.add('POST', '/exam-configs', async ({ body }) => ({
+    status: 201,
+    data: await createExamConfig(prisma, body, nowIso()),
+  }));
 
   /** One config with basis, thresholds and verdict possibility (200, 404). */
   router.add('GET', '/exam-configs/:id', async ({ params }) => ({ data: await getExamConfig(prisma, params.id) }));

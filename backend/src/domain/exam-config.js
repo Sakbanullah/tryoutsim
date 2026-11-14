@@ -26,14 +26,15 @@ export function toThresholdSet(row) {
 
 /**
  * A `basis_ref` row as the `BasisRef` of CPNS_2026_REGULATIONS §4.1. `scope` is the row's title (DATABASE_SCHEMA
- * §2 stores the basis's prose there).
+ * §2 stores the basis's prose there). The row id is `<configId>:<instrument number>` (a config can cite two
+ * instruments that share a number), so the number is the part after the last colon.
  * @param {object} row
  * @returns {object}
  */
 export function toBasisRef(row) {
   return {
     document: row.title,
-    number: row.id,
+    number: String(row.id).slice(String(row.id).lastIndexOf(':') + 1),
     tier: row.tier,
     pathway: row.pathway,
     scope: row.source,
