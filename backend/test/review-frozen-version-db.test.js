@@ -10,10 +10,13 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { connect } from '../src/db/client.js';
 import { loadConfig } from '../src/config.js';
+import { ACKNOWLEDGEMENT_WARNINGS } from '../src/domain/exam-config.js';
 import { approveConfig } from '../src/repositories/exam-config.js';
 import { createSession, loadReview, submitSession } from '../src/repositories/session.js';
 
 const SKIP = !process.env.DATABASE_URL_APP && 'DATABASE_URL_APP is not set';
+/** The fixed acknowledgement set a provisional config requires (AUD-98); a partial set is refused (UPD-1). */
+const ACKS = ACKNOWLEDGEMENT_WARNINGS.map((w) => w.id);
 
 /** Connect as the app role, or `null` with the reason. */
 async function database() {
@@ -125,7 +128,7 @@ test('BUG-011: loadReview reports the frozen content version from the real snaps
   const snapshot = await prisma.sessionSnapshot.findUnique({ where: { sessionId: session.id } });
   assert.equal(JSON.parse(snapshot.questionsJson)[0].questionVersion, 2);
 
-  await approveConfig(prisma, `cfg-${tag}`, { configId: `cfg-${tag}`, acknowledgedWarnings: ['UNV-01'] }, new Date(now + 2000).toISOString());
+  await approveConfig(prisma, `cfg-${tag}`, { configId: `cfg-${tag}`, acknowledgedWarnings: ACKS }, new Date(now + 2000).toISOString());
   await submitSession(prisma, session.id, null, now + 3000, new Date(now + 3000).toISOString());
 
   const ids = [`q-${tag}-0`, `q-${tag}-1`];
