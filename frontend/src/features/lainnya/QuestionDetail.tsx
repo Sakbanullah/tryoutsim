@@ -5,7 +5,7 @@ import type { Question } from '../../types/contracts'
 import { OutcomeView } from '../../shell/OutcomeView'
 import { useApi } from '../shared/useApi'
 import { Badge, Button, Dialog, Field, Notice, Panel, controlClass } from '../../ui/ui'
-import { LifecycleBadge, ProvenanceBadge, lifecycleLabel } from '../shared/badges'
+import { LifecycleBadge, lifecycleLabel } from '../shared/badges'
 import { labelOf } from '../shared/taxonomy'
 import { formatDate, testName } from '../shared/format'
 import { BackLink } from '../../shell/Layout'
@@ -24,12 +24,12 @@ export default function QuestionDetail() {
   const question = useApi<Question>(() => api.question(id), [id])
   return (
     <OutcomeView state={question.state} retry={question.retry}>
-      {(q) => <DetailBody q={q} onChanged={question.setData} />}
+      {(q) => <DetailBody key={q.id} q={q} onChanged={question.setData} />}
     </OutcomeView>
   )
 }
 
-type Action = 'accept' | 'reject' | 'activate' | 'archive' | 'quarantine'
+type Action = 'activate' | 'archive' | 'quarantine'
 
 function DetailBody({ q, onChanged }: { q: Question; onChanged: (q: Question) => void }) {
   const [busy, setBusy] = useState(false)
@@ -42,15 +42,11 @@ function DetailBody({ q, onChanged }: { q: Question; onChanged: (q: Question) =>
     setBusy(true)
     setError(null)
     const res =
-      action === 'accept'
-        ? await api.acceptQuestion(q.id, { decision: 'accepted' })
-        : action === 'reject'
-          ? await api.acceptQuestion(q.id, { decision: 'rejected' })
-          : action === 'activate'
-            ? await api.activateQuestion(q.id)
-            : action === 'archive'
-              ? await api.archiveQuestion(q.id)
-              : await api.quarantineQuestion(q.id, extra ?? '')
+      action === 'activate'
+        ? await api.activateQuestion(q.id)
+        : action === 'archive'
+          ? await api.archiveQuestion(q.id)
+          : await api.quarantineQuestion(q.id, extra ?? '')
     setBusy(false)
     if (res.ok) {
       onChanged(res.data)
@@ -65,8 +61,8 @@ function DetailBody({ q, onChanged }: { q: Question; onChanged: (q: Question) =>
   }
 
   const can = {
-    accept: q.lifecycle === 'draft' || q.lifecycle === 'ai_validated' || q.lifecycle === 'quarantined',
-    activate: q.lifecycle === 'human_reviewed',
+    // Legacy rows only (QUESTION_SPECIFICATION §3.3): activation re-validates the stored content.
+    activate: ['draft', 'ai_validated', 'human_reviewed', 'quarantined'].includes(q.lifecycle),
     archive:
       q.lifecycle === 'draft' ||
       q.lifecycle === 'ai_validated' ||
@@ -84,7 +80,6 @@ function DetailBody({ q, onChanged }: { q: Question; onChanged: (q: Question) =>
         actions={
           <>
             <LifecycleBadge lifecycle={q.lifecycle} />
-            <ProvenanceBadge provenance={q.provenance} />
           </>
         }
       />
@@ -99,7 +94,13 @@ function DetailBody({ q, onChanged }: { q: Question; onChanged: (q: Question) =>
                 {{ easy: 'Mudah', medium: 'Sedang', hard: 'Sulit' }[q.difficulty]}
               </Badge>
             </div>
-            <p className="mt-4 max-w-[68ch] font-display text-[19px] font-semibold leading-[1.55]">{q.stem}</p>
+            <p className="mt-4 max-w-[44ch] font-display text-reading-heading font-semibold leading-[1.55]">{q.stem}</p>
+            {q.stimulus ? (
+              // A stimulus (table, passage) frames the stem; without it the stem is the whole question.
+              <div className="mt-3 max-w-[60ch] whitespace-pre-line rounded-[12px] border border-border bg-surface-muted px-3.5 py-3 text-reading leading-relaxed">
+                {q.stimulus}
+              </div>
+            ) : null}
 
             <ol className="mt-4 space-y-2">
               {q.options.map((o) => {
@@ -117,7 +118,7 @@ function DetailBody({ q, onChanged }: { q: Question; onChanged: (q: Question) =>
                     <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-[8px] border border-border-strong bg-surface text-sm font-bold">
                       {o.key}
                     </span>
-                    <span className="flex-1 text-md leading-relaxed">{o.text}</span>
+                    <span className="flex-1 text-reading-lg leading-relaxed">{o.text}</span>
                     <span className="flex shrink-0 items-center gap-2 text-sm tabular-nums text-muted">
                       {keyed ? (
                         <Badge tone="success" icon={<IconCheck size={12} />}>
@@ -133,7 +134,7 @@ function DetailBody({ q, onChanged }: { q: Question; onChanged: (q: Question) =>
 
             <div className="mt-4 rounded-[14px] bg-surface-muted p-4">
               <p className="text-sm font-semibold text-muted">Penjelasan</p>
-              <p className="mt-1 text-md leading-relaxed">{q.explanation}</p>
+              <p className="mt-1 text-reading leading-relaxed">{q.explanation}</p>
             </div>
           </Panel>
 
@@ -150,29 +151,39 @@ function DetailBody({ q, onChanged }: { q: Question; onChanged: (q: Question) =>
                   {q.validation.result === 'pass' ? 'Lolos' : q.validation.result === 'fail' ? 'Gagal' : 'Perlu perhatian'}
                 </Badge>
               ) : null}
+              {q.validation && q.validation.contentHash !== q.contentHash ? (
+                <Badge tone="warning">Catatan ini untuk versi lama</Badge>
+              ) : null}
             </div>
             {q.validation ? (
               <>
                 <p className="mt-1 text-sm text-muted">
                   validator {q.validation.validatorVersion} · {formatDate(q.validation.validatedAt)}
                 </p>
-                <ul className="mt-3 grid gap-1.5 sm:grid-cols-2">
-                  {q.validation.checks.map((c) => (
-                    <li
-                      key={c.id}
-                      className="flex items-center justify-between gap-2 rounded-[10px] bg-surface-muted px-3 py-1.5 text-sm"
-                    >
-                      <span className="truncate">{c.id}</span>
-                      <span
-                        className={
-                          c.passed ? 'font-semibold text-success' : 'shrink-0 font-semibold text-danger'
-                        }
+                {q.validation.checks.length === 0 ? (
+                  <p className="mt-1 text-base text-muted">
+                    Catatan ini tidak menyertakan rincian pemeriksaan; hasil keseluruhannya{' '}
+                    {q.validation.result === 'pass' ? 'lolos' : 'tidak lolos'}.
+                  </p>
+                ) : (
+                  <ul className="mt-3 grid gap-1.5 sm:grid-cols-2">
+                    {q.validation.checks.map((c) => (
+                      <li
+                        key={c.id}
+                        className="flex items-center justify-between gap-2 rounded-[10px] bg-surface-muted px-3 py-1.5 text-sm"
                       >
-                        {c.passed ? 'lolos' : 'tidak lolos'}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
+                        <span className="truncate">{c.id}</span>
+                        <span
+                          className={
+                            c.passed ? 'font-semibold text-success' : 'shrink-0 font-semibold text-danger'
+                          }
+                        >
+                          {c.passed ? 'lolos' : 'tidak lolos'}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
               </>
             ) : (
               <p className="mt-1 text-base text-muted">Belum ada catatan validasi untuk soal ini.</p>
@@ -183,17 +194,25 @@ function DetailBody({ q, onChanged }: { q: Question; onChanged: (q: Question) =>
         <div className="space-y-5">
           <Panel className="p-5">
             <h2 className="text-lg">Riwayat tinjauan</h2>
-            <ul className="mt-2 space-y-2 text-base">
-              <li>
-                <span className="font-medium">{q.review.reviewer}</span> · {formatDate(q.review.reviewedAt)} ·{' '}
-                {q.review.decision === 'accepted'
-                  ? 'diterima'
-                  : q.review.decision === 'edited'
-                    ? 'disunting lalu diterima'
-                    : 'ditolak'}
-                {q.review.notes ? <span className="block text-sm text-muted">{q.review.notes}</span> : null}
-              </li>
-            </ul>
+            {/* A fresh draft has no review yet; that is a state to say plainly, never an empty box. */}
+            {q.review?.reviewedAt ? (
+              <ul className="mt-2 space-y-2 text-base">
+                <li>
+                  <span className="font-medium">{q.review.reviewer || 'Pengguna lokal'}</span> ·{' '}
+                  {formatDate(q.review.reviewedAt)} ·{' '}
+                  {q.review.decision === 'accepted'
+                    ? 'diterima'
+                    : q.review.decision === 'edited'
+                      ? 'disunting lalu diterima'
+                      : 'ditolak'}
+                  {q.review.notes ? <span className="block text-sm text-muted">{q.review.notes}</span> : null}
+                </li>
+              </ul>
+            ) : (
+              <p className="mt-2 text-base text-muted">
+                Belum ada tinjauan untuk soal ini.
+              </p>
+            )}
             <p className="mt-2 text-sm text-muted">Riwayat hanya ditambah, tidak pernah diubah.</p>
           </Panel>
 
@@ -204,33 +223,13 @@ function DetailBody({ q, onChanged }: { q: Question; onChanged: (q: Question) =>
             </p>
             <div className="mt-4 flex flex-wrap gap-2">
               <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => void run('accept')}
-                disabled={busy || !can.accept}
-                reason={can.accept ? undefined : `Tidak bisa diterima dari status ${lifecycleLabel(q.lifecycle)}.`}
-              >
-                Terima
-              </Button>
-              <Button
-                variant="quiet"
-                size="sm"
-                onClick={() => void run('reject')}
-                disabled={busy || !can.accept}
-                reason={can.accept ? undefined : 'Tidak bisa ditolak dari status ini.'}
-              >
-                Tolak
-              </Button>
-              <Button
                 size="sm"
                 onClick={() => void run('activate')}
                 disabled={busy || !can.activate}
                 reason={
                   !can.activate
-                    ? 'Tidak bisa diaktifkan sebelum diterima dan lolos validasi.'
-                    : q.validation?.result !== 'pass'
-                      ? 'Catatan validasi terakhir tidak lolos.'
-                      : undefined
+                    ? 'Soal aktif atau arsip tidak perlu diaktifkan.'
+                    : undefined
                 }
               >
                 <IconCheckCircle size={16} />

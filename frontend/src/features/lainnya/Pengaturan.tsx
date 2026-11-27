@@ -6,9 +6,10 @@ import { OutcomeView } from '../../shell/OutcomeView'
 import { useApi } from '../shared/useApi'
 import { actionMessage, useAction } from '../shared/useAction'
 import { formatDate } from '../shared/format'
-import { Badge, Button, Dialog, EmptyState, Field, Notice, Panel, controlClass } from '../../ui/ui'
+import { Badge, Button, Dialog, EmptyState, Field, Notice, Panel, buttonClass, controlClass } from '../../ui/ui'
 import { Block, PageHeader } from '../../ui/page'
 import { IconCheck, IconClock, IconRefresh } from '../../ui/icons'
+import { FONT_SCALE_LABEL, FONT_SCALES, DEFAULT_FONT_SCALE, useFontScale } from '../../state/fontScale'
 
 /**
  * Pengaturan (`/lainnya/pengaturan`) — PAGE_SPECIFICATIONS §18; rules in DEPLOYMENT_AND_BACKUP §2–§3.
@@ -38,6 +39,7 @@ export default function Pengaturan() {
 
       <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_400px] xl:items-start">
         <div className="space-y-6">
+          <TextSizeBlock />
           <OutcomeView state={settings.state} retry={settings.retry}>
             {(s) => <BackupForm settings={s} />}
           </OutcomeView>
@@ -320,5 +322,43 @@ function RestoreWizard({ open, onClose }: { open: boolean; onClose: () => void }
         </Notice>
       ) : null}
     </Dialog>
+  )
+}
+
+/* ── Reading text size ──────────────────────────────────────────────────────────────── */
+
+/**
+ * Ukuran teks bacaan (Settings). Three steps applied by one attribute on <html>; only reading text
+ * (stems, options, materials, explanations, results) scales — icons, navigation and controls do not.
+ * Applies and persists immediately: `useFontScale` writes on every change.
+ */
+function TextSizeBlock() {
+  const { scale, setScale, reset } = useFontScale()
+  const atMin = scale === DEFAULT_FONT_SCALE
+
+  return (
+    <Block
+      title="Ukuran teks"
+      hint="Berlaku untuk soal, pilihan jawaban, materi, dan pembahasan. Menu dan tombol tetap sama."
+    >
+      <Panel className="p-4">
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-wrap gap-2">
+            {FONT_SCALES.map((s) => (
+              <button key={s} type="button" aria-pressed={s === scale} onClick={() => setScale(s)} className={buttonClass(s === scale ? 'primary' : 'secondary', 'sm')}>
+                {FONT_SCALE_LABEL[s]}
+              </button>
+            ))}
+          </div>
+          <Button variant="secondary" size="sm" type="button" onClick={reset} disabled={atMin}>
+            Kembalikan ke ukuran normal
+          </Button>
+        </div>
+        <p className="mt-3 text-reading leading-relaxed text-muted">
+          Contoh teks soal: “Bacalah pernyataan berikut, lalu tentukan pilihan yang paling tepat.” Perubahan langsung
+          terlihat, termasuk saat tryout sedang terbuka.
+        </p>
+      </Panel>
+    </Block>
   )
 }

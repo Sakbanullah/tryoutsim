@@ -7,7 +7,7 @@ import { clockDisplay } from './sessionClock'
 import { useApi } from '../shared/useApi'
 import { useShell } from '../../state/shell'
 import { Badge, Button, Notice, Panel, cx } from '../../ui/ui'
-import { ProvenanceBadge } from '../shared/badges'
+
 import { difficultyLabel, testName } from '../shared/format'
 import { IconCheck, IconChevronLeft, IconChevronRight, IconFlag } from '../../ui/icons'
 
@@ -338,17 +338,16 @@ function RunnerBody({ detail, mode }: { detail: SessionDetail; mode: 'tryout' | 
               id="stem-heading"
               ref={headingRef}
               tabIndex={-1}
-              className="max-w-[64ch] font-display text-[19px] font-semibold leading-[1.55] tracking-[-0.01em] outline-none lg:text-[22px] lg:leading-[1.5]"
+              className="max-w-[42ch] font-display text-reading-heading font-semibold leading-[1.55] tracking-[-0.01em] outline-none"
             >
               {current.stem}
             </h1>
             <div className="mt-2 flex flex-wrap items-center gap-2">
-              <ProvenanceBadge provenance={{ kind: current.provenanceKind, sourceYear: current.sourceYear }} />
               {/* The author-assigned difficulty frozen with the session (QUESTION_SPECIFICATION §1.1). */}
               <Badge tone="neutral">{difficultyLabel(current.difficulty)}</Badge>
             </div>
 
-            <p className="mt-4 text-base leading-relaxed text-muted">
+            <p className="mt-4 text-reading leading-relaxed text-muted">
               {current.test === 'TKP'
                 ? 'Pilih sikap yang paling mencerminkan dirimu dalam situasi ini. Setiap pilihan punya bobotnya sendiri.'
                 : 'Pilih satu jawaban yang paling tepat.'}
@@ -499,7 +498,7 @@ function OptionRow({
       >
         {option.key}
       </span>
-      <span className="flex-1 pt-1 text-md leading-relaxed">{option.text}</span>
+      <span className="flex-1 pt-1 text-reading-lg leading-relaxed">{option.text}</span>
       {checked ? (
         <span className="mt-1 inline-flex items-center gap-1 text-sm font-semibold text-primary-ink">
           <IconCheck size={15} />

@@ -244,6 +244,49 @@
   }
 }
 
+/*
+ * Reading-text sizes (Settings → Ukuran teks). Each utility resolves to the `--text-reading-*` custom
+ * properties, so one attribute on <html> re-sizes every excerpt, stem, option, explanation and results
+ * body without touching icons, navigation or controls (which never carry these classes).
+ */
+@utility text-reading { font-size: var(--text-reading); }
+@utility text-reading-lg { font-size: var(--text-reading-lg); }
+@utility text-reading-heading { font-size: var(--text-reading-heading); }
+
+/* Steps of ~2px so a long stem still fits the panel; `normal` is the design system's current size. */
+:root {
+  --text-reading: 14px;
+  --text-reading-lg: 15px;
+  --text-reading-heading: 19px;
+}
+
+:root[data-text-scale='besar'] {
+  --text-reading: 16px;
+  --text-reading-lg: 17px;
+  --text-reading-heading: 22px;
+}
+
+:root[data-text-scale='sangat-besar'] {
+  --text-reading: 18px;
+  --text-reading-lg: 20px;
+  --text-reading-heading: 26px;
+}
+
+/* Desktop keeps its larger stem (the `lg:text-[22px]` it had); the step scales it with the rest. */
+@media (min-width: 64rem) {
+  :root {
+    --text-reading-heading: 22px;
+  }
+
+  :root[data-text-scale='besar'] {
+    --text-reading-heading: 26px;
+  }
+
+  :root[data-text-scale='sangat-besar'] {
+    --text-reading-heading: 30px;
+  }
+}
+
 @utility animate-rise {
   animation: rise 260ms cubic-bezier(0.22, 0.8, 0.3, 1) both;
 }

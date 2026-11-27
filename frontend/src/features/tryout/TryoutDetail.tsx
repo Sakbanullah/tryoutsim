@@ -130,7 +130,7 @@ function DetailBody({ pkg }: { pkg: Package }) {
 
           <Panel className="p-6">
             <h2 className="text-xl">Petunjuk</h2>
-            <ul className="mt-3 space-y-2.5 text-md leading-relaxed">
+            <ul className="mt-3 space-y-2.5 text-reading leading-relaxed">
               <li>
                 <strong>{d.itemCount} soal</strong> dalam sesi ini
                 {test ? <> dari subtes {testName(test)}</> : <> yang mencakup ketiga subtes</>}. Susunan ini disusun

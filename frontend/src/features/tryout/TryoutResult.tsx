@@ -280,7 +280,7 @@ function ThresholdVerdictBlock({ verdict }: { verdict: ThresholdVerdict }) {
         <h2 className="text-lg">Ambang batas</h2>
         <Badge tone={t.passed ? 'success' : 'warning'}>{t.passed ? 'Memenuhi' : 'Belum memenuhi'}</Badge>
       </div>
-      <p className="mt-2 text-md leading-relaxed">
+      <p className="mt-2 text-reading leading-relaxed">
         <strong>{t.passed ? 'Memenuhi' : 'Belum memenuhi'}</strong> ambang batas menurut{' '}
         {t.basisPathway === 'SEKOLAH_KEDINASAN' ? 'aturan jalur Kedinasan' : 'aturan jalur CPNS'} (
         {tierLabel(t.basisTier)}).
@@ -528,7 +528,7 @@ function ReviewBlock({
 
       {q ? (
         <div className="mt-2 space-y-2">
-          <p className="text-md leading-relaxed">{q.stem}</p>
+          <p className="text-reading-lg leading-relaxed">{q.stem}</p>
           {q.asset ? <AssetView asset={q.asset} /> : null}
         </div>
       ) : (
@@ -573,7 +573,7 @@ function ReviewBlock({
       {explanationOk && q ? (
         <div className="mt-3 border-t border-border pt-3">
           <p className="font-semibold">Pembahasan:</p>
-          <p className="mt-1 max-w-[80ch] leading-relaxed">{q.explanation}</p>
+          <p className="mt-1 max-w-[72ch] text-reading leading-relaxed">{q.explanation}</p>
         </div>
       ) : content?.phase === 'ready' || content?.phase === 'unavailable' ? (
         <div className="mt-3 border-t border-border pt-3 text-muted">
@@ -645,7 +645,7 @@ function TkpOptionsTable({ q, selected }: { q: ReviewQuestion; selected: string 
                   {atMax ? <span className="block text-sm text-lavender-ink">tertinggi</span> : null}
                 </td>
                 <td className="px-3 py-2 align-top">
-                  <span className="block">{o.text}</span>
+                  <span className="block text-reading">{o.text}</span>
                   {isChosen ? <span className="mt-0.5 block text-sm font-semibold text-lavender-ink">Dipilih</span> : null}
                   {reasons ? <span className="mt-1 block text-sm text-muted">{reasons[o.key]}</span> : null}
                 </td>

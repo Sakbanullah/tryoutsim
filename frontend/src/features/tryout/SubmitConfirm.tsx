@@ -89,7 +89,7 @@ function ConfirmBody({ detail }: { detail: SessionDetail }) {
             <h1 className="font-display text-[clamp(26px,2vw,32px)] font-bold leading-tight tracking-[-0.025em]">
               Kirim jawaban?
             </h1>
-            <p className="mt-2 text-md leading-relaxed text-muted">
+            <p className="mt-2 text-reading leading-relaxed text-muted">
               Periksa sisa soal sebelum mengirim. Setelah terkirim, jawaban tidak bisa diubah lagi.
             </p>
           </header>
