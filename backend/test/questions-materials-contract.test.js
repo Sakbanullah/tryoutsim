@@ -10,8 +10,9 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { parseCreateBody } from '../src/routes/questions.js';
 import { parseMaterialBody } from '../src/routes/materials.js';
-import { activationBlockers } from '../src/domain/question-lifecycle.js';
+import { isActivatable, isEligible } from '../src/domain/question-lifecycle.js';
 import { validateMaterial, failedChecks } from '../src/domain/material-lifecycle.js';
+import { validateAnswerKey } from '../src/domain/scoring-key.js';
 
 /** Assert a parser threw `VALIDATION_FAILED` naming `path`. */
 const rejects = (fn, path) => {
@@ -63,6 +64,48 @@ test('question create: all failures come back in one response', () => {
   });
 });
 
+/** A valid key for each test, as the route's own server-owned fields make it (questionId, scoringVersion filled). */
+const KEYS = {
+  TWK: { questionId: 'q1', scoringVersion: 1, optionScores: { A: 0, B: 0, C: 0, D: 5, E: 0 }, maxScore: 5 },
+  TIU: { questionId: 'q1', scoringVersion: 1, optionScores: { A: 5, B: 0, C: 0, D: 0, E: 0 }, maxScore: 5 },
+  TKP: {
+    questionId: 'q1', scoringVersion: 1, optionScores: { A: 5, B: 4, C: 3, D: 2, E: 1 }, maxScore: 5,
+    optionJustifications: { A: 'a', B: 'b', C: 'c', D: 'd', E: 'e' },
+  },
+};
+const keyOf = (test, answerKey) => validateAnswerKey({ questionId: 'q1', test, optionKeys: ['A', 'B', 'C', 'D', 'E'], answerKey });
+
+test('answer key: a documented TWK, TIU and TKP key is accepted; unansweredScore is server-owned (0)', () => {
+  for (const test of ['TWK', 'TIU']) {
+    // The authoring body carries no unansweredScore; the route stores 0.
+    const key = keyOf(test, KEYS[test]);
+    assert.equal(key.unansweredScore, 0);
+    assert.equal(key.optionJustifications, null, 'a TWK/TIU key carries no justifications');
+  }
+  assert.deepEqual(keyOf('TKP', KEYS.TKP).optionScores, { A: 5, B: 4, C: 3, D: 2, E: 1 });
+  // §3.2 documents {A:5, B:3, C:2, D:1, E:1} as equally valid: weights need not be powers of two.
+  assert.equal(keyOf('TKP', { ...KEYS.TKP, optionScores: { A: 5, B: 3, C: 2, D: 1, E: 1 } }).optionScores.B, 3);
+  assert.equal(keyOf('TKP', { ...KEYS.TKP, optionScores: { A: 1, B: 2, C: 3, D: 4, E: 5 } }).optionScores.C, 3);
+});
+
+test('answer key: out-of-range scores, a wrong maximum and an invalid shape are refused', () => {
+  // A supplied unansweredScore is still checked, never overwritten.
+  assert.throws(() => keyOf('TWK', { ...KEYS.TWK, unansweredScore: 1 }), (error) => error.details.fields.some((f) => f.rule === 'sc_unanswered'));
+  // SC-03: maxScore is the keyed weight.
+  assert.throws(() => keyOf('TWK', { ...KEYS.TWK, maxScore: 3 }), (error) => error.details.fields.some((f) => f.rule === 'sc_keyed_count'));
+  // SC-04: one keyed option at maxScore, the rest 0.
+  assert.throws(() => keyOf('TIU', { ...KEYS.TIU, optionScores: { A: 5, B: 5, C: 0, D: 0, E: 0 } }), (error) => error.details.fields.some((f) => f.rule === 'sc_keyed_count'));
+  assert.throws(() => keyOf('TIU', { ...KEYS.TIU, optionScores: { A: 5, B: 1, C: 0, D: 0, E: 0 } }), (error) => error.details.fields.some((f) => f.rule === 'sc_distractor_weight'));
+  // SC-01: every option is named.
+  assert.throws(() => keyOf('TWK', { ...KEYS.TWK, optionScores: { A: 0, B: 0, C: 0, D: 5 } }), (error) => error.details.fields.some((f) => f.rule === 'sc_option_mismatch'));
+  // A negative or fractional weight is not a weight.
+  assert.throws(() => keyOf('TKP', { ...KEYS.TKP, optionScores: { A: 5, B: 4, C: 3, D: 2, E: -1 } }), (error) => error.details.fields.some((f) => f.rule === 'sc_weight'));
+  assert.throws(() => keyOf('TKP', { ...KEYS.TKP, optionScores: { A: 5, B: 4, C: 3, D: 2, E: 1.5 } }), (error) => error.details.fields.some((f) => f.rule === 'sc_weight'));
+  // V-13: a TKP key needs one justification per option; a TWK key may carry none.
+  assert.throws(() => keyOf('TKP', { ...KEYS.TKP, optionJustifications: undefined }), (error) => error.details.fields.some((f) => f.rule === 'first_mismatch'));
+  assert.throws(() => keyOf('TWK', { ...KEYS.TWK, optionJustifications: { A: 'a', B: 'b', C: 'c', D: 'd', E: 'e' } }), (error) => error.details.fields.some((f) => f.rule === 'first_mismatch'));
+});
+
 const VALID_MATERIAL = {
   title: 'Deret dan pola bilangan',
   contentType: 'factual',
@@ -105,11 +148,21 @@ test('material approval: a deprecated scope and an official-claim string are ref
   assert.ok(failedChecks(validateMaterial(claim, { exists: true, deprecated: false })).includes('M-05'));
 });
 
-test('activation gate: a quarantined question is not activatable, whatever else is true', () => {
-  const reasons = activationBlockers({
-    question: { lifecycle: 'quarantined', contentHash: 'h', answerKeyValidatedAt: 'a', provenanceJson: '{}' },
-    latestValidation: { result: 'pass', contentHash: 'h' },
-    acceptedByUser: true,
-  });
-  assert.deepEqual(reasons, ['illegal_state']);
+test('activation gate: every legacy state is activatable; active, rejected and archived are not (AUD-95)', () => {
+  for (const lifecycle of ['draft', 'ai_validated', 'human_reviewed', 'quarantined']) {
+    assert.equal(isActivatable(lifecycle), true, lifecycle);
+  }
+  for (const lifecycle of ['active', 'rejected', 'archived']) {
+    assert.equal(isActivatable(lifecycle), false, lifecycle);
+  }
+});
+
+test('eligibility: active plus a passing record for the content stored now, and nothing else (AUD-95)', () => {
+  const active = { lifecycle: 'active', contentHash: 'h', contentVersion: 2 };
+  assert.equal(isEligible(active, { result: 'pass', contentHash: 'h', contentVersion: 2 }), true);
+  assert.equal(isEligible(active, null), false, 'no validation record means not eligible');
+  assert.equal(isEligible(active, { result: 'fail', contentHash: 'h', contentVersion: 2 }), false);
+  assert.equal(isEligible(active, { result: 'pass', contentHash: 'old', contentVersion: 2 }), false, 'a record for other content');
+  assert.equal(isEligible(active, { result: 'pass', contentHash: 'h', contentVersion: 1 }), false, 'a record for an older version');
+  assert.equal(isEligible({ ...active, lifecycle: 'quarantined' }, { result: 'pass', contentHash: 'h', contentVersion: 2 }), false);
 });

@@ -11,12 +11,15 @@ import { AppError } from '../errors.js';
 export const OPTION_KEYS = Object.freeze(['A', 'B', 'C', 'D', 'E']);
 
 /**
- * Literal or factor of 2, as SCORING_METHODOLOGY §6.1 SC-05 defines it (§3.2 weights).
+ * SC-02: a finite integer, `0 ≤ w ≤ perQuestionMax[test]`. The bound is not checked here because the key validator
+ * runs at authoring time, before a test is known for the config's per-question maximum; SC-05 checks the range
+ * (`tkpWeightRange`, 1–5 for TKP) at pre-flight. The rule must not be narrowed here: TKP keys such as
+ * `{A:5, B:4, C:3, D:2, E:1}` are documented as valid (§3.2, §6.1 note).
  * @param {number} n
  * @returns {boolean}
  */
 function isOptionWeight(n) {
-  return n === 0 || (Number.isInteger(n) && n > 0 && (n & (n - 1)) === 0);
+  return Number.isSafeInteger(n) && n >= 0;
 }
 
 /**
@@ -43,15 +46,20 @@ function plainObject(value, what) {
  * A TKP weight outside `[1,5]` is a SC-05 fail: whether 2/4 is a literal or a multiple
  * is not self-evident, so accepted weights stay inside the DB's documented range.
  *
+ * Server-owned fields are filled by this function, as `POST /questions` already does for `questionId` and
+ * `scoringVersion`: `unansweredScore` is always 0 (SC-06/SC-07, blank is never credit — no author chooses it) and an
+ * absent TWK/TIU `optionJustifications` normalises to `null`. A caller-supplied value for either is still checked.
+ *
  * @param {{questionId: string, test: string, optionKeys: readonly string[], answerKey: unknown}} input
  * @returns {{scoringVersion: number, optionScores: Record<string, number>, optionJustifications: Record<string, string> | null, unansweredScore: number, maxScore: number}}
  * @throws {AppError} one `VALIDATION_FAILED` listing every key failure
  */
-export function validateAnswerKey({ questionId, test, optionKeys, answerKey }) {
+export function validateAnswerKey({ questionId, test, optionKeys, answerKey: supplied }) {
   /** @type {{path: string, message: string, rule: string}[]} */
   const fields = [];
   const fail = (path, message, rule = 'shape') => fields.push({ path, message, rule });
-  const key = plainObject(answerKey, 'answerKey');
+  const bare = plainObject(supplied, 'answerKey');
+  const key = bare.unansweredScore === undefined ? { ...bare, unansweredScore: 0 } : bare;
 
   for (const field of Object.keys(key)) {
     if (!['questionId', 'scoringVersion', 'optionScores', 'optionJustifications', 'unansweredScore', 'maxScore'].includes(field)) {
@@ -124,6 +132,8 @@ export function validateAnswerKey({ questionId, test, optionKeys, answerKey }) {
   if (fields.length > 0) throw new AppError('VALIDATION_FAILED', 'The answer key is invalid.', { fields });
 
   const optionScores = /** @type {Record<string, number>} */ (scores);
+  // V-13: the field is normalised here, so a TWK/TIU key that omits it returns `null` (what V-13 accepts) and a
+  // TKP key that omits it was already refused above.
   return {
     scoringVersion: /** @type {number} */ (key.scoringVersion),
     optionScores,
