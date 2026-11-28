@@ -39,3 +39,7 @@ secret_ref/
 
 # Graphify knowledge-graph cache (regenerate locally)
 graphify-out/
+# Local personal/tool files, never committed (scoped, not whole-directory)
+/.claude/settings.json
+/.opencode-tmp-*.mjs
+/WhatsApp Image *.jpeg
