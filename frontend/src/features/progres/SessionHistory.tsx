@@ -89,7 +89,8 @@ function DeleteDialog({
   onClose: () => void
   onDeleted: () => void
 }) {
-  const impact = useApi<DeletionImpact>(() => api.deletionImpact(session?.id ?? ''), [session?.id])
+  // The hook runs on mount even with no session picked; `null` is not a route call, so no `/sessions//…` request is made.
+  const impact = useApi<DeletionImpact | null>(() => (session ? api.deletionImpact(session.id) : Promise.resolve({ ok: true, data: null })), [session?.id])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -133,15 +134,17 @@ function DeleteDialog({
       ) : null}
       <OutcomeView state={impact.state} retry={impact.retry} loadingLines={2}>
         {(i) => (
-          <div className="space-y-3">
-            <p>Menghapus riwayat ini mengubah:</p>
-            <ul className="list-disc space-y-1.5 pl-5">
-              {i.derivedChanges.map((c) => (
-                <li key={c}>{c}</li>
-              ))}
-            </ul>
-            <p className="tabular-nums text-sm text-muted">{i.sessionsAffected} sesi terdampak.</p>
-          </div>
+          !i ? null : (
+            <div className="space-y-3">
+              <p>Menghapus riwayat ini mengubah:</p>
+              <ul className="list-disc space-y-1.5 pl-5">
+                {i.derivedChanges.map((c) => (
+                  <li key={c}>{c}</li>
+                ))}
+              </ul>
+              <p className="tabular-nums text-sm text-muted">{i.sessionsAffected} sesi terdampak.</p>
+            </div>
+          )
         )}
       </OutcomeView>
     </Dialog>
