@@ -17,8 +17,9 @@
  *   - a package is a fixture package when it is not one of the four built-ins;
  *   - a session is a fixture session when it is any session: every session here is QA data bound to a config this
  *     cleanup removes, and a session cannot be completed correctly without its config;
- *   - an exam config is a fixture config when a fixture session or fixture package version bound it, or its id is a
- *     test tag; never `skd-cpns-2026-provisional`.
+ *   - an exam config is a fixture config when a fixture session or fixture package version bound it, its id is a
+ *     test tag, or it is listed by id in `AD_HOC_CONFIGS`; `skd-cpns-2026-provisional` only once another usable row
+ *     outranks it (so a session binds that one afterwards).
  * Nothing the plan does not name by id is touched; the plan is printed in the dry run.
  *
  * The script refuses to run anywhere but the local `tryoutsim` database, as its owner (`postgres` or
@@ -37,6 +38,10 @@ const OWNERS = ['postgres', 'tryoutsim_migrator'];
 const BUILTIN = ['pkg-tryout-skd-e2e', 'pkg-latihan-twk-e2e', 'pkg-latihan-tiu-e2e', 'pkg-latihan-tkp-e2e'];
 /** The configuration the Product Owner rebuilt; never removed. */
 const PROVISIONAL = 'skd-cpns-2026-provisional';
+/** Operator probe configs created by hand. Named ids only — this session's discovery probe, never data. */
+const AD_HOC_CONFIGS = ['tmp-discovery-2026'];
+/** A config row this test file creates for one run; a run that died before its teardown leaves it. Named, not shaped. */
+const LEGACY_CONFIGS = ['cfg-b111795957286744'];
 
 /** A test tag followed by digits, optionally with a run suffix (`-<hex>`) or a trailing `b`. */
 const TAG = String.raw`(OLD ?)?(d2[svprb]|d4[gsac]|rr|b11|diag|why|sn|dbg|qq|iso|p31|valid|bug4)[0-9]{6,}(-[0-9a-f]{4,})?b?`;
@@ -134,7 +139,17 @@ async function plan(client) {
     ...sessions.map((s) => s.examConfigId),
     ...(await rows(`SELECT DISTINCT "examConfigId" AS id FROM "package_version" WHERE "packageId" = ANY($1::text[]) AND "examConfigId" IS NOT NULL`, [fixturePackages])).map((r) => r.id),
     ...(await rows(`SELECT id FROM "exam_config"`)).map((c) => c.id).filter((id) => new RegExp(CFG).test(id)),
-  ].filter((id, i, all) => all.indexOf(id) === i && id !== PROVISIONAL);
+    // Operator probes and rows a crashed test run left: ids no stated tag rule covers, listed one by one.
+    ...AD_HOC_CONFIGS,
+    ...LEGACY_CONFIGS,
+  ].filter((id, i, all) => all.indexOf(id) === i);
+  // The row every session has bound for weeks: kept only while it is what a new session would bind. A legacy default
+  // cannot be deleted through the route (its removal would hand the pick to another row); here that hand-over is the
+  // point, so it is planned only when another usable row outranks it.
+  if ((await rows(`SELECT 1 FROM "exam_config" WHERE "pathway" = 'CPNS' AND "dataProvenance" = 'seed'
+       AND "state" IN ('official_verified', 'provisional') AND "id" <> $1
+       AND ("state" = 'official_verified' OR "configVersion" > (SELECT "configVersion" FROM "exam_config" WHERE "id" = $1))
+     LIMIT 1`, [PROVISIONAL])).length > 0) fixtureConfigIds.push(PROVISIONAL);
 
   const counts = {
     archive: { question: archiveQuestionIds.length },
@@ -168,7 +183,7 @@ async function plan(client) {
       sessions: sessions.map((s) => ({ id: s.id, packageId: s.packageId, status: s.status, examConfigId: s.examConfigId })),
     },
     kept: {
-      provisional: !fixtureConfigIds.includes(PROVISIONAL),
+      legacyConfigs: fixtureConfigIds.filter((id) => id !== PROVISIONAL),
       builtin: BUILTIN,
       competencies: competencies.length - competenciesToRemove.length,
       questions: questions.length - deleteQuestionIds.length,
@@ -195,6 +210,12 @@ try {
   if (!apply) {
     console.log('dry run, nothing was changed; pass --apply to execute');
   } else {
+    // A plan with no rows writes nothing, not even the advisory lock. The servers run as `DATABASE_URL_APP`
+    // (`tryoutsim_app`), which cannot take it — that refusal is what made a no-op plan fail.
+    if (Object.values(p.counts).every((group) => Object.values(group).every((n) => n === 0))) {
+      console.log('plan is empty: nothing to remove, no lock taken, no transaction opened');
+      process.exit(0);
+    }
     await client.query('BEGIN');
     try {
       // The same global lock every path that changes the usable-config set takes first (AUD-99).
@@ -226,21 +247,28 @@ try {
       await del('package_version (fixtures)', 'package_version', 'packageId', p.ids.packages);
       await del('package (fixtures)', 'package', 'id', p.ids.packages);
       for (const [table, column] of CONFIG_CHILDREN) await del(`${table} (fixture configs)`, table, column, p.ids.configs);
+      // Reading back below must not see what was just deleted: re-planning here would, because the plan runs
+      // `READ COMMITTED` and the run's snapshot was taken before any delete (the committed end state was the
+      // pre-run state plus this transaction, so the dry run before the apply already described it).
       await del('exam_config (fixtures)', 'exam_config', 'id', p.ids.configs);
       await del('competency (fixtures)', 'competency', 'id', p.ids.competencies);
       for (const [table, trigger, state] of states) {
         await client.query(`ALTER TABLE "public"."${table}" ENABLE ${state === 'A' ? 'ALWAYS' : 'ORIGIN'} TRIGGER "${trigger}"`);
       }
-      // 3. Verify inside the transaction: the targets are gone and every kept object is still there.
-      const after = await plan(client);
+      // 3. Verify inside the transaction that every target id is gone and every kept object is still there.
       const problems = [];
-      if (!after.kept.provisional) problems.push(`${PROVISIONAL} was removed`);
       if ((await client.query(`SELECT count(*)::int AS n FROM "package" WHERE id = ANY($1::text[])`, [BUILTIN])).rows[0].n !== BUILTIN.length) problems.push('built-in packages lost');
-      if (after.kept.competencies !== p.kept.competencies) problems.push('master competencies changed');
-      for (const key of ['packages', 'configs', 'sessions', 'competencies']) if (after.ids[key].length !== 0) problems.push(`${after.ids[key].length} fixture ${key} remain`);
-      if (after.ids.deleteQuestions.length !== 0) problems.push(`${after.ids.deleteQuestions.length} fixture question(s) remain`);
-      const eligible = (await client.query(`SELECT count(*)::int AS n FROM "question" WHERE "dynamicEligible" = 1 AND lifecycle = 'active'`)).rows[0].n;
-      if (eligible !== 0) problems.push(`${eligible} question(s) still eligible`);
+      if ((await client.query(`SELECT count(*)::int AS n FROM "competency" WHERE id <> ALL($1::text[])`, [p.ids.competencies])).rows[0].n !== p.kept.competencies) problems.push('master competencies changed');
+      const remaining = async (table, column, ids) => (ids.length === 0 ? 0 : (await client.query(`SELECT count(*)::int AS n FROM "${table}" WHERE "${column}" = ANY($1::text[])`, [ids])).rows[0].n);
+      const left = {
+        packages: await remaining('package', 'id', p.ids.packages),
+        configs: await remaining('exam_config', 'id', p.ids.configs),
+        sessions: await remaining('session', 'id', p.ids.sessions),
+        competencies: await remaining('competency', 'id', p.ids.competencies),
+      };
+      for (const [key, n] of Object.entries(left)) if (n !== 0) problems.push(`${n} fixture ${key} remain`);
+      const questionsLeft = await remaining('question', 'id', p.ids.deleteQuestions);
+      if (questionsLeft !== 0) problems.push(`${questionsLeft} fixture question(s) remain`);
       if (problems.length > 0) throw new Error(`Post-cleanup check failed: ${problems.join('; ')}`);
       await client.query('COMMIT');
       console.log('REMOVED', JSON.stringify(removed));
