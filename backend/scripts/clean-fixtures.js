@@ -17,9 +17,9 @@
  *   - a package is a fixture package when it is not one of the four built-ins;
  *   - a session is a fixture session when it is any session: every session here is QA data bound to a config this
  *     cleanup removes, and a session cannot be completed correctly without its config;
- *   - an exam config is a fixture config when a fixture session or fixture package version bound it, its id is a
- *     test tag, or it is listed by id in `AD_HOC_CONFIGS`; `skd-cpns-2026-provisional` only once another usable row
- *     outranks it (so a session binds that one afterwards).
+ *   - an exam config is a fixture config when a fixture session or fixture package version bound it or its id is a
+ *     test tag; `skd-cpns-2026-provisional` only once another usable row outranks it (that fixture is bound instead,
+ *     and the operator's recovery rebuilds the config afterwards).
  * Nothing the plan does not name by id is touched; the plan is printed in the dry run.
  *
  * The script refuses to run anywhere but the local `tryoutsim` database, as its owner (`postgres` or
@@ -38,10 +38,6 @@ const OWNERS = ['postgres', 'tryoutsim_migrator'];
 const BUILTIN = ['pkg-tryout-skd-e2e', 'pkg-latihan-twk-e2e', 'pkg-latihan-tiu-e2e', 'pkg-latihan-tkp-e2e'];
 /** The configuration the Product Owner rebuilt; never removed. */
 const PROVISIONAL = 'skd-cpns-2026-provisional';
-/** Operator probe configs created by hand. Named ids only — this session's discovery probe, never data. */
-const AD_HOC_CONFIGS = ['tmp-discovery-2026'];
-/** A config row this test file creates for one run; a run that died before its teardown leaves it. Named, not shaped. */
-const LEGACY_CONFIGS = ['cfg-b111795957286744'];
 
 /** A test tag followed by digits, optionally with a run suffix (`-<hex>`) or a trailing `b`. */
 const TAG = String.raw`(OLD ?)?(d2[svprb]|d4[gsac]|rr|b11|diag|why|sn|dbg|qq|iso|p31|valid|bug4)[0-9]{6,}(-[0-9a-f]{4,})?b?`;
@@ -140,12 +136,10 @@ async function plan(client) {
     ...(await rows(`SELECT DISTINCT "examConfigId" AS id FROM "package_version" WHERE "packageId" = ANY($1::text[]) AND "examConfigId" IS NOT NULL`, [fixturePackages])).map((r) => r.id),
     ...(await rows(`SELECT id FROM "exam_config"`)).map((c) => c.id).filter((id) => new RegExp(CFG).test(id)),
     // Operator probes and rows a crashed test run left: ids no stated tag rule covers, listed one by one.
-    ...AD_HOC_CONFIGS,
-    ...LEGACY_CONFIGS,
   ].filter((id, i, all) => all.indexOf(id) === i);
-  // The row every session has bound for weeks: kept only while it is what a new session would bind. A legacy default
-  // cannot be deleted through the route (its removal would hand the pick to another row); here that hand-over is the
-  // point, so it is planned only when another usable row outranks it.
+  // A rebuilt `skd-cpns-2026-provisional` is kept only while it is what a new session would bind. When a fixture
+  // outranks it, a session binds the fixture, so leaving the rebuilt row would make the next real tryout run on test
+  // data; the operator's recovery (`rebuild-config.js` + `repin-builtin-packages.js`) follows this cleanup.
   if ((await rows(`SELECT 1 FROM "exam_config" WHERE "pathway" = 'CPNS' AND "dataProvenance" = 'seed'
        AND "state" IN ('official_verified', 'provisional') AND "id" <> $1
        AND ("state" = 'official_verified' OR "configVersion" > (SELECT "configVersion" FROM "exam_config" WHERE "id" = $1))
