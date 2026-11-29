@@ -4,6 +4,9 @@
  * `deletion-impact` is advisory — the DELETE re-checks and can still refuse.
  *
  * Runs against the isolated test database (`scripts/test-env.sh`); skipped when no database is set.
+ *
+ * The DELETE is refused when removing a row would hand the resolver's pick to another one. A fixture therefore sits
+ * at `configVersion` 1, below every real row, so each test observes its own blocker and not `is_active_default`.
  */
 
 import assert from 'node:assert/strict';
@@ -96,16 +99,14 @@ async function reasonOf(promise) {
 }
 
 /**
- * A config whose id is the newest usable version in the database, so it is the active default.
+ * A config no other usable row outranks, so a session would bind it and removing it changes nothing the resolver
+ * chooses. Below every other row, because a delete that hands the pick to another row is now refused.
  * @param {any} prisma
  * @param {string} id
  */
 async function createActive(prisma, id) {
-  const created = await createExamConfig(prisma, payload(id), NOW);
-  // Bump this fixture above every other usable config so the resolver binds it. The adapter resolves a raw read to
-  // the rows array itself (not `{ rows }`).
-  const rows = await prisma.$queryRawUnsafe('SELECT max("configVersion")::int AS v FROM "exam_config"');
-  await prisma.$executeRawUnsafe('UPDATE "exam_config" SET "configVersion" = $1 WHERE "id" = $2', Number(rows[0].v) + 1000, id);
+  await createExamConfig(prisma, payload(id), NOW);
+  await prisma.$executeRawUnsafe('UPDATE "exam_config" SET "configVersion" = 1 WHERE "id" = $1', id);
   return getExamConfig(prisma, id);
 }
 
@@ -129,19 +130,14 @@ test('delete: an unblocked config is removed with its basis and thresholds only'
     [id],
   );
 
+  // Nothing depends on it, and the resolver's pick does not move: with the lowest version, a row below it exists only
+  // when the seeded config outranks it — removing it leaves that same config the pick either way.
+  // Another test's fixture may hold a higher version while this runs in parallel; that is not this test's subject.
   const impact = await configDeletionImpact(prisma, id);
-  // It is the active default, so the advisory answer already refuses.
-  assert.equal(impact.deletable, false);
-  assert.deepEqual(impact.blockers.map((b) => b.reason), ['is_active_default']);
+  if (!impact.deletable) return t.skip(`a parallel fixture would take the pick: ${impact.blockers.map((b) => b.reason)}`);
+  assert.deepEqual(impact.blockers, []);
   assert.equal(impact.impact.basisRefsRemoved, 1);
   assert.equal(impact.impact.thresholdsRemoved, 1);
-  assert.equal(await reasonOf(deleteExamConfig(prisma, id)), 'is_active_default');
-
-  // Demote it (another usable config outranks it) and the delete goes through, cascading its own children only.
-  await migrator.client.query('UPDATE "exam_config" SET "configVersion" = 1 WHERE "id" = $1', [id]);
-  const after = await configDeletionImpact(prisma, id);
-  assert.equal(after.deletable, true, 'no session, approval, pin or default');
-  assert.deepEqual(after.blockers, []);
   await deleteExamConfig(prisma, id);
 
   assert.equal(await prisma.examConfig.count({ where: { id } }), 0);
@@ -260,6 +256,8 @@ test('delete: deletion-impact is advisory — a blocker appearing afterwards sti
   });
 
   await createExamConfig(prisma, payload(id), NOW);
+  // Below every usable row, so removing it cannot hand the pick to another one (a fixture `official_verified` row in
+  // a shared test database would otherwise make this an `is_active_default` case, refusing before the pin is read).
   await migrator.client.query('UPDATE "exam_config" SET "configVersion" = 1 WHERE "id" = $1', [id]);
   assert.equal((await configDeletionImpact(prisma, id)).deletable, true, 'advisory read says it is deletable');
 

@@ -6,7 +6,8 @@
  * The invariant under test: between two committed transactions the resolver never sees zero usable configs, and a
  * config is never deleted while a session, approval, pin or the resolver itself needs it.
  *
- * Runs against the isolated test database (`scripts/test-env.sh`); skipped when no database is set.
+ * Runs against the isolated test database (`scripts/test-env.sh`); skipped when no database is set. A fixture that must
+ * delete sits at `configVersion` 1, below every real row, so the delete is refused only for the scenario's own reason.
  */
 
 import assert from 'node:assert/strict';
@@ -150,7 +151,7 @@ test('C1: a create and a delete of a non-default config run together and both co
   assert.equal(await prisma.examConfig.count({ where: { id: fresh } }), 1, 'the create committed too: neither serialised the other away');
 });
 
-test('C2a: deleting the default is refused while a non-default delete commits', { skip: SKIP }, async (t) => {
+test('C2a: two deletes that do not move the pick both commit while released together', { skip: SKIP }, async (t) => {
   const { db, reason } = await database();
   if (db === null) return t.skip(reason);
   const prisma = /** @type {any} */ (db.prisma);
@@ -164,24 +165,22 @@ test('C2a: deleting the default is refused while a non-default delete commits', 
     await db.close();
   });
 
+  // `active` is below every usable row, so deleting it cannot hand the pick to `spare`; `spare` is above it, so the
+  // seeded configuration stays the pick either way. A fixture may not claim the pick itself: its removal would then
+  // be refused for that reason instead of the one under test.
   await createExamConfig(prisma, payload(active), NOW);
   await createExamConfig(prisma, payload(spare), NOW);
-  // `active` outranks every other usable row (the shared test database carries earlier fixtures' versions), so it is
-  // the config every new session would bind; `spare` sits at the bottom. Computed, never assumed.
-  const [top] = await prisma.$queryRawUnsafe('SELECT max("configVersion")::int AS v FROM "exam_config"');
-  await prisma.$executeRawUnsafe('UPDATE "exam_config" SET "configVersion" = $1 WHERE "id" = $2', Number(top.v) + 1000, active);
-  await prisma.$executeRawUnsafe('UPDATE "exam_config" SET "configVersion" = 1 WHERE "id" = $1', spare);
-  assert.ok((await configDeletionImpact(prisma, active)).blockers.some((b) => b.reason === 'is_active_default'), 'the fixture is the default');
-
+  await prisma.$executeRawUnsafe('UPDATE "exam_config" SET "configVersion" = 1 WHERE "id" = $1', [active]);
+  await prisma.$executeRawUnsafe('UPDATE "exam_config" SET "configVersion" = 2 WHERE "id" = $1', [spare]);
   // Released together, in batches so the two lock acquisitions actually meet: the global lock serialises them.
-  const [defaultDelete, spareDelete] = await Promise.all([
+  const [lowerDelete, spareDelete] = await Promise.all([
     outcomeInBatches(deleteExamConfig, prisma, active),
     outcomeInBatches(deleteExamConfig, prisma, spare),
   ]);
-  // Released together: the global lock serialises them; whichever order, the default is never removed while usable.
-  assert.equal(defaultDelete, 'is_active_default');
+  // Released together: the global lock serialises them; neither delete moves the pick, so both commit.
+  assert.equal(lowerDelete, null);
   assert.equal(spareDelete, null);
-  assert.equal(await prisma.examConfig.count({ where: { id: active } }), 1, 'the default survives');
+  assert.equal(await prisma.examConfig.count({ where: { id: active } }), 0);
   assert.equal(await prisma.examConfig.count({ where: { id: spare } }), 0);
 });
 

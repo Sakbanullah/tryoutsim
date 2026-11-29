@@ -21,6 +21,7 @@ import { AppError } from '../src/errors.js';
 import { findPackage, retirePackage } from '../src/repositories/package.js';
 import { createSession } from '../src/repositories/session.js';
 
+import { deleteGuarded } from './fixture-cleanup.js';
 const SKIP = !process.env.DATABASE_URL_APP && 'DATABASE_URL_APP is not set';
 
 /** How long a step may take before the test calls it a hang (a lock that never releases, not a slow machine). */
@@ -64,7 +65,8 @@ async function fixture(prisma, tag) {
       },
     });
   }
-  const configVersion = 1_000_000_000 + Number(String(tag).replace(/\D/g, '').slice(-6));
+  // Below every real config: the fixture never claims the resolver's pick, so its teardown can remove it.
+  const configVersion = 1;
   await prisma.examConfig.create({
     data: {
       id: configId, pathway: 'CPNS', examYear: 2026, state: 'provisional', dataProvenance: 'seed', durationMinutes: 1,
@@ -93,7 +95,14 @@ async function fixture(prisma, tag) {
  */
 async function cleanup(prisma, tag) {
   await prisma.session.deleteMany({ where: { packageId: `pkg-${tag}` } }).catch(() => undefined);
-  await prisma.packageVersion.deleteMany({ where: { packageId: `pkg-${tag}` } }).catch(() => undefined);
+  // `package_version` is append-only; the guard is stepped over for this fixture's rows only (fixture-cleanup.js).
+  const guard = new pg.Client({ connectionString: process.env.DATABASE_URL });
+  await guard.connect();
+  try {
+    await deleteGuarded(guard, 'package_version', 'package_version_append_only', '"packageId" = $1', [`pkg-${tag}`]);
+  } finally {
+    await guard.end();
+  }
   await prisma.package.deleteMany({ where: { id: `pkg-${tag}` } }).catch(() => undefined);
   await prisma.thresholds.deleteMany({ where: { examConfigId: `cfg-${tag}` } }).catch(() => undefined);
   await prisma.examConfig.deleteMany({ where: { id: `cfg-${tag}` } }).catch(() => undefined);
