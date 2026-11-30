@@ -96,17 +96,6 @@ export function selectRoster(eligible, required, policy, history) {
   return { selected, repeatCount: selected.filter((q) => history.has(q.questionId)).length };
 }
 
-/**
- * Live preview of a selection for the package view (no write, §4.4).
- * @returns {Promise<{eligibleTotal: number, selected: number, required: number, repeatCount: number}>}
- */
-export async function estimateSelection(prisma, definition, policy) {
-  const eligible = await eligibleQuestions(prisma, definition);
-  const history = await answeredHistory(prisma, eligible.map((q) => q.questionId));
-  const { selected, repeatCount } = selectRoster(eligible, definition.itemCount ?? 0, policy, history);
-  return { eligibleTotal: eligible.length, selected: selected.length, required: definition.itemCount ?? 0, repeatCount };
-}
-
 /** A config a session may bind: CPNS, seed data, verified or provisional (CPNS_2026_REGULATIONS §4.2.1). */
 const USABLE_CONFIG = { pathway: 'CPNS', dataProvenance: 'seed', state: { in: ['official_verified', 'provisional'] } };
 
@@ -118,7 +107,7 @@ const USABLE_CONFIG = { pathway: 'CPNS', dataProvenance: 'seed', state: { in: ['
  * @returns {Promise<{config: object, resolution: 'pinned' | 'fallback' | 'resolved'}>} `fallback` when a pin
  *   exists but is no longer usable
  */
-async function resolveConfig(prisma, version) {
+export async function resolveConfig(prisma, version) {
   const pinned = version.examConfigId
     ? await prisma.examConfig.findFirst({ where: { ...USABLE_CONFIG, id: version.examConfigId, configVersion: version.examConfigVersion } })
     : null;
@@ -238,6 +227,49 @@ async function taxonomyFor(prisma) {
 }
 
 /**
+ * The tests a definition draws from: a full simulation draws all three, any other kind only its own test.
+ * @param {object} definition
+ * @returns {string[]}
+ */
+function testsOf(definition) {
+  return definition.kind === 'full_simulation' ? ['TWK', 'TIU', 'TKP'] : [definition.test];
+}
+
+/**
+ * The roster for one definition (PACKAGE_SPECIFICATION §4). A full simulation must be the SKD it claims to be: its
+ * questions are partitioned by test and each test fills `counts[test]` from the config that backs the package. A
+ * stock short in any test starts nothing (`409 shortfall`) instead of a shorter exam; a repeat under
+ * `avoid_answered` is a warning, not a stop. Any other kind selects from its whole eligible set.
+ * @param {import('../generated/prisma/client.ts').PrismaClient} prisma
+ * @param {object} definition
+ * @param {object} config the resolved `exam_config` row
+ * @returns {Promise<{selected: object[], repeatCount: number, required: number, eligible: number, shortfall?: {test: string, required: number, eligible: number}[]}>}
+ *   `shortfall` is present only for a full simulation; it is empty when every test is filled
+ */
+export async function planRoster(prisma, definition, config) {
+  const eligible = await eligibleQuestions(prisma, definition);
+  const history = await answeredHistory(prisma, eligible.map((q) => q.questionId));
+  const required = definition.itemCount ?? 0;
+  if (definition.kind !== 'full_simulation') {
+    const { selected, repeatCount } = selectRoster(eligible, required, definition.repeatPolicy, history);
+    return { selected, repeatCount, required, eligible: eligible.length };
+  }
+
+  const counts = { TWK: config.twkCount, TIU: config.tiuCount, TKP: config.tkpCount };
+  const selected = [];
+  let repeatCount = 0;
+  const shortfall = [];
+  for (const test of testsOf(definition)) {
+    const pool = eligible.filter((q) => q.test === test);
+    const part = selectRoster(pool, counts[test], definition.repeatPolicy, history);
+    if (part.selected.length < counts[test]) shortfall.push({ test, required: counts[test], eligible: pool.length });
+    selected.push(...part.selected);
+    repeatCount += part.repeatCount;
+  }
+  return { selected, repeatCount, required, eligible: eligible.length, shortfall };
+}
+
+/**
  * Create a session from a package version (POST /packages/:id/sessions, API_SPECIFICATION §7.4). `session` and
  * `session_snapshot` are written in one transaction (DB-6).
  * @param {import('../generated/prisma/client.ts').PrismaClient} prisma
@@ -254,18 +286,25 @@ export async function createSession(prisma, { pkg, version }, mode, nowIso) {
   const definition = parseJson(version.definitionJson);
   if (!definition) throw conflict('package', 'definition_unreadable', 'The package definition cannot be read.');
 
-  const eligible = await eligibleQuestions(prisma, definition);
-  const history = await answeredHistory(prisma, eligible.map((q) => q.questionId));
-  const { selected, repeatCount } = selectRoster(eligible, definition.itemCount ?? 0, definition.repeatPolicy, history);
-  if (selected.length === 0) {
+  // The roster follows the config the session will bind, so the config is resolved first (it is also frozen below).
+  const { config, resolution: configResolution } = await resolveConfig(prisma, version);
+  const plan = await planRoster(prisma, definition, config);
+  if (plan.selected.length === 0) {
     throw new AppError('CONFLICT', 'No eligible question can fill this package.', {
       resource: 'package',
       reason: 'no_eligible_stock',
-      shortfall: { required: definition.itemCount ?? 0, eligible: eligible.length },
+      shortfall: { required: plan.required, eligible: plan.eligible },
     });
   }
+  if (plan.shortfall && plan.shortfall.length > 0) {
+    throw new AppError('CONFLICT', 'The question bank cannot fill this simulation as configured.', {
+      resource: 'package',
+      reason: 'insufficient_stock',
+      shortfall: plan.shortfall,
+    });
+  }
+  const { selected, repeatCount } = plan;
 
-  const { config, resolution: configResolution } = await resolveConfig(prisma, version);
   const [basisRefs, thresholdsRow, approvalRows] = await Promise.all([
     prisma.basisRef.findMany({ where: { examConfigId: config.id }, orderBy: { id: 'asc' } }),
     prisma.thresholds.findUnique({ where: { examConfigId: config.id } }),
@@ -286,7 +325,8 @@ export async function createSession(prisma, { pkg, version }, mode, nowIso) {
     approvalRows,
     packageBinding: { packageId: pkg.id, packageVersion: version.version, mode, kind: definition.kind, rosterHash },
     repeatCount,
-    attemptedBefore: selected.filter((q) => history.has(q.questionId)).length,
+    // The plan already counted the seen items; that count is what the snapshot records (§4.3).
+    attemptedBefore: repeatCount,
     durationMs,
     snapshotVersion,
   });
