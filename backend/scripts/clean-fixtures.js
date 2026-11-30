@@ -125,8 +125,10 @@ async function plan(client) {
   const keptQuestionIds = questions.filter((q) => !deletedSet.has(q.id) && !archiveQuestionIds.includes(q.id)).map((q) => q.id);
   void keptQuestionIds;
 
-  const packages = (await rows(`SELECT id FROM "package"`)).map((p) => p.id);
-  const fixturePackages = packages.filter((id) => !BUILTIN.includes(id));
+  const packages = (await rows(`SELECT id, "retiredAt" FROM "package"`));
+  // A built-in id is the product's only while that row is alive: a retired custom package that reuses a built-in id
+  // (a test fixture) is a fixture, or its pin would drag the product configuration into the plan below.
+  const fixturePackages = packages.filter((p) => !(BUILTIN.includes(p.id) && p.retiredAt === null)).map((p) => p.id);
 
   const sessions = await rows(`SELECT id, "packageId", status, "examConfigId" FROM "session"`);
   const fixtureSessionIds = sessions.map((s) => s.id);
@@ -251,7 +253,7 @@ try {
       }
       // 3. Verify inside the transaction that every target id is gone and every kept object is still there.
       const problems = [];
-      if ((await client.query(`SELECT count(*)::int AS n FROM "package" WHERE id = ANY($1::text[])`, [BUILTIN])).rows[0].n !== BUILTIN.length) problems.push('built-in packages lost');
+      if ((await client.query(`SELECT count(*)::int AS n FROM "package" WHERE id = ANY($1::text[]) AND "retiredAt" IS NULL`, [BUILTIN])).rows[0].n !== BUILTIN.length) problems.push('built-in packages lost');
       if ((await client.query(`SELECT count(*)::int AS n FROM "competency" WHERE id <> ALL($1::text[])`, [p.ids.competencies])).rows[0].n !== p.kept.competencies) problems.push('master competencies changed');
       const remaining = async (table, column, ids) => (ids.length === 0 ? 0 : (await client.query(`SELECT count(*)::int AS n FROM "${table}" WHERE "${column}" = ANY($1::text[])`, [ids])).rows[0].n);
       const left = {
