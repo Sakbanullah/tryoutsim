@@ -4,8 +4,10 @@ import type {
   AnswersPatch,
   BackupRecord,
   BackupSettings,
+  BasisRef,
   BootstrapResponse,
   DeletionImpact,
+  FieldError,
   DuplicateCluster,
   ExamConfig,
   GenerationJob,
@@ -31,7 +33,7 @@ import type {
 } from '../types/contracts'
 import type { ApiClient } from '../data/client'
 import type { Failure, Result } from '../data/errors'
-import { CONFIGS, OUTSTANDING_WARNINGS, PROVISIONAL_CONFIG_ID, REGULATORY_BASIS_HASH } from './configs'
+import { ACKNOWLEDGEMENT_WARNINGS, CONFIGS, PROVISIONAL_CONFIG_ID, REGULATORY_BASIS_HASH, configDeletionImpact } from './configs'
 import { QUESTIONS } from './questions'
 import { mockAnalytics } from './analytics'
 import { buildScoreResult, patchToAnswers } from './selfcheck'
@@ -41,7 +43,6 @@ import {
   BACKUP_SETTINGS,
   MATERIALS,
   PACKAGES,
-  QUESTION_BATCHES,
   QUESTION_REPORTS,
   SEED_SESSIONS,
   SUBMATERI,
@@ -92,7 +93,13 @@ type Session = {
 }
 
 const sessions = new Map<string, Session>()
+/** Seed sessions removed by a bulk delete; the seed array itself is the product fixture and is never mutated. */
+const removedSeeds = new Set<string>()
+/** Packages removed by a bulk delete (the seed list stays immutable). */
+const removedPackages = new Set<string>()
 let approval: ProvisionalApproval | null = null
+/** The newest approval per config id — history outlives a version bump, as the `provisional_approval` rows do. */
+export const approvalHistory = new Map<string, ProvisionalApproval>()
 let jobSeq = 1
 const jobs = new Map<string, GenerationJob>()
 
@@ -251,22 +258,103 @@ const bootstrap = (): BootstrapResponse => ({
 const wait = () => new Promise<void>((r) => setTimeout(r, 220))
 
 /**
- * Advances a job one poll step: `queued` → `running`, then one more created draft per call until the
- * requested count is reached (`done`). Drafts carry the shape QUESTION_SPECIFICATION §1 shows for review.
+ * Advances a job one poll step: `queued` → `running`, then one more stored question per call until the
+ * requested count is reached (`done`). A stored question is a normal bank question (AUD-95): the mock adds it
+ * to the roster as `active`, with no review step. The last call rejects one candidate so the report's
+ * `rejected` count has something to show.
  */
 function advance(job: GenerationJob): GenerationJob {
   if (job.status === 'queued') {
     job.status = 'running'
   } else if (job.status === 'running') {
-    const draft = rosterQuestions()[job.created % Math.max(rosterQuestions().length, 1)]
-    job.created += 1
+    const draft = rosterQuestions()[job.produced % Math.max(rosterQuestions().length, 1)]
     if (draft) {
-      job.drafts = [...(job.drafts ?? []), { questionId: `q-gen-${job.jobId}-${job.created}`, stem: draft.stem, lifecycle: 'draft' }]
-      pushNotification('draft_generated', 'info', { jobId: job.jobId, created: job.created })
+      job.produced += 1
+      job.created += 1
+      job.questions = [...job.questions, { questionId: `q-gen-${job.jobId}-${job.produced}`, stem: draft.stem, lifecycle: 'active' }]
+      pushNotification('generation_completed', 'info', { jobId: job.jobId, produced: job.produced })
     }
-    if (job.created >= job.requested) job.status = 'done'
+    if (job.produced >= job.requested) {
+      job.status = 'done'
+      job.rejected += 1
+    }
   }
   return { ...job }
+}
+
+/** A fresh job row, shaped like `JobReport` with nothing produced yet. */
+function newJob(jobId: string, requested: number): GenerationJob {
+  return {
+    jobId, status: 'queued', requested, produced: 0, created: 0, rejected: 0, failed: 0, unparsed: 0,
+    partial: false, questions: [],
+  }
+}
+
+/** The mock's PACKAGES pins only CPNS configs; a Sekolah Kedinasan row is never addressable (AGENTS.md constraint 2). */
+const isAddressable = (c: ExamConfig): boolean => c.pathway === 'CPNS' && c.state !== 'official_verified'
+
+/** The detail shape: the stored row plus the two fields the route derives — `acknowledgements` and `approval`. */
+const toDetail = (c: ExamConfig): ExamConfig => ({ ...c, acknowledgements: acknowledgementsFor(c), approval: approvalBinding(c) })
+
+/** The `ConfigSummary` row `GET /exam-configs` sends. */
+const toSummary = (c: ExamConfig) => ({
+  configId: c.id,
+  configVersion: c.configVersion,
+  scoringVersion: c.scoringVersion,
+  state: c.state,
+  label: c.notice,
+  thresholds: c.thresholds ?? { mode: 'none' as const },
+  examYear: c.examYear,
+  approvedAt: approvalBinding(c)?.approvedByUserAt ?? null,
+})
+
+/** The approval bound to this config's current `(configVersion, scoringVersion)`, or `null`. */
+function approvalBinding(c: ExamConfig): ProvisionalApproval | null {
+  return approval && sameVersions(c, approval) ? approval : null
+}
+
+/** The fixed list while the config is `provisional`, nothing otherwise (backend `acknowledgementsFor`). */
+const acknowledgementsFor = (c: ExamConfig) => (c.state === 'provisional' ? ACKNOWLEDGEMENT_WARNINGS : [])
+
+/** Required ids exactly once, no unknown id, no duplicate — the backend's `acknowledgement_failures`. */
+function acknowledgementFields(given: string[], required: Array<{ id: string }>): FieldError[] {
+  const wanted = required.map((w) => w.id)
+  const missing = wanted.filter((id) => !given.includes(id))
+  const extra = given.filter((id) => !wanted.includes(id))
+  const fields: FieldError[] = []
+  if (missing.length > 0) fields.push({ path: 'acknowledgedWarnings', message: `Semua peringatan wajib dicentang: ${missing.join(', ')}.`, rule: 'acknowledgement_exact_set' })
+  if (extra.length > 0) fields.push({ path: 'acknowledgedWarnings', message: `Bukan peringatan yang berlaku: ${extra.join(', ')}.`, rule: 'acknowledgement_exact_set' })
+  if (given.length !== new Set(given).size) fields.push({ path: 'acknowledgedWarnings', message: 'Satu peringatan hanya boleh dicentang sekali.', rule: 'acknowledgement_exact_set' })
+  return fields
+}
+
+const CONFIG_DRAFT_FIELDS = ['id', 'examYear', 'state', 'durationMinutes', 'counts', 'weights', 'maxScore', 'scoringVersion', 'thresholds', 'basisRefs', 'notice', 'acknowledgedWarnings']
+
+/** A neutral citation for a created config that names none; it asserts nothing beyond the product's scope. */
+const MOCK_BASIS_REF: BasisRef = {
+  document: 'Batasan ruang lingkup produk (mock)',
+  number: '-',
+  tier: 'UNVERIFIED',
+  pathway: 'CPNS',
+  examYear: 2026,
+  scope: 'Konfigurasi yang diisi pengguna, belum punya dasar hukum.',
+  sourceUrl: '',
+}
+
+/** `deletion-impact` for one config from the mock's current state; `null` when no such config exists. */
+function deletionImpactOf(id: string) {
+  const config = CONFIGS.find((c) => c.id === id)
+  if (!config) return null
+  // The same resolver `openSession` uses: an unpinned package falls back to the provisional config.
+  const used = [
+    ...SEED_SESSIONS.filter((r) => !removedSeeds.has(r.id)),
+    ...[...sessions.values()].map((s) => s.summary),
+  ].filter((s) => {
+    const pkg = PACKAGES.find((p) => p.id === s.packageId)
+    return (s.configId ?? (pkg && configForPackage(pkg))) === id
+  }).length
+  const pinned = PACKAGES.filter((p) => p.configId === id).length
+  return configDeletionImpact(config, used, pinned, (approvalHistory ? approvalHistory.has(id) : approval?.configId === id), CONFIGS.filter(isAddressable).length)
 }
 
 /** Splits (configId, mode) into the session fields; the client only sends a package id. */
@@ -333,32 +421,26 @@ export const mockClient: ApiClient = {
 
   async examConfigs() {
     await wait()
-    return ok(CONFIGS)
+    // The detail type is the superset; the server's rows carry only the summary fields.
+    return ok(CONFIGS.filter(isAddressable).map(toSummary) as unknown as ExamConfig[])
   },
 
   async examConfig(id) {
     await wait()
-    const config = CONFIGS.find((c) => c.id === id)
-    return config ? ok(config) : fail(notFound('konfigurasi'))
+    const config = CONFIGS.find((c) => c.id === id && isAddressable(c))
+    return config ? ok(toDetail(config)) : fail(notFound('konfigurasi'))
   },
 
   async approveConfig(id, body) {
     await wait()
-    const config = CONFIGS.find((c) => c.id === id)
+    const config = CONFIGS.find((c) => c.id === id && isAddressable(c))
     if (!config) return fail(notFound('konfigurasi'))
+    const fields = acknowledgementFields(body.acknowledgedWarnings, acknowledgementsFor(config))
+    if (body.configId !== id) fields.push({ path: 'configId', message: 'configId harus sama dengan id di alamat.', rule: 'matches_path' })
+    if (fields.length > 0) return fail({ status: 400, code: 'VALIDATION_FAILED', fields })
     if (config.state !== 'provisional') return fail(conflict('not_provisional'))
-    const missing = OUTSTANDING_WARNINGS.filter((w) => !body.acknowledgedWarnings.includes(w.id))
-    if (missing.length > 0) {
-      return fail({
-        status: 400,
-        code: 'VALIDATION_FAILED',
-        fields: missing.map((m) => ({
-          path: 'acknowledgedWarnings',
-          message: `Peringatan ${m.id} belum dicentang.`,
-          rule: 'all_outstanding_warnings',
-        })),
-      })
-    }
+    const existing = approvalBinding(config)
+    if (existing) return ok({ approvedByUserAt: existing.approvedByUserAt })
     approval = {
       configId: config.id,
       configVersion: config.configVersion,
@@ -368,49 +450,100 @@ export const mockClient: ApiClient = {
       approvedBy: 'Pengguna lokal',
       acknowledgedWarnings: [...body.acknowledgedWarnings],
     }
-    config.approvedAt = approval.approvedByUserAt
+    approvalHistory.set(config.id, approval)
     return ok({ approvedByUserAt: approval.approvedByUserAt })
   },
 
+  /**
+   * `POST /exam-configs`. Only the documented fields exist; an unknown field is a 400 before anything is
+   * written, and the acknowledgements must be exactly the provisional set.
+   */
   async createExamConfig(body) {
     await wait()
-    const missing = OUTSTANDING_WARNINGS.filter((w) => !body.acknowledgedWarnings.includes(w.id))
-    if (missing.length > 0) {
+    const unknown = Object.keys(body).filter((key) => !CONFIG_DRAFT_FIELDS.includes(key))
+    if (unknown.length > 0) {
       return fail({
         status: 400,
         code: 'VALIDATION_FAILED',
-        fields: missing.map((m) => ({ path: 'acknowledgedWarnings', message: `Peringatan ${m.id} belum dicentang.`, rule: 'all_outstanding_warnings' })),
+        fields: unknown.map((key) => ({ path: key, message: `${key} bukan isian yang diterima.`, rule: 'unknown_field' })),
       })
     }
-    const config = {
-      id: `skd-cpns-${body.examYear}-draft-${CONFIGS.length}`,
-      examYear: body.examYear,
-      pathway: 'CPNS' as const,
-      state: 'provisional' as const,
+    const fields = acknowledgementFields(body.acknowledgedWarnings, ACKNOWLEDGEMENT_WARNINGS)
+    if (CONFIGS.some((c) => c.id === body.id)) fields.push({ path: 'id', message: 'Id konfigurasi ini sudah dipakai.', rule: 'id_exists' })
+    if (fields.length > 0) return fail({ status: 400, code: 'VALIDATION_FAILED', fields })
+    const { acknowledgedWarnings: _ack, ...stored } = structuredClone(body)
+    const config: ExamConfig = {
+      ...stored,
+      pathway: 'CPNS',
       configVersion: 1,
-      scoringVersion: 1,
-      regulatoryBasis: CONFIGS.find((c) => c.id === PROVISIONAL_CONFIG_ID)?.regulatoryBasis ?? [],
-      structure: {},
-      scoring: {},
-      thresholds: { ...body.thresholds, source: { document: 'Nilai yang diisi pengguna (mock)', number: '-', tier: 'UNVERIFIED' as const, pathway: 'CPNS' as const } },
-      notice: 'Aturan CPNS 2026 belum terbit. Ambang batas ini diisi pengguna dan belum terverifikasi; hasil tidak memuat putusan kelulusan sampai ada dasar hukum dan persetujuan.',
-      derivedFrom: PROVISIONAL_CONFIG_ID,
+      regulatoryBasisHash: REGULATORY_BASIS_HASH,
+      regulatoryBasis: body.basisRefs.length > 0 ? body.basisRefs : [MOCK_BASIS_REF],
+      structure: {
+        durationMinutes: body.durationMinutes,
+        itemCount: body.counts.twk + body.counts.tiu + body.counts.tkp,
+        counts: { TWK: body.counts.twk, TIU: body.counts.tiu, TKP: body.counts.tkp },
+        maxScore: body.maxScore,
+      },
+      scoring: {
+        scoringVersion: body.scoringVersion,
+        tkpWeightRange: [body.weights.tkpMin, body.weights.tkpMax],
+        perQuestionMax: { TWK: body.weights.twk, TIU: body.weights.tiu, TKP: body.weights.tkpMax },
+        unansweredScoreBounds: { min: 0, max: 0 },
+        unansweredRule: 'zero',
+      },
+      thresholds:
+        body.thresholds.mode === 'none'
+          ? { mode: 'none', source: body.basisRefs[0] ?? MOCK_BASIS_REF }
+          : { ...body.thresholds, source: body.basisRefs[0] ?? MOCK_BASIS_REF },
     }
     CONFIGS.push(config)
-    return ok(config)
+    return ok(toDetail(config))
+  },
+
+  async configDeletionImpact(id) {
+    await wait()
+    const impact = deletionImpactOf(id)
+    return impact ? ok(impact) : fail(notFound('konfigurasi'))
+  },
+
+  async deleteExamConfig(id) {
+    await wait()
+    const impact = deletionImpactOf(id)
+    if (!impact) return fail(notFound('konfigurasi'))
+    if (!impact.deletable) return fail(conflict(impact.blockers[0].reason))
+    CONFIGS.splice(CONFIGS.findIndex((c) => c.id === id), 1)
+    if (approval?.configId === id) approval = null
+    approvalHistory.delete(id)
+    return ok(null)
   },
 
   // ── packages + session start ────────────────────────────────────────────────────────────────────
 
+  /**
+   * `POST /packages/bulk-delete`. Same rule as the server: every id must name a package, and the built-in templates
+   * are never deletable, so a refused call removes nothing.
+   */
+  async bulkDeletePackages(ids) {
+    await wait()
+    const unique = [...new Set(ids)]
+    const rows = unique.map((id) => PACKAGES.find((p) => p.id === id))
+    if (rows.some((row) => row === undefined)) return fail(notFound('paket'))
+    if (rows.some((row) => row?.source === 'builtin')) {
+      return fail(conflict('builtin_package'))
+    }
+    for (const id of unique) removedPackages.add(id)
+    return ok({ deletedCount: unique.length, sessionsDeleted: 0 })
+  },
+
   async packages(mode) {
     await wait()
-    const active = PACKAGES.filter((p) => p.retiredAt === null)
+    const active = PACKAGES.filter((p) => p.retiredAt === null && !removedPackages.has(p.id))
     return ok(mode ? active.filter((p) => p.mode === mode) : active)
   },
 
   async package(id) {
     await wait()
-    const pkg = PACKAGES.find((p) => p.id === id)
+    const pkg = PACKAGES.find((p) => p.id === id && !removedPackages.has(id))
     return pkg ? ok(pkg) : fail(notFound('paket'))
   },
 
@@ -463,7 +596,7 @@ export const mockClient: ApiClient = {
 
   async sessions(mode) {
     await wait()
-    const rows = [...SEED_SESSIONS, ...[...sessions.values()].map((s) => s.summary)]
+    const rows = [...SEED_SESSIONS.filter((r) => !removedSeeds.has(r.id)), ...[...sessions.values()].map((s) => s.summary)]
     const filtered = mode ? rows.filter((r) => r.mode === mode) : rows
     return ok([...filtered].sort((a, b) => b.startedAt.localeCompare(a.startedAt)))
   },
@@ -680,8 +813,26 @@ export const mockClient: ApiClient = {
 
   async deleteSession(id) {
     await wait()
-    if (!sessions.delete(id)) return fail(notFound('sesi'))
+    if (!sessions.delete(id) && !SEED_SESSIONS.some((s) => s.id === id && !removedSeeds.has(s.id))) return fail(notFound('sesi'))
+    removedSeeds.add(id)
     return ok(null)
+  },
+
+  /**
+   * `POST /sessions/bulk-delete`. One outcome per id like the server: an unknown id is reported, and the ids that do
+   * exist are still removed (API_ENDPOINTS §4).
+   */
+  async bulkDeleteSessions(ids) {
+    await wait()
+    const unique = [...new Set(ids)]
+    const outcomes = unique.map((sessionId) => {
+      const exists = sessions.has(sessionId) || SEED_SESSIONS.some((s) => s.id === sessionId)
+      if (!exists) return { sessionId, deleted: false, error: { code: 'NOT_FOUND', reason: null } }
+      sessions.delete(sessionId)
+      removedSeeds.add(sessionId)
+      return { sessionId, deleted: true }
+    })
+    return ok({ deletedCount: outcomes.filter((o) => o.deleted).length, outcomes })
   },
 
   // ── analytics + recommendations ─────────────────────────────────────────────────────────────────
@@ -754,7 +905,6 @@ export const mockClient: ApiClient = {
     if (filter.competencyId) rows = rows.filter((q) => q.competencyId.startsWith(filter.competencyId!))
     if (filter.difficulty) rows = rows.filter((q) => q.difficulty === filter.difficulty)
     if (filter.lifecycle) rows = rows.filter((q) => q.lifecycle === filter.lifecycle)
-    if (filter.provenance) rows = rows.filter((q) => q.provenance.kind === filter.provenance)
     return ok(rows)
   },
 
@@ -779,8 +929,9 @@ export const mockClient: ApiClient = {
       options: body.options.map((o) => ({ key: o.key, text: o.text })),
       answerKey: { ...body.answerKey, scoringVersion: 1 },
       explanation: body.explanation,
+      // A manual question passes the same technical validation and is stored `active` at once (AUD-95).
       provenance: { kind: 'human_authored', authoredAt: now },
-      lifecycle: 'draft',
+      lifecycle: 'active',
       review: { reviewer: 'Pengguna lokal', reviewedAt: now, decision: 'accepted' },
       validation: { contentHash: `mock-manual-${QUESTIONS.length + 1}`, result: 'pass', checks: [{ id: 'V-01', passed: true }], validatorVersion: 'mock-1', validatedAt: now },
       language: 'id',
@@ -792,28 +943,15 @@ export const mockClient: ApiClient = {
     return ok(question)
   },
 
-  async acceptQuestion(id, body) {
-    await wait()
-    return mutate(id, (q) => {
-      if (q.lifecycle !== 'draft' && q.lifecycle !== 'ai_validated' && q.lifecycle !== 'quarantined') {
-        return { fail: illegal }
-      }
-      return {
-        next: {
-          ...q,
-          lifecycle: body.decision === 'accepted' ? 'human_reviewed' : 'rejected',
-          review: { ...q.review, decision: body.decision, reviewedAt: new Date().toISOString() },
-        },
-      }
-    })
-  },
-
   async activateQuestion(id) {
     await wait()
+    // Legacy rows only; the stored content decides (QUESTION_SPECIFICATION §3.3).
     return mutate(id, (q) => {
-      if (q.lifecycle !== 'human_reviewed') return { fail: illegal }
+      if (!['draft', 'ai_validated', 'human_reviewed', 'quarantined'].includes(q.lifecycle)) {
+        return { fail: conflict('not_activatable') }
+      }
       const checksPass = q.validation?.result === 'pass'
-      if (!checksPass) return { fail: conflict('validation_missing') }
+      if (!checksPass) return { fail: conflict('validation_failed') }
       return { next: { ...q, lifecycle: 'active' } }
     })
   },
@@ -835,6 +973,21 @@ export const mockClient: ApiClient = {
       return QUESTIONS[index]
     })
     return ok(archived)
+  },
+
+  /**
+   * `POST /questions/bulk-delete`: delete for good. Every id must exist first, so a refused call removes nothing.
+   */
+  async bulkDeleteQuestions(ids) {
+    await wait()
+    const unique = [...new Set(ids)]
+    if (unique.some((id) => !QUESTIONS.some((q) => q.id === id))) return fail(notFound('soal'))
+    let index = QUESTIONS.length - 1
+    while (index >= 0) {
+      if (unique.includes(QUESTIONS[index].id)) QUESTIONS.splice(index, 1)
+      index -= 1
+    }
+    return ok({ deletedCount: unique.length, sessionsDeleted: 0 })
   },
 
   async quarantineQuestion(id, reason) {
@@ -887,23 +1040,6 @@ export const mockClient: ApiClient = {
   async decideReport() {
     await wait()
     return fail(notFound('laporan'))
-  },
-
-  async questionBatches() {
-    await wait()
-    return ok(QUESTION_BATCHES)
-  },
-
-  async recordSample(batchId, body) {
-    await wait()
-    const batch = QUESTION_BATCHES.find((b) => b.batchId === batchId)
-    if (!batch) return fail(notFound('batch'))
-    if (body.outcome === 'findings' && body.findings.length === 0) {
-      return fail({ status: 400, code: 'VALIDATION_FAILED', fields: [{ path: 'findings', message: 'Temuan wajib diisi bila hasilnya "findings".', rule: 'min_items' }] })
-    }
-    const sampleSize = body.outcome === 'findings' ? Math.max(body.findings.length, 3) : 3
-    Object.assign(batch, { sampleStatus: 'sampled' as const, sampleSize })
-    return ok(batch)
   },
 
   // ── materials ───────────────────────────────────────────────────────────────────────────────────
@@ -1046,7 +1182,7 @@ export const mockClient: ApiClient = {
     await wait()
     if (!rosterQuestions().length) return fail(conflict('no_eligible_stock'))
     const jobId = `job-${jobSeq++}`
-    jobs.set(jobId, { jobId, status: 'queued', requested: body.count, created: 0, failed: 0, createdAt: new Date().toISOString() })
+    jobs.set(jobId, newJob(jobId, body.count))
     return ok({ jobId })
   },
 
@@ -1066,7 +1202,7 @@ export const mockClient: ApiClient = {
     const job = jobs.get(jobId)
     if (!job) return fail(notFound('pekerjaan'))
     if (job.status !== 'failed' && job.status !== 'interrupted') return fail(conflict('not_retryable'))
-    const restarted: GenerationJob = { jobId: job.jobId, status: 'queued', requested: job.requested, created: 0, failed: 0, createdAt: new Date().toISOString() }
+    const restarted: GenerationJob = newJob(job.jobId, job.requested)
     jobs.set(jobId, restarted)
     return ok({ ...restarted })
   },

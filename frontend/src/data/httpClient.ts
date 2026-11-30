@@ -1,9 +1,12 @@
 import type {
   AiRouting,
   BootstrapResponse,
+  ConfigDeletionImpact,
   DeletionImpact,
   DuplicateCluster,
   ExamConfig,
+  BulkDeleteResult,
+  BulkDeleteSessionsResult,
   GenerationJob,
   Material,
   Notification,
@@ -11,11 +14,11 @@ import type {
   ProviderTestResult,
   ProviderView,
   Question,
-  QuestionBatch,
   QuestionDraft,
   QuestionReport,
   ReviewQuestion,
   ScoreResult,
+  ValidationRecord,
   SessionDetail,
   SessionQuestion,
   SessionSummary,
@@ -96,6 +99,19 @@ function toFailure(status: number, body: unknown, retryAfter: string | null): Fa
       if (status === 426) {
         return { status: 426, code: 'CONTRACT_MISMATCH', expected: '1', actual: error?.message ?? 'unknown' }
       }
+      if (status >= 501 && status <= 511) {
+        // Any other server error is still the backend's answer, not a transport failure.
+        return { status: 501, code: code === '' ? 'INTERNAL' : code, message: error?.message ?? 'The server could not finish the request.' }
+      }
+      if (status === 500) {
+        // The backend's own failure: keep its code and message, and the reason it names (a scrubbed sentence).
+        return {
+          status: 500,
+          code: code === '' ? 'INTERNAL' : code,
+          message: error?.message ?? 'The server could not finish the request.',
+          reason: typeof details?.reason === 'string' ? details.reason : null,
+        }
+      }
       return { status: 0, code: 'NETWORK', message: `${status} ${code || 'ERROR'}: ${error?.message ?? 'request failed'}` }
   }
 }
@@ -157,13 +173,43 @@ function toPackage(raw: Wire): Package {
  */
 function toQuestion(raw: Wire): Question {
   const difficulty = typeof raw.difficulty === 'object' && raw.difficulty !== null ? raw.difficulty.aiInitial : raw.difficulty
-  return { ...raw, difficulty, explanation: raw.explanation ?? '' } as Question
+  const validation = raw.validation ?? undefined
+  const mappedValidation: ValidationRecord | undefined = validation
+    ? {
+        contentHash: typeof validation.contentHash === 'string' ? validation.contentHash : '',
+        result: validation.result === 'pass' ? 'pass' : validation.result === 'fail' ? 'fail' : 'flagged',
+        // The route sends the newest `validation_record` row, which carries the result and the hash, not a per-check
+        // list; the page says so instead of iterating a field that never arrives.
+        checks: Array.isArray(validation.checks) ? validation.checks : [],
+        validatorVersion: typeof validation.validatorVersion === 'string' ? validation.validatorVersion : '',
+        validatedAt: typeof validation.validatedAt === 'string' ? validation.validatedAt : '',
+      }
+    : undefined
+  return {
+    ...raw,
+    difficulty,
+    explanation: raw.explanation ?? '',
+    review: raw.review ?? { reviewer: '', reviewedAt: '', decision: 'accepted' },
+    validation: mappedValidation,
+  } as Question
 }
 
 /** `toMaterial` sends `approval: { version } | null`; `Material` carries `approvalVersion`. */
 function toMaterial(raw: Wire): Material {
   const { approval, ...rest } = raw
   return { ...rest, approvalVersion: approval?.version ?? null } as Material
+}
+
+/**
+ * Backend `JobReport` → the screen's `GenerationJob` (GENERATION_JOBS §3). The wire says `completed`; the screens use
+ * `done`. `failureCategory` is the one the report puts first, so the detail page's single-line failure notice has it.
+ */
+function toJob(raw: Wire): GenerationJob {
+  return {
+    ...raw,
+    status: raw.status === 'completed' ? 'done' : raw.status,
+    failureCategory: Object.keys(raw.failureCategories ?? {})[0],
+  } as GenerationJob
 }
 
 /** `toReport` names `contentVersion` / `reportedAt`; `QuestionReport` uses `targetContentVersion` / `createdAt`. */
@@ -205,23 +251,6 @@ function toQuestionWriteBody(body: QuestionDraft) {
     answerKey: body.answerKey,
     explanation: body.explanation,
     difficultyAiInitial: body.difficulty,
-  }
-}
-
-/**
- * `GET /question-batches` groups questions by generation batch. It carries no `createdAt`, no per-batch passed or
- * quarantined count and no sample size (GAP); those arrive as the documented-sentinel values below, never as a guess.
- */
-function toBatchSummary(raw: Wire): QuestionBatch {
-  const status: string = raw.status ?? ''
-  return {
-    batchId: raw.batchId,
-    createdAt: '',
-    total: raw.questions,
-    passedForSampling: 0,
-    quarantined: 0,
-    sampleStatus: status.startsWith('sampled') ? 'sampled' : 'pending',
-    sampleSize: null,
   }
 }
 
@@ -269,8 +298,14 @@ function buildClient(): ApiClient {
       const res = await request<{ approval: { approvedByUserAt: string } }>('POST', `/exam-configs/${encodeURIComponent(id)}/approval`, body)
       return res.ok ? ok({ approvedByUserAt: res.data.approval.approvedByUserAt }) : res
     },
-    async createExamConfig() {
-      return { ok: false, failure: notAvailable('POST /exam-configs') }
+    async createExamConfig(body) {
+      return request<ExamConfig>('POST', '/exam-configs', body)
+    },
+    async configDeletionImpact(id) {
+      return request<ConfigDeletionImpact>('GET', `/exam-configs/${encodeURIComponent(id)}/deletion-impact`)
+    },
+    async deleteExamConfig(id) {
+      return request<null>('DELETE', `/exam-configs/${encodeURIComponent(id)}`)
     },
 
     // ── packages + session start ───────────────────────────────────────────────────────────────────────────
@@ -377,7 +412,6 @@ function buildClient(): ApiClient {
           competencyId: filter.competencyId,
           difficultyAiInitial: filter.difficulty,
           lifecycle: filter.lifecycle,
-          provenance: filter.provenance,
         })}`,
       )
       return res.ok ? ok(res.data.items.map(toQuestion)) : res
@@ -393,10 +427,6 @@ function buildClient(): ApiClient {
       const res = await request<Wire>('POST', '/questions', toQuestionWriteBody(body))
       return res.ok ? ok(toQuestion(res.data)) : res
     },
-    async acceptQuestion(id, body) {
-      const res = await request<Wire>('PATCH', `/questions/${encodeURIComponent(id)}/accept`, body)
-      return res.ok ? ok(toQuestion(res.data)) : res
-    },
     async activateQuestion(id) {
       const res = await request<Wire>('POST', `/questions/${encodeURIComponent(id)}/activate`)
       return res.ok ? ok(toQuestion(res.data)) : res
@@ -404,6 +434,15 @@ function buildClient(): ApiClient {
     async archiveQuestion(id) {
       const res = await request<Wire>('POST', `/questions/${encodeURIComponent(id)}/archive`)
       return res.ok ? ok(toQuestion(res.data)) : res
+    },
+    async bulkDeleteQuestions(ids) {
+      return request<BulkDeleteResult>('POST', '/questions/bulk-delete', { questionIds: ids })
+    },
+    async bulkDeletePackages(ids) {
+      return request<BulkDeleteResult>('POST', '/packages/bulk-delete', { packageIds: ids })
+    },
+    async bulkDeleteSessions(ids) {
+      return request<BulkDeleteSessionsResult>('POST', '/sessions/bulk-delete', { sessionIds: ids })
     },
     async bulkArchive(ids) {
       // Archive-only (PO decision). The route answers `{ archived: n }`; the rows are re-read to keep `Question[]`.
@@ -438,18 +477,6 @@ function buildClient(): ApiClient {
       const res = await request<Wire>('PATCH', `/question-reports/${encodeURIComponent(id)}`, { resolution: body.decision })
       return res.ok ? ok(toReport(res.data)) : res
     },
-    async questionBatches() {
-      const res = await request<Wire[]>('GET', '/question-batches')
-      return res.ok ? ok(res.data.map(toBatchSummary)) : res
-    },
-    async recordSample(batchId, body) {
-      const res = await request<{ batchId: string; status: string; questions: number }>('POST', `/question-batches/${encodeURIComponent(batchId)}/sample`, {
-        outcome: body.outcome,
-        findings: body.findings,
-      })
-      return res.ok ? ok(toBatchSummary(res.data)) : res
-    },
-
     // ── materials ─────────────────────────────────────────────────────────────────────────────────────────
     async materials() {
       const res = await request<Wire[]>('GET', '/materials')
@@ -516,15 +543,17 @@ function buildClient(): ApiClient {
       return request<{ jobId: string }>('POST', '/generation-jobs', body)
     },
     async generationJobs() {
-      return request<GenerationJob[]>('GET', '/generation-jobs')
+      const res = await request<Wire[]>('GET', '/generation-jobs')
+      return res.ok ? ok(res.data.map(toJob)) : res
     },
     async generationJob(jobId) {
-      return request<GenerationJob>('GET', `/generation-jobs/${encodeURIComponent(jobId)}`)
+      const res = await request<Wire>('GET', `/generation-jobs/${encodeURIComponent(jobId)}`)
+      return res.ok ? ok(toJob(res.data)) : res
     },
     async retryGenerationJob(jobId) {
       // `POST …/retry` answers `{ jobId, status }` only; the full report is a second read.
       const res = await request('POST', `/generation-jobs/${encodeURIComponent(jobId)}/retry`)
-      return res.ok ? request<GenerationJob>('GET', `/generation-jobs/${encodeURIComponent(jobId)}`) : res
+      return res.ok ? this.generationJob(jobId) : res
     },
     async notifications() {
       const res = await request<{ items: Notification[] }>('GET', '/notifications')
@@ -561,7 +590,7 @@ function buildClient(): ApiClient {
 
 // ── fixture seam ────────────────────────────────────────────────────────────────────────────────────────
 /** The pure mapping functions, exercised by `scripts/check-http-client.ts`; not imported by screens. */
-export const __httpMapping = { toFailure, toSessionDetail, toPackage, toQuestion, toMaterial, toReport, toScoreResult, toBatchSummary, toQuestionWriteBody }
+export const __httpMapping = { toJob, toFailure, toSessionDetail, toPackage, toQuestion, toMaterial, toReport, toScoreResult , toQuestionWriteBody }
 
 /**
  * The client instance. Declared last so every constant it closes over (`BASE`, `LOG_TAG`, `notAvailable`) is already

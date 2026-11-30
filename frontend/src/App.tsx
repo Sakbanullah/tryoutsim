@@ -20,7 +20,7 @@ import QuestionList from './features/lainnya/QuestionList'
 import QuestionDetail from './features/lainnya/QuestionDetail'
 import { GenerationProgress, GenerationSetup } from './features/lainnya/Generation'
 import AiSettings from './features/lainnya/AiSettings'
-import { ConfigDetail, ConfigList } from './features/lainnya/ConfigPages'
+import { ConfigCreate, ConfigDetail, ConfigList } from './features/lainnya/ConfigPages'
 import ReviewSoal from './features/lainnya/ReviewSoal'
 import { MaterialDetail, MaterialList } from './features/lainnya/Materi'
 import { PackageDetail, PackageList } from './features/lainnya/Paket'
@@ -54,6 +54,7 @@ export default function App() {
         <Route path="/lainnya/generasi/:jobId" element={<Layout><GenerationProgress /></Layout>} />
         <Route path="/lainnya/ai" element={<Layout><AiSettings /></Layout>} />
         <Route path="/lainnya/ujian" element={<Layout><ConfigList /></Layout>} />
+        <Route path="/lainnya/ujian/baru" element={<Layout><ConfigCreate /></Layout>} />
         <Route path="/lainnya/ujian/:id" element={<Layout><ConfigDetail /></Layout>} />
         <Route path="/lainnya/review" element={<Layout><ReviewSoal /></Layout>} />
         <Route path="/lainnya/materi" element={<Layout><MaterialList /></Layout>} />

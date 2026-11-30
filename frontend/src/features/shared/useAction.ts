@@ -36,8 +36,7 @@ export function useAction() {
 /** The one sentence a failed mutation shows in a Notice; codes are never rendered. */
 export function actionMessage(outcome: Outcome<never> | null): string | null {
   if (!outcome) return null
-  switch (outcome.kind) {
-    case 'validation':
+  switch (outcome.kind) {    case 'validation':
       return 'Ada isian yang belum sesuai. Periksa kolom yang ditandai.'
     case 'notFound':
       return 'Data ini sudah tidak ada. Muat ulang halaman.'
@@ -64,7 +63,7 @@ function conflictText(reason: string): string {
     case 'illegal_transition':
       return 'Langkah ini tidak diizinkan dari kondisi saat ini.'
     case 'not_provisional':
-      return 'Hanya konfigurasi sementara yang memerlukan persetujuan.'
+      return 'Konfigurasi ini bukan konfigurasi sementara yang memerlukan persetujuan.'
     case 'not_open':
     case 'session_not_open':
       return 'Sesi sudah tidak terbuka.'
@@ -79,12 +78,27 @@ function conflictText(reason: string): string {
     case 'global_model_unset':
       return 'Belum ada model AI global. Pilih satu model default di Pengaturan AI.'
     case 'provider_missing':
-      return 'Penyedia model AI global sudah tidak ada. Pilih model lagi di Pengaturan AI.'
+      return 'Penyedia model AI global sudah dihapus. Pilih model di Pengaturan AI.'
+    // `model_missing`: the global model is set but the model is no longer offered by its provider.
+    case 'model_missing':
+      return 'Model AI global sudah tidak tersedia pada penyedia. Pilih model lagi di Pengaturan AI.'
     case 'task_unmapped':
       // No route emits this any more; kept so a stale server is still explained rather than generic.
       return 'Belum ada model AI global. Pilih satu model default di Pengaturan AI.'
     case 'provider_untested':
       return 'Uji koneksi penyedia dulu di Pengaturan AI.'
+    case 'id_exists':
+      return 'Id konfigurasi ini sudah dipakai. Pilih id lain.'
+    case 'in_use_by_session':
+      return 'Konfigurasi ini dipakai sesi yang sudah ada. Hapus sesi tersebut dulu.'
+    case 'has_approval_history':
+      return 'Konfigurasi ini punya riwayat persetujuan, jadi tidak bisa dihapus.'
+    case 'has_package_pins':
+      return 'Masih ada versi paket yang memakai konfigurasi ini.'
+    case 'is_active_default':
+      return 'Konfigurasi ini adalah konfigurasi bawaan yang sedang berlaku.'
+    case 'last_usable_config':
+      return 'Ini satu-satunya konfigurasi yang masih bisa dipakai. Minimal satu harus ada.'
     case 'last_provider':
       return 'Penyedia terakhir tidak bisa dihapus: minimal satu penyedia harus ada.'
     case 'backup_running':

@@ -21,6 +21,8 @@ export type ErrorCode =
   | 'THRESHOLD_CONFIG_INVALID'
   | 'CONTRACT_MISMATCH'
   | 'UNSUPPORTED'
+  /** The backend's own failure (5xx): a response arrived, so it is not a transport failure. */
+  | 'INTERNAL'
 
 export type ApiError = {
   error: { code: ErrorCode; message: string; details: unknown; requestId: string }
@@ -197,13 +199,39 @@ export type BasisRef = {
   fetchedAt?: string
 }
 
+export type ThresholdMode = 'per_subtest_and_total' | 'per_subtest_only' | 'total_only'
+
 export type ThresholdSet = {
-  mode: 'per_subtest_and_total' | 'per_subtest_only' | 'total_only' | 'none'
+  mode: ThresholdMode | 'none'
   TWK?: number
   TIU?: number
   TKP?: number
   total?: number
   source: BasisRef
+}
+
+/** One warning the caller must acknowledge right now (`GET /exam-configs/:id` → `acknowledgements`). */
+export type Acknowledgement = { id: string; text: string }
+
+/**
+ * Body of `POST /exam-configs`. Exactly these fields: the server owns `pathway`, `dataProvenance`, `itemCount`,
+ * `configVersion` and `regulatoryBasisHash`, and an unknown field is a 400.
+ */
+export type ExamConfigDraft = {
+  id: string
+  examYear: number
+  state: 'provisional'
+  durationMinutes: number | null
+  counts: { twk: number; tiu: number; tkp: number }
+  weights: { twk: number; tiu: number; tkpMin: number; tkpMax: number }
+  maxScore: number
+  scoringVersion: number
+  thresholds:
+    | { mode: 'none' }
+    | { mode: ThresholdMode; TWK?: number; TIU?: number; TKP?: number; total?: number }
+  basisRefs: Array<Omit<BasisRef, 'effectiveDate' | 'fetchedAt'> & { pathway: 'CPNS'; examYear: number; scope: string; sourceUrl: string }>
+  notice: string
+  acknowledgedWarnings: string[]
 }
 
 /**
@@ -218,17 +246,38 @@ export type ExamConfig = {
   configVersion: number
   scoringVersion: number
   regulatoryBasis: BasisRef[]
+  /** Server-owned hash; present on the wire, never shown. */
+  regulatoryBasisHash?: string
   structure: unknown
   scoring: unknown
   thresholds?: ThresholdSet
   notice: string
+  /** The warnings to render and acknowledge now; `[]` for a non-provisional config. */
+  acknowledgements?: Acknowledgement[]
+  /** The approval bound to this `configVersion`, or `null`. `undefined` only on the summary listing. */
+  approval?: ProvisionalApproval | null
   derivedFrom?: string
   effectiveFrom?: string
   /**
-   * GAP — no documented field tells the frontend whether a provisional config is approved. The mock
-   * carries this display-only marker; the real contract must expose it or the badge cannot be truthful.
+   * Listing only (`GET /exam-configs` summaries carry it); the detail page reads `approval` instead.
+   * GAP: the detail shape does not document it.
    */
-  approvedAt?: string
+  approvedAt?: string | null
+}
+
+export type DeletionBlockerReason =
+  | 'in_use_by_session'
+  | 'has_approval_history'
+  | 'has_package_pins'
+  | 'is_active_default'
+  | 'last_usable_config'
+
+/** `GET /exam-configs/:id/deletion-impact` — what deleting a config removes, and what blocks it. */
+export type ConfigDeletionImpact = {
+  configId: string
+  deletable: boolean
+  blockers: Array<{ reason: DeletionBlockerReason; count?: number; message: string }>
+  impact: { basisRefsRemoved: number; thresholdsRemoved: number }
 }
 
 export type Lifecycle =
@@ -296,6 +345,8 @@ export type Question = {
   competencyId: string
   difficulty: 'easy' | 'medium' | 'hard'
   stem: string
+  /** Optional shared context (table, passage) that frames the stem; the backend sends `null` when there is none. */
+  stimulus?: string | null
   asset?: { ref: string; kind: 'image' | 'table'; alt: string }
   options: Array<{ key: 'A' | 'B' | 'C' | 'D' | 'E'; text: string }>
   answerKey: AnswerKey
@@ -411,17 +462,35 @@ export type GenerationRequest = {
   count: number
 }
 
-/** `GET /generation-jobs/:id` — GENERATION_JOBS §2–§3. No cancel/pause/resume state exists. */
+/**
+ * `GET /generation-jobs/:id` — GENERATION_JOBS §3. No cancel/pause/resume state exists. The four counts
+ * are canonical (AUD-95): `produced` stored, `created` returned by the provider in a completed batch,
+ * `rejected` read and refused, `failed` never delivered, `unparsed` not identifiable as a question.
+ */
 export type GenerationJob = {
   jobId: string
   status: 'queued' | 'running' | 'done' | 'failed' | 'interrupted'
   requested: number
+  produced: number
   created: number
+  rejected: number
   failed: number
-  createdAt: string
+  unparsed: number
+  partial: boolean
   failureCategory?: string
+  failureCategories?: Record<string, number>
   interruptedReason?: string
-  drafts?: Array<{ questionId: string; stem: string; lifecycle: Lifecycle }>
+  batches?: Array<{
+    batchId: string
+    status: 'completed' | 'failed' | 'interrupted'
+    produced: number
+    rejected: number
+    unparsed: number
+    rawResponseRef?: string
+    failureCategory?: string
+  }>
+  /** The stored questions — normal `active` bank questions, never drafts (AUD-95). */
+  questions: Array<{ questionId: string; stem: string; lifecycle: Lifecycle }>
 }
 
 /** GAP-M4 — duplicate clusters, counts only. */
@@ -556,24 +625,6 @@ export type QuestionReport = {
   createdAt: string
 }
 
-/**
- * `GET /question-batches` — the counts the review screen renders as returned. The sampled items
- * themselves have no defined shape (GAP-M3 sibling, see FRONTEND_GAP_REGISTER): the queue row carries
- * only what is documented.
- */
-export type QuestionBatch = {
-  batchId: string
-  createdAt: string
-  total: number
-  passedForSampling: number
-  quarantined: number
-  sampleStatus: 'pending' | 'sampled'
-  sampleSize: number | null
-}
-
-/** Sampling outcome submitted to `POST /question-batches/:batchId/sample` (API_ENDPOINTS §6). */
-export type SampleOutcome = 'clean' | 'findings' | 'systemic'
-
 /** `GET /settings/backup` and `GET /backups` — DEPLOYMENT_AND_BACKUP §2. */
 export type BackupSettings = { folder: string; keepLastN: number; maxAgeDays: number; dataLocation: string }
 export type BackupRecord = {
@@ -618,6 +669,20 @@ export type Notification = {
   createdAt: string
   readAt: string | null
   dismissedAt: string | null
+}
+
+/**
+ * `POST /questions/bulk-delete` and `POST /packages/bulk-delete` — the count actually removed. A refused request
+ * deletes nothing: every id is checked before the first row goes.
+ */
+export type BulkDeleteResult = { deletedCount: number; sessionsDeleted: number }
+
+/**
+ * `POST /sessions/bulk-delete` — one outcome per id, so a batch is reported honestly even when one entry fails.
+ */
+export type BulkDeleteSessionsResult = {
+  deletedCount: number
+  outcomes: Array<{ sessionId: string; deleted: boolean; error?: { code: string; reason: string | null } }>
 }
 
 /** Body of `POST /questions` — QUESTION_SPECIFICATION §1 (the authoring half only). */

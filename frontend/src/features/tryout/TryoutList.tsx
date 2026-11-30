@@ -11,6 +11,7 @@ import { PageHeader } from '../../ui/page'
 import { IconArrowUpRight, IconInfo, IconShield, IconTrash } from '../../ui/icons'
 import { readLastResultPointer } from '../shared/format'
 import { availabilityText, definitionTitle, repeatStatement, unavailableReason } from '../shared/package'
+import { SelectionBar, RowCheckbox, useSelection } from '../shared/selection'
 
 /**
  * Tryout pilih (`/tryout`) — one card per package from `GET /packages?mode=tryout`
@@ -20,6 +21,7 @@ import { availabilityText, definitionTitle, repeatStatement, unavailableReason }
  */
 export default function TryoutList() {
   const packages = useApi<Package[]>(() => api.packages('tryout'), [])
+  const [removed, setRemoved] = useState<string[]>([])
   // GAP-F1 is closed by `GET /sessions`; the pointer stays as the one-click shortcut to the last result.
   const last = readLastResultPointer()
 
@@ -39,30 +41,12 @@ export default function TryoutList() {
       ) : null}
 
       <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_300px] xl:items-start">
-        <OutcomeView state={packages.state} retry={packages.retry}>
-          {(list) =>
-            list.length === 0 ? (
-              <EmptyState
-                title="Belum ada paket tryout"
-                action={
-                  <Link to="/lainnya/generasi" className={buttonClass('primary')}>
-                    Buat soal dengan AI
-                  </Link>
-                }
-              >
-                Paket tryout tersedia setelah kumpulan soal memiliki soal aktif.
-              </EmptyState>
-            ) : (
-              <ul className="grid gap-4 md:grid-cols-2">
-                {list.map((p) => (
-                  <li key={p.id}>
-                    <PackageCard pkg={p} onDeleted={packages.retry} />
-                  </li>
-                ))}
-              </ul>
-            )
-          }
-        </OutcomeView>
+        <TryoutPackages
+          state={packages.state}
+          retry={packages.retry}
+          removed={removed}
+          onRemoved={setRemoved}
+        />
 
         <aside className="space-y-4 xl:sticky xl:top-6">
           <Panel tone="muted" className="p-5">
@@ -99,6 +83,86 @@ export default function TryoutList() {
         </aside>
       </div>
     </div>
+  )
+}
+
+/**
+ * The tryout packages with their selection bar. A component of its own: the selection hook must sit above the
+ * `OutcomeView` render prop. A package removed by the bulk call is dropped from the list in place.
+ */
+function TryoutPackages({
+  state,
+  retry,
+  removed,
+  onRemoved,
+}: {
+  state: Load<Package[]>
+  retry: () => void
+  removed: string[]
+  onRemoved: (ids: string[]) => void
+}) {
+  const remove = useAction()
+  const rows = state.phase === 'done' && state.outcome.kind === 'ok'
+    ? state.outcome.data.filter((p) => !removed.includes(p.id))
+    : []
+  const selection = useSelection(rows.map((p) => p.id))
+
+  return (
+    <OutcomeView state={state} retry={retry}>
+      {() =>
+        rows.length === 0 ? (
+          <EmptyState
+            title="Belum ada paket tryout"
+            action={
+              <Link to="/lainnya/generasi" className={buttonClass('primary')}>
+                Buat soal dengan AI
+              </Link>
+            }
+          >
+            Paket tryout tersedia setelah kumpulan soal memiliki soal aktif.
+          </EmptyState>
+        ) : (
+          <div className="space-y-4">
+            <Panel className="overflow-hidden">
+              <SelectionBar
+                selection={selection}
+                noun="paket"
+                eligibleCount={rows.length}
+                busy={remove.busy}
+                onDelete={async (ids) => {
+                  const done = await remove.run(() => api.bulkDeletePackages(ids))
+                  if (!done) return null
+                  onRemoved(ids)
+                  selection.clear()
+                  return { deleted: done.deletedCount, failed: ids.length - done.deletedCount }
+                }}
+              />
+              {remove.failure ? (
+                <div className="border-t border-border p-3">
+                  <Notice tone="danger">{actionMessage(remove.failure)}</Notice>
+                </div>
+              ) : null}
+            </Panel>
+            <ul className="grid gap-4 md:grid-cols-2">
+              {rows.map((p) => (
+                <li key={p.id} className="flex items-start gap-3">
+                  <span className="mt-5 flex h-6 w-6 shrink-0 items-center justify-center">
+                    <RowCheckbox
+                      checked={selection.has(p.id)}
+                      onChange={() => selection.toggle(p.id)}
+                      label={`Pilih paket ${p.titleId}`}
+                    />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <PackageCard pkg={p} onDeleted={retry} />
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )
+      }
+    </OutcomeView>
   )
 }
 

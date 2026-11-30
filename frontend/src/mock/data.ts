@@ -3,7 +3,6 @@ import type {
   BackupSettings,
   Material,
   Package,
-  QuestionBatch,
   QuestionReport,
   SessionSummary,
   SubmateriLeaf,
@@ -321,12 +320,6 @@ export const QUESTION_REPORTS: QuestionReport[] = [
     targetContentVersion: 1,
     createdAt: '2026-11-06T10:12:00.000Z',
   },
-]
-
-/** One batch awaiting a user sample (`sampleSize` null) and one already sampled. */
-export const QUESTION_BATCHES: QuestionBatch[] = [
-  { batchId: 'bat-02', createdAt: '2026-11-07T04:00:00.000Z', total: 12, passedForSampling: 11, quarantined: 1, sampleStatus: 'pending', sampleSize: null },
-  { batchId: 'bat-01', createdAt: '2026-11-02T04:00:00.000Z', total: 10, passedForSampling: 9, quarantined: 1, sampleStatus: 'sampled', sampleSize: 3 },
 ]
 
 // ── backup (GET /settings/backup, GET /backups) ──────────────────────────────────────────────────

@@ -1,17 +1,19 @@
 import { useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { api } from '../../data'
-import type { Lifecycle, Provenance, Question } from '../../types/contracts'
+import type { Lifecycle, Question } from '../../types/contracts'
 import { OutcomeView } from '../../shell/OutcomeView'
 import { useApi } from '../shared/useApi'
+import type { Load } from '../shared/useApi'
 import { actionMessage, useAction } from '../shared/useAction'
 import { Badge, Button, Dialog, EmptyState, Field, Notice, Panel, buttonClass, controlClass } from '../../ui/ui'
-import { LifecycleBadge, ProvenanceBadge } from '../shared/badges'
+import { LifecycleBadge } from '../shared/badges'
 import { labelOf } from '../shared/taxonomy'
 import { testName } from '../shared/format'
 import { BackLink } from '../../shell/Layout'
 import { PageHeader } from '../../ui/page'
 import { IconSearch, IconSparkle } from '../../ui/icons'
+import { SelectionBar, RowCheckbox, useSelection } from '../shared/selection'
 
 /**
  * Kumpulan soal (`/lainnya/soal`) — PAGE_SPECIFICATIONS §11.
@@ -34,13 +36,14 @@ const LIFECYCLES: Array<{ value: Lifecycle; label: string }> = [
   { value: 'archived', label: 'Arsip' },
 ]
 
-const FILTER_KEYS = ['q', 'test', 'lifecycle', 'provenance', 'difficulty'] as const
+const FILTER_KEYS = ['q', 'test', 'lifecycle', 'difficulty'] as const
 
 export default function QuestionList() {
   const [params, setParams] = useSearchParams()
-  const [selected, setSelected] = useState<Set<string>>(() => new Set())
   const bulk = useAction()
+  const remove = useAction()
   const [archived, setArchived] = useState<Question[]>([])
+  const [removed, setRemoved] = useState<string[]>([])
 
   const get = (key: (typeof FILTER_KEYS)[number]) => params.get(key) ?? ''
   const set = (key: (typeof FILTER_KEYS)[number], value: string) =>
@@ -57,7 +60,6 @@ export default function QuestionList() {
   const q = get('q')
   const test = get('test')
   const lifecycle = get('lifecycle')
-  const provenance = get('provenance')
   const difficulty = get('difficulty')
   const filtered = FILTER_KEYS.some((k) => get(k) !== '')
 
@@ -67,20 +69,13 @@ export default function QuestionList() {
         text: q || undefined,
         test: (test || undefined) as Question['test'] | undefined,
         lifecycle: (lifecycle || undefined) as Lifecycle | undefined,
-        provenance: (provenance || undefined) as Provenance['kind'] | undefined,
         difficulty: (difficulty || undefined) as Question['difficulty'] | undefined,
       }),
-    [q, test, lifecycle, provenance, difficulty],
+    [q, test, lifecycle, difficulty],
   )
 
   const reset = () => {
     setParams(new URLSearchParams(), { replace: true })
-    setSelected(new Set())
-  }
-
-  /** Selected ids that are still visible and active; a re-filter must never archive a hidden row. */
-  function selectionFor(rows: Question[]) {
-    return rows.filter((r) => selected.has(r.id) && r.lifecycle === 'active').map((r) => r.id)
   }
 
   return (
@@ -132,13 +127,6 @@ export default function QuestionList() {
                   </option>
                 ))}
               </Filter>
-              <Filter label="Asal soal" value={provenance} onChange={(v) => set('provenance', v)}>
-                <option value="">Semua</option>
-                <option value="ai_generated">AI</option>
-                <option value="ai_generated_human_reviewed">AI, sudah ditinjau</option>
-                <option value="human_authored">Tulisan sendiri</option>
-                <option value="official_historical">Arsip resmi</option>
-              </Filter>
               <Filter
                 label="Tingkat kesulitan"
                 value={difficulty}
@@ -163,90 +151,151 @@ export default function QuestionList() {
         </aside>
 
         <div className="min-w-0 space-y-3">
-          <OutcomeView state={list.state} retry={list.retry} loadingLines={5}>
-            {(loaded) => {
-              // Rows the bulk call just archived are shown as returned, without a re-fetch.
-              const rows = loaded.map((r) => archived.find((a) => a.id === r.id) ?? r)
-              const ids = selectionFor(rows)
-              return rows.length === 0 ? (
-                <EmptyState
-                  title="Tidak ada soal yang cocok"
-                  action={
-                    filtered ? (
-                      <button type="button" onClick={reset} className={buttonClass('secondary')}>
-                        Hapus saringan
-                      </button>
-                    ) : (
-                      <Link to="/lainnya/generasi" className={buttonClass('primary')}>
-                        Buat soal dengan AI
-                      </Link>
-                    )
-                  }
-                >
-                  {filtered ? 'Ubah filter untuk melihat soal lain.' : 'Kumpulan soal masih kosong.'}
-                </EmptyState>
-              ) : (
-                <Panel className="overflow-hidden">
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3">
-                    <p className="text-md font-medium">{rows.length} soal</p>
-                    {filtered ? <Badge tone="accent">Disaring</Badge> : <Badge tone="neutral">Semua soal</Badge>}
-                  </div>
-
-                  {ids.length > 0 ? (
-                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-primary-wash px-4 py-2.5">
-                      <p className="text-md font-medium" role="status">
-                        {ids.length} soal aktif dipilih
-                      </p>
-                      <div className="flex items-center gap-2">
-                        <Button size="sm" variant="quiet" onClick={() => setSelected(new Set())}>
-                          Batal pilih
-                        </Button>
-                        <ArchiveSelected
-                          ids={ids}
-                          busy={bulk.busy}
-                          onDone={(done) => {
-                            setSelected(new Set())
-                            setArchived((prev) => [...prev, ...done])
-                          }}
-                          action={bulk}
-                        />
-                      </div>
-                    </div>
-                  ) : null}
-
-                  <ul className="divide-y divide-border">
-                    {rows.map((row) => (
-                      <Row
-                        key={row.id}
-                        q={row}
-                        checked={selected.has(row.id)}
-                        onToggle={() =>
-                          setSelected((prev) => {
-                            const next = new Set(prev)
-                            if (next.has(row.id)) next.delete(row.id)
-                            else next.add(row.id)
-                            return next
-                          })
-                        }
-                      />
-                    ))}
-                  </ul>
-                  <p className="border-t border-border px-4 py-2.5 text-sm text-muted">
-                    Bidang: {(['TWK', 'TIU', 'TKP'] as const).map((t) => testName(t)).join(' · ')}. Arsip massal hanya
-                    untuk soal aktif; tidak ada sunting massal.
-                  </p>
-                  {bulk.failure ? (
-                    <div className="border-t border-border p-3">
-                      <Notice tone="danger">{actionMessage(bulk.failure)}</Notice>
-                    </div>
-                  ) : null}
-                </Panel>
-              )
-            }}
-          </OutcomeView>
+          <QuestionTable
+            state={list.state}
+            retry={list.retry}
+            archived={archived}
+            removed={removed}
+            filtered={filtered}
+            onReset={reset}
+            bulk={bulk}
+            remove={remove}
+            onArchived={(done) => setArchived((prev) => [...prev, ...done])}
+            onRemoved={(ids) => setRemoved((prev) => [...prev, ...ids])}
+          />
         </div>
       </div>
     </div>
+  )
+}
+
+/* ── Table ───────────────────────────────────────────────────────────────────────────── */
+
+/**
+ * The result list with its selection bar. A component of its own because the selection hook must sit above the
+ * `OutcomeView` render prop (hooks cannot be called inside one). `archived` and `removed` are the ids the last bulk
+ * calls touched, so the table updates in place without re-fetching the page.
+ */
+function QuestionTable({
+  state,
+  retry,
+  archived,
+  removed,
+  filtered,
+  onReset,
+  bulk,
+  remove,
+  onArchived,
+  onRemoved,
+}: {
+  state: Load<Question[]>
+  retry: () => void
+  archived: Question[]
+  removed: string[]
+  filtered: boolean
+  onReset: () => void
+  bulk: ReturnType<typeof useAction>
+  remove: ReturnType<typeof useAction>
+  onArchived: (done: Question[]) => void
+  onRemoved: (ids: string[]) => void
+}) {
+  const rows = state.phase === 'done' && state.outcome.kind === 'ok'
+    ? state.outcome.data
+      .map((r) => archived.find((a) => a.id === r.id) ?? r)
+      .filter((r) => !removed.includes(r.id))
+    : []
+  const selection = useSelection(rows.map((r) => r.id))
+  const actives = rows.filter((r) => r.lifecycle === 'active' && selection.has(r.id)).map((r) => r.id)
+
+  return (
+    <OutcomeView state={state} retry={retry} loadingLines={5}>
+      {() =>
+        rows.length === 0 ? (
+          <EmptyState
+            title={removed.length > 0 && !filtered ? 'Bank soal kosong' : 'Tidak ada soal yang cocok'}
+            action={
+              removed.length > 0 && !filtered ? (
+                <Link to="/lainnya/generasi" className={buttonClass('primary')}>
+                  Buat soal dengan AI
+                </Link>
+              ) : filtered ? (
+                <button type="button" onClick={onReset} className={buttonClass('secondary')}>
+                  Hapus saringan
+                </button>
+              ) : (
+                <Link to="/lainnya/generasi" className={buttonClass('primary')}>
+                  Buat soal dengan AI
+                </Link>
+              )
+            }
+          >
+            {removed.length > 0 && !filtered
+              ? 'Semua soal sudah dihapus. Buat soal baru untuk mulai lagi.'
+              : filtered
+                ? 'Ubah filter untuk melihat soal lain.'
+                : 'Kumpulan soal masih kosong.'}
+          </EmptyState>
+        ) : (
+          <Panel className="overflow-hidden">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3">
+              <p className="text-md font-medium">{rows.length} soal</p>
+              {filtered ? <Badge tone="accent">Disaring</Badge> : <Badge tone="neutral">Semua soal</Badge>}
+            </div>
+
+            <SelectionBar
+              selection={selection}
+              noun="soal"
+              eligibleCount={rows.length}
+              busy={remove.busy || bulk.busy}
+              onDelete={async (ids) => {
+                const done = await remove.run(() => api.bulkDeleteQuestions(ids))
+                if (!done) return null
+                onRemoved(ids)
+                selection.clear()
+                return { deleted: done.deletedCount, failed: ids.length - done.deletedCount }
+              }}
+            >
+              {actives.length > 0 ? (
+                <ArchiveSelected
+                  ids={actives}
+                  busy={bulk.busy}
+                  onDone={(done) => {
+                    onArchived(done)
+                    selection.clear()
+                  }}
+                  action={bulk}
+                />
+              ) : null}
+            </SelectionBar>
+
+            <ul className="divide-y divide-border">
+              {rows.map((row) => (
+                <Row
+                  key={row.id}
+                  q={row}
+                  checked={selection.has(row.id)}
+                  onToggle={() => selection.toggle(row.id)}
+                />
+              ))}
+            </ul>
+            <p className="border-t border-border px-4 py-2.5 text-sm text-muted">
+              Bidang: {(['TWK', 'TIU', 'TKP'] as const).map((t) => testName(t)).join(' · ')}. Arsip massal hanya untuk
+              soal aktif; hapus massal berlaku untuk semua soal yang dipilih. Tidak ada sunting massal.
+            </p>
+            {bulk.failure ? (
+              <div className="border-t border-border p-3">
+                <Notice tone="danger">{actionMessage(bulk.failure)}</Notice>
+              </div>
+            ) : null}
+            {remove.failure ? (
+              <div className="border-t border-border p-3">
+                <Notice tone="danger">{actionMessage(remove.failure)}</Notice>
+              </div>
+            ) : null}
+          </Panel>
+        )
+      }
+    </OutcomeView>
   )
 }
 
@@ -320,21 +369,14 @@ function Row({
   const [severity, setSeverity] = useState<'minor' | 'major' | 'critical'>('major')
   const [category, setCategory] = useState('isi')
   const [note, setNote] = useState('')
-  const selectable = q.lifecycle === 'active'
-
   return (
     <li className="flex items-start gap-3 px-4 py-3.5 transition-colors hover:bg-surface-muted">
       <span className="mt-1 flex h-6 w-6 shrink-0 items-center justify-center">
-        {selectable ? (
-          <input
-            type="checkbox"
-            checked={checked}
-            onChange={onToggle}
-            aria-label={`Pilih soal ${q.test}: ${q.stem.slice(0, 60)}`}
-          />
-        ) : (
-          <span aria-hidden className="h-px w-3 bg-border-strong" />
-        )}
+        <RowCheckbox
+          checked={checked}
+          onChange={onToggle}
+          label={`Pilih soal ${q.test}: ${q.stem.slice(0, 60)}`}
+        />
       </span>
       <Link to={`/lainnya/soal/${q.id}`} className="min-w-0 flex-1">
         <span className="line-clamp-2 block text-md leading-relaxed">{q.stem}</span>
@@ -344,12 +386,10 @@ function Row({
           <Badge tone="neutral">{{ easy: 'Mudah', medium: 'Sedang', hard: 'Sulit' }[q.difficulty]}</Badge>
           <LifecycleBadge lifecycle={q.lifecycle} />
           <span className="sm:hidden">
-            <ProvenanceBadge provenance={q.provenance} />
           </span>
         </span>
       </Link>
       <span className="hidden shrink-0 sm:block">
-        <ProvenanceBadge provenance={q.provenance} />
       </span>
       {q.lifecycle === 'active' ? (
         <Button size="sm" variant="quiet" onClick={() => setReportOpen(true)}>

@@ -43,7 +43,7 @@ const SPECS: Spec[] = [
     key: 0,
     explanation:
       'Indonesia Raya dikumandangkan pertama kali saat penutupan Kongres Pemuda Kedua, 28 Oktober 1928, peristiwa yang juga menghasilkan Sumpah Pemuda.',
-    provenance: 'ai_generated_human_reviewed',
+    provenance: 'ai_generated',
     sourceRefs: ['Materi kebangsaan: Kongres Pemuda Kedua (1928)'],
   },
   {
@@ -62,7 +62,7 @@ const SPECS: Spec[] = [
     key: 1,
     explanation:
       'Integritas berarti menjunjung kejujuran dan konsistensi. Menemukan data merupakan kesempatan untuk melaporkannya secara jujur, bukan mengubahnya, sehingga yang pertama dan benar adalah melapor dan tidak mengubah apa pun.',
-    provenance: 'ai_generated_human_reviewed',
+    provenance: 'ai_generated',
     sourceRefs: ['Materi kebangsaan: Integritas'],
   },
   {
@@ -81,7 +81,7 @@ const SPECS: Spec[] = [
     key: 1,
     explanation:
       'Bela negara bagi pelajar berbentuk kontribusi sesuai kapasitas, antara lain belajar sungguh-sungguh dan menjaga persatuan, bukan memaksakan peran militer.',
-    provenance: 'ai_generated_human_reviewed',
+    provenance: 'ai_generated',
     sourceRefs: ['Materi kebangsaan: Bela negara'],
   },
   {
@@ -100,7 +100,7 @@ const SPECS: Spec[] = [
     key: 0,
     explanation:
       'UUD 1945 adalah bentuk hukum dasar tertinggi. Peraturan di bawah selalu bertitik tolak dari UUD dan tidak boleh bertentangan dengannya.',
-    provenance: 'ai_generated_human_reviewed',
+    provenance: 'ai_generated',
     sourceRefs: ['Materi kebangsaan: Pilar negara'],
   },
   {
@@ -119,7 +119,7 @@ const SPECS: Spec[] = [
     key: 1,
     explanation:
       'UUD 1945 Pasal 36 menyatakan bahwa bahasa negara ialah bahasa Indonesia. Sumpah Pemuda 1928 menyebut bahasa persatuan, yang merupakan awal perjalanan, bukan penetapan kedudukan sebagai bahasa negara.',
-    provenance: 'ai_generated_human_reviewed',
+    provenance: 'ai_generated',
     sourceRefs: ['Materi kebangsaan: Bahasa negara'],
   },
   {
@@ -132,7 +132,7 @@ const SPECS: Spec[] = [
     key: 1,
     explanation:
       'Buku terdiri atas halaman, sebagaimana rumah terdiri atas kamar; hubungannya bagian yang menyusun keseluruhan.',
-    provenance: 'ai_generated_human_reviewed',
+    provenance: 'ai_generated',
   },
   {
     id: 'q-tiu-02',
@@ -150,7 +150,7 @@ const SPECS: Spec[] = [
     key: 1,
     explanation:
       'Pemakai seragam biru adalah peserta, dan setiap peserta membawa kartu ujian, sehingga pasti ada (beberapa) pemakai seragam biru yang membawa kartu ujian.',
-    provenance: 'ai_generated_human_reviewed',
+    provenance: 'ai_generated',
   },
   {
     id: 'q-tiu-03',
@@ -161,7 +161,7 @@ const SPECS: Spec[] = [
     options: ['170', '175', '180', '185', '190'],
     key: 1,
     explanation: 'Kerjakan perkalian dan pembagian lebih dulu: 180 − 5 = 175.',
-    provenance: 'ai_generated_human_reviewed',
+    provenance: 'ai_generated',
   },
   {
     id: 'q-tiu-04',
@@ -173,7 +173,7 @@ const SPECS: Spec[] = [
     key: 2,
     explanation:
       'Selisih antarsuku bertambah dua setiap langkah: 3, 5, 7, 9, maka selisih berikutnya 11 dan suku berikutnya 27 + 11 = 38.',
-    provenance: 'ai_generated_human_reviewed',
+    provenance: 'ai_generated',
   },
   {
     id: 'q-tiu-05',
@@ -184,7 +184,7 @@ const SPECS: Spec[] = [
     options: ['Rp 9.000', 'Rp 10.000', 'Rp 11.000', 'Rp 12.000', 'Rp 13.000'],
     key: 2,
     explanation: 'Dua pena Rp 10.000, sehingga tiga buku bernilai Rp 33.000 dan satu buku Rp 11.000.',
-    provenance: 'ai_generated_human_reviewed',
+    provenance: 'ai_generated',
   },
   {
     id: 'q-ai-01',
@@ -213,7 +213,7 @@ const SPECS: Spec[] = [
     key: 1,
     explanation:
       'Teks hanya menunjukkan kaitan pada sampel. Tidak ada dasar untuk pernyataan mutlak seperti "selalu" atau "menjamin".',
-    provenance: 'ai_generated_human_reviewed',
+    provenance: 'ai_generated',
   },
   {
     id: 'q-tkp-01',
@@ -238,7 +238,7 @@ const SPECS: Spec[] = [
     ],
     explanation:
       'Pelayanan publik menempatkan kebutuhan orang di depan, tetapi juga menjaga pekerjaan utama: menyambut, menjawab dengan ringkas, lalu melanjutkan laporan memberi hasil terbaik pada dua sisi. Pilihan yang mengabaikan warga secara langsung paling tidak tepat.',
-    provenance: 'ai_generated_human_reviewed',
+    provenance: 'ai_generated',
   },
   {
     id: 'q-tkp-02',
@@ -263,7 +263,7 @@ const SPECS: Spec[] = [
     ],
     explanation:
       'Jejaring kerja tumbuh dari komunikasi terbuka: mendengar kendala dan menyepakati tenggat menyelesaikan masalah sekaligus menjaga hubungan. Mengambil alih atau melapor ke atasan tanpa dialog menutup peluang perbaikan.',
-    provenance: 'ai_generated_human_reviewed',
+    provenance: 'ai_generated',
   },
   {
     id: 'q-tkp-03',
@@ -281,7 +281,7 @@ const SPECS: Spec[] = [
     key: [1, 5, 2, 2, 2],
     explanation:
       'Beradaptasi berarti memahami kebiasaan baru melalui observasi dan bertanya dengan sopan, lalu menyesuaikan diri tanpa melepas nilai pribadi. Mengikuti tanpa bertanya kurang tepat; memaksakan kebiasaan lama paling tidak efektif.',
-    provenance: 'ai_generated_human_reviewed',
+    provenance: 'ai_generated',
   },
   {
     id: 'q-tkp-04',
@@ -299,7 +299,7 @@ const SPECS: Spec[] = [
     key: [1, 1, 5, 3, 2],
     explanation:
       'Profesionalisme berarti memenuhi tugas dengan tuntutan jabatan: menerima tugas, memahami kebutuhannya, dan mengatur prioritas agar selesai tepat waktu.',
-    provenance: 'ai_generated_human_reviewed',
+    provenance: 'ai_generated',
   },
   {
     id: 'q-tkp-05',
@@ -317,7 +317,7 @@ const SPECS: Spec[] = [
     key: [1, 5, 2, 2, 3],
     explanation:
       'TIK dimanfaatkan secara efektif ketika solusi sederhana diusulkan, diuji, dan dibagikan. Memilih aplikasi tanpa memeriksa kebutuhan atau bertindak sendiri tanpa penjelasan kurang tepat.',
-    provenance: 'ai_generated_human_reviewed',
+    provenance: 'ai_generated',
   },
   {
     id: 'q-tkp-06',
@@ -335,7 +335,7 @@ const SPECS: Spec[] = [
     key: [2, 1, 1, 5, 2],
     explanation:
       'Menolak ajakan memusuhi kelompok menjaga nilai kebangsaan. Menasihati secara pribadi menjaga hubungan tanpa memperluas provokasi, dan melapor ke atasan memastikan masalah ditangani dengan benar.',
-    provenance: 'ai_generated_human_reviewed',
+    provenance: 'ai_generated',
   },
 ]
 

@@ -1,12 +1,16 @@
+import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api } from '../../data'
 import type { ExamConfig, Package, PackageDefinition } from '../../types/contracts'
 import { OutcomeView } from '../../shell/OutcomeView'
 import { BackLink } from '../../shell/Layout'
 import { useApi } from '../shared/useApi'
+import type { Load } from '../shared/useApi'
 import { formatDate } from '../shared/format'
+import { actionMessage, useAction } from '../shared/useAction'
+import { SelectionBar, RowCheckbox, useSelection } from '../shared/selection'
 import { labelOf } from '../shared/taxonomy'
-import { Badge, Button, EmptyState, Notice, Panel } from '../../ui/ui'
+import { Badge, Button, EmptyState, Notice, Panel, buttonClass } from '../../ui/ui'
 import { Block, PageHeader } from '../../ui/page'
 import { IconChevronRight, IconLock, IconLayers } from '../../ui/icons'
 
@@ -35,66 +39,130 @@ function availabilityBadge(p: Package) {
 
 export function PackageList() {
   const list = useApi<Package[]>(() => api.packages(), [])
+  const [removed, setRemoved] = useState<string[]>([])
   return (
     <div className="animate-rise space-y-6">
       <PageHeader
         eyebrow="Kelola"
         title="Paket"
-        lead="Susunan soal yang bisa dimulai sebagai tryout atau latihan. Paket bawaan hanya bisa dibaca; paket buatanmu bisa diubah menjadi versi baru."
+        lead="Susunan soal yang bisa dimulai sebagai tryout atau latihan. Paket bawaan hanya bisa dibaca dan tidak bisa dihapus; paket buatanmu bisa diubah menjadi versi baru atau dihapus."
       />
-      <OutcomeView state={list.state} retry={list.retry} loadingLines={5}>
-        {(rows) =>
-          rows.length === 0 ? (
-            <EmptyState title="Belum ada paket">Paket bawaan muncul di sini setelah kumpulan soal cukup.</EmptyState>
-          ) : (
-            <div className="space-y-6">
-              {(['tryout', 'latihan'] as const).map((mode) => {
-                const items = rows.filter((p) => p.mode === mode)
-                if (items.length === 0) return null
-                return (
-                  <section key={mode} aria-labelledby={`mode-${mode}`}>
-                    <h2 id={`mode-${mode}`} className="mb-3 text-xl">
-                      {mode === 'tryout' ? 'Tryout' : 'Latihan'}
-                    </h2>
-                    <ul className="grid gap-3 md:grid-cols-2">
-                      {items.map((p) => (
-                        <li key={p.id}>
-                          <Link
-                            to={`/lainnya/paket/${p.id}`}
-                            className="group flex h-full flex-col rounded-[16px] border border-border bg-surface p-5 shadow-panel transition-[box-shadow,border-color] duration-200 hover:border-border-strong hover:shadow-panel-hover"
-                          >
-                            <div className="flex items-start justify-between gap-3">
-                              <h3 className="font-display text-lg">{p.titleId}</h3>
-                              <IconChevronRight size={18} className="mt-1 shrink-0 text-muted group-hover:text-primary-ink" />
-                            </div>
-                            <p className="mt-1 text-sm text-muted">
-                              {KIND[p.definition.kind]} · versi {p.version} · {p.definition.itemCount} soal
-                            </p>
-                            <div className="mt-3 flex flex-wrap items-center gap-2">
-                              {availabilityBadge(p)}
-                              <Badge tone={p.source === 'builtin' ? 'neutral' : 'lavender'}>
-                                {p.source === 'builtin' ? 'Bawaan' : 'Buatan sendiri'}
-                              </Badge>
-                              {p.retiredAt ? <Badge tone="neutral">Dipensiunkan</Badge> : null}
-                            </div>
-                            {!p.availability.startable && p.availability.unavailableReason ? (
-                              <p className="mt-2 text-sm text-warning">{p.availability.unavailableReason}</p>
-                            ) : null}
-                            {p.availability.repeatCount > 0 ? (
-                              <p className="mt-2 text-sm text-muted">{p.availability.repeatCount} soal akan berulang dari sesi sebelumnya.</p>
-                            ) : null}
-                          </Link>
-                        </li>
-                      ))}
-                    </ul>
-                  </section>
-                )
-              })}
-            </div>
-          )
-        }
-      </OutcomeView>
+      <PackageSections state={list.state} retry={list.retry} removed={removed} onRemoved={setRemoved} />
     </div>
+  )
+}
+
+/**
+ * The package list with its selection bar. Every listed package can be selected; the built-in templates are refused
+ * by the server (and the mock), so the bar's failure notice names that reason instead of hiding it.
+ */
+function PackageSections({
+  state,
+  retry,
+  removed,
+  onRemoved,
+}: {
+  state: Load<Package[]>
+  retry: () => void
+  removed: string[]
+  onRemoved: (ids: string[]) => void
+}) {
+  const remove = useAction()
+  const rows = state.phase === 'done' && state.outcome.kind === 'ok'
+    ? state.outcome.data.filter((p) => !removed.includes(p.id))
+    : []
+  const selection = useSelection(rows.map((p) => p.id))
+
+  return (
+    <OutcomeView state={state} retry={retry} loadingLines={5}>
+      {() =>
+        rows.length === 0 ? (
+          <EmptyState
+            title="Belum ada paket"
+            action={
+              <Link to="/lainnya/generasi" className={buttonClass('primary')}>
+                Buat soal dengan AI
+              </Link>
+            }
+          >
+            Paket muncul di sini setelah kumpulan soal cukup; data operasional yang sudah dihapus tidak muncul lagi.
+          </EmptyState>
+        ) : (
+          <div className="space-y-6">
+            <Panel className="overflow-hidden">
+              <SelectionBar
+                selection={selection}
+                noun="paket"
+                eligibleCount={rows.length}
+                busy={remove.busy}
+                onDelete={async (ids) => {
+                  const done = await remove.run(() => api.bulkDeletePackages(ids))
+                  if (!done) return null
+                  onRemoved(ids)
+                  selection.clear()
+                  return { deleted: done.deletedCount, failed: ids.length - done.deletedCount }
+                }}
+              />
+              {remove.failure ? (
+                <div className="border-t border-border p-3">
+                  <Notice tone="danger">{actionMessage(remove.failure)}</Notice>
+                </div>
+              ) : null}
+            </Panel>
+
+            {(['tryout', 'latihan'] as const).map((mode) => {
+              const items = rows.filter((p) => p.mode === mode)
+              if (items.length === 0) return null
+              return (
+                <section key={mode} aria-labelledby={`mode-${mode}`}>
+                  <h2 id={`mode-${mode}`} className="mb-3 text-xl">
+                    {mode === 'tryout' ? 'Tryout' : 'Latihan'}
+                  </h2>
+                  <ul className="grid gap-3 md:grid-cols-2">
+                    {items.map((p) => (
+                      <li key={p.id} className="flex items-start gap-2">
+                        <span className="mt-5 flex h-6 w-6 shrink-0 items-center justify-center">
+                          <RowCheckbox
+                            checked={selection.has(p.id)}
+                            onChange={() => selection.toggle(p.id)}
+                            label={`Pilih paket ${p.titleId}`}
+                          />
+                        </span>
+                        <Link
+                          to={`/lainnya/paket/${p.id}`}
+                          className="group flex h-full min-w-0 flex-1 flex-col rounded-[16px] border border-border bg-surface p-5 shadow-panel transition-[box-shadow,border-color] duration-200 hover:border-border-strong hover:shadow-panel-hover"
+                        >
+                          <div className="flex items-start justify-between gap-3">
+                            <h3 className="font-display text-lg">{p.titleId}</h3>
+                            <IconChevronRight size={18} className="mt-1 shrink-0 text-muted group-hover:text-primary-ink" />
+                          </div>
+                          <p className="mt-1 text-sm text-muted">
+                            {KIND[p.definition.kind]} · versi {p.version} · {p.definition.itemCount} soal
+                          </p>
+                          <div className="mt-3 flex flex-wrap items-center gap-2">
+                            {availabilityBadge(p)}
+                            <Badge tone={p.source === 'builtin' ? 'neutral' : 'lavender'}>
+                              {p.source === 'builtin' ? 'Bawaan' : 'Buatan sendiri'}
+                            </Badge>
+                            {p.retiredAt ? <Badge tone="neutral">Dipensiunkan</Badge> : null}
+                          </div>
+                          {!p.availability.startable && p.availability.unavailableReason ? (
+                            <p className="mt-2 text-sm text-warning">{p.availability.unavailableReason}</p>
+                          ) : null}
+                          {p.availability.repeatCount > 0 ? (
+                            <p className="mt-2 text-sm text-muted">{p.availability.repeatCount} soal akan berulang dari sesi sebelumnya.</p>
+                          ) : null}
+                        </Link>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              )
+            })}
+          </div>
+        )
+      }
+    </OutcomeView>
   )
 }
 

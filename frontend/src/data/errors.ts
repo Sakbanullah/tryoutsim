@@ -5,6 +5,10 @@ export type Failure =
   | { status: 400; code: 'VALIDATION_FAILED'; fields: FieldError[] }
   | { status: 404; code: 'NOT_FOUND'; what: string }
   | { status: 409; code: 'CONFLICT'; reason: string }
+  /** A 5xx the backend answered itself (no provider call): the route names what it is, e.g. `INTERNAL`. */
+  | { status: 500; code: ErrorCode; message: string; reason: string | null }
+  /** Any other server error that is not a provider condition: still not a transport failure. */
+  | { status: 501 | 505 | 506 | 507 | 508 | 510 | 511; code: ErrorCode; message: string }
   | { status: 422; code: 'PREFLIGHT_FAILED'; errors: PreflightError[] }
   /** A genuine block (API_SPECIFICATION §4). The approval codes are not here: a 200 result withholds its verdict. */
   | { status: 409; code: 'THRESHOLD_CONFIG_INVALID'; changed: ChangeEntry[] }
@@ -31,6 +35,14 @@ export function toOutcome<T>(failure: Failure): Outcome<T> {
     return { kind: 'blocked', code: failure.code, changed: failure.changed }
   }
   if (failure.status === 422) return { kind: 'preflight', errors: failure.errors }
+  if (failure.status === 500) {
+    // A server-side failure, not a provider one: say so instead of blaming the endpoint or a missing model.
+    return { kind: 'unavailable', reason: failure.reason ?? failure.message }
+  }
+  if (failure.status === 501 || failure.status === 505 || failure.status === 506 || failure.status === 507
+    || failure.status === 508 || failure.status === 510 || failure.status === 511) {
+    return { kind: 'unavailable', reason: failure.message }
+  }
   if (failure.status === 426) {
     return { kind: 'contract', expected: failure.expected, actual: failure.actual }
   }

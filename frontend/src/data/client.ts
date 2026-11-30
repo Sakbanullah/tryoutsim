@@ -5,9 +5,13 @@ import type {
   BackupRecord,
   BackupSettings,
   BootstrapResponse,
+  BulkDeleteResult,
+  BulkDeleteSessionsResult,
+  ConfigDeletionImpact,
   DeletionImpact,
   DuplicateCluster,
   ExamConfig,
+  ExamConfigDraft,
   GenerationJob,
   GenerationRequest,
   Material,
@@ -18,12 +22,10 @@ import type {
   PackageDraft,
   ProviderView,
   Question,
-  QuestionBatch,
   QuestionDraft,
   QuestionReport,
   RestoreValidation,
   ReviewQuestion,
-  SampleOutcome,
   ScoreResult,
   SessionDetail,
   SessionSummary,
@@ -48,17 +50,20 @@ export type ApiClient = {
     id: string,
     body: { configId: string; acknowledgedWarnings: string[] },
   ): Promise<Result<{ approvedByUserAt: string }>>
-  createExamConfig(body: {
-    examYear: number
-    thresholds: { mode: 'per_subtest_and_total' | 'per_subtest_only' | 'total_only' | 'none'; TWK?: number; TIU?: number; TKP?: number; total?: number }
-    acknowledgedWarnings: string[]
-  }): Promise<Result<ExamConfig>>
+  /** `POST /exam-configs` — 201 with the config detail; an unknown field or an unacknowledged warning is a 400. */
+  createExamConfig(body: ExamConfigDraft): Promise<Result<ExamConfig>>
+  /** `GET /exam-configs/:id/deletion-impact` — blockers in words; `deletable` is the server's call. */
+  configDeletionImpact(id: string): Promise<Result<ConfigDeletionImpact>>
+  /** `DELETE /exam-configs/:id` — 204; 409 `CONFLICT` names the blocker reason (or `last_usable_config`). */
+  deleteExamConfig(id: string): Promise<Result<null>>
 
   packages(mode?: 'tryout' | 'latihan'): Promise<Result<Package[]>>
   package(id: string): Promise<Result<Package>>
   createPackage(body: PackageDraft): Promise<Result<Package>>
   packageVersion(id: string, body: PackageDraft): Promise<Result<Package>>
   retirePackage(id: string): Promise<Result<Package>>
+  /** `POST /packages/bulk-delete` — remove the selected packages and their sessions for good. */
+  bulkDeletePackages(ids: string[]): Promise<Result<BulkDeleteResult>>
   startSession(body: { packageId: string; mode: 'tryout' | 'latihan' }): Promise<Result<{ sessionId: string }>>
   submateri(): Promise<Result<SubmateriLeaf[]>>
 
@@ -75,6 +80,8 @@ export type ApiClient = {
   reviewQuestions(id: string, ids: string[]): Promise<Result<{ sessionId: string; questions: ReviewQuestion[] }>>
   deletionImpact(id: string): Promise<Result<DeletionImpact>>
   deleteSession(id: string): Promise<Result<null>>
+  /** `POST /sessions/bulk-delete` — remove the selected history entries; one outcome per id. */
+  bulkDeleteSessions(ids: string[]): Promise<Result<BulkDeleteSessionsResult>>
 
   analytics(): Promise<Result<AnalyticsSnapshot>>
   trends(competencyId: string): Promise<Result<TrendSeries>>
@@ -87,24 +94,19 @@ export type ApiClient = {
     competencyId?: string
     difficulty?: 'easy' | 'medium' | 'hard'
     lifecycle?: Question['lifecycle']
-    provenance?: Question['provenance']['kind']
   }): Promise<Result<Question[]>>
   question(id: string): Promise<Result<Question>>
   createQuestion(body: QuestionDraft): Promise<Result<Question>>
-  acceptQuestion(
-    id: string,
-    body: { decision: 'accepted' | 'rejected' },
-  ): Promise<Result<Question>>
   activateQuestion(id: string): Promise<Result<Question>>
   archiveQuestion(id: string): Promise<Result<Question>>
   bulkArchive(ids: string[]): Promise<Result<Question[]>>
+  /** `POST /questions/bulk-delete` — remove the selected questions for good (not archive). Answers the count removed. */
+  bulkDeleteQuestions(ids: string[]): Promise<Result<BulkDeleteResult>>
   quarantineQuestion(id: string, reason: string): Promise<Result<Question>>
   duplicateClusters(): Promise<Result<DuplicateCluster[]>>
   reportQuestion(id: string, body: { severity: 'minor' | 'major' | 'critical'; category: string; note: string }): Promise<Result<null>>
   questionReports(): Promise<Result<QuestionReport[]>>
   decideReport(id: string, body: { decision: 'repaired' | 'withdrawn' | 'rejected' }): Promise<Result<QuestionReport>>
-  questionBatches(): Promise<Result<QuestionBatch[]>>
-  recordSample(batchId: string, body: { outcome: SampleOutcome; findings: string[] }): Promise<Result<QuestionBatch>>
 
   materials(): Promise<Result<Material[]>>
   material(id: string): Promise<Result<Material>>
@@ -122,13 +124,16 @@ export type ApiClient = {
     retries: number
   }): Promise<Result<ProviderView>>
   updateProvider(id: string, body: { baseUrl?: string; timeoutMs?: number; defaultModel?: string }): Promise<Result<ProviderView>>
-  /** `DELETE /providers/:id` — 204; the row and its credential are gone. */
+  /** `DELETE /providers/:id` — 204; the row, its credential and its routing entry are gone. A provider that carried
+   * the global model leaves the global default empty (`GET /ai-routing` → `default: null`). */
   deleteProvider(id: string): Promise<Result<null>>
   /** `POST /providers/:id/test` — a failed test is a 200 with `ok: false` and the registry code of the failure. */
   testProvider(id: string, modelId?: string): Promise<Result<ProviderTestResult>>
   saveCapabilities(id: string, body: ModelCapabilities): Promise<Result<ProviderView>>
   refreshModels(id: string): Promise<Result<string[]>>
+  /** `GET /ai-routing` — the one global model (`default`), or `{providerId: null, modelId: null}` when unset. */
   routing(): Promise<Result<AiRouting>>
+  /** `PUT /ai-routing` — set the global model. A provider id that does not exist is a 400 `VALIDATION_FAILED`. */
   saveRouting(body: AiRouting): Promise<Result<AiRouting>>
 
   createGenerationJob(body: GenerationRequest): Promise<Result<{ jobId: string }>>

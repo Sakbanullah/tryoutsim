@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
-import type { ExamConfig, EvidenceTier, MetricValue, Provenance, Question } from '../../types/contracts'
+import type { ExamConfig, EvidenceTier, MetricValue, Question } from '../../types/contracts'
 import { Badge } from '../../ui/ui'
 import { IconLock } from '../../ui/icons'
 
@@ -9,8 +9,8 @@ import { IconLock } from '../../ui/icons'
 export function ConfigStateBadge({ config }: { config: ExamConfig }) {
   if (config.state === 'official_verified') return <Badge tone="success">Terverifikasi</Badge>
   if (config.state === 'historical') return <Badge tone="accent">Arsip {config.examYear}</Badge>
-  // provisional: approval is a server fact; the list shows the config's own state.
-  return config.approvedAt ? (
+  // provisional: approval is a server fact — the list's `approvedAt`, the detail's `approval`.
+  return (config.approval ?? config.approvedAt) ? (
     <Badge tone="warning">Disetujui sementara</Badge>
   ) : (
     <Badge tone="warning" icon={<IconLock size={13} />}>
@@ -27,18 +27,6 @@ export function PathwayBadge({ config }: { config: ExamConfig }) {
   )
 }
 
-export function ProvenanceBadge({ provenance }: { provenance: Provenance }) {
-  switch (provenance.kind) {
-    case 'ai_generated':
-    case 'ai_generated_human_reviewed':
-      return <Badge tone="lavender">Latihan AI — bukan soal resmi</Badge>
-    case 'official_historical':
-      return <Badge tone="accent">Arsip {provenance.sourceYear} — bukan soal siklus berjalan</Badge>
-    case 'human_authored':
-      return <Badge tone="neutral">Soal buatanmu</Badge>
-  }
-}
-
 const LIFECYCLE_LABEL: Record<Question['lifecycle'], string> = {
   draft: 'Draf',
   ai_validated: 'Lolos cek otomatis',
@@ -52,7 +40,7 @@ const LIFECYCLE_LABEL: Record<Question['lifecycle'], string> = {
 export function LifecycleBadge({ lifecycle }: { lifecycle: Question['lifecycle'] }) {
   const tone =
     lifecycle === 'active' ? 'success' : lifecycle === 'quarantined' || lifecycle === 'rejected' ? 'danger' : 'neutral'
-  return <Badge tone={tone}>{LIFECYCLE_LABEL[lifecycle]}</Badge>
+  return <Badge tone={tone}>{LIFECYCLE_LABEL[lifecycle] ?? lifecycle}</Badge>
 }
 
 export function lifecycleLabel(lifecycle: Question['lifecycle']): string {

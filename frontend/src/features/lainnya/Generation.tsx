@@ -5,7 +5,7 @@ import type { GenerationJob, GenerationRequest } from '../../types/contracts'
 import { OutcomeView } from '../../shell/OutcomeView'
 import { useApi } from '../shared/useApi'
 import { actionMessage, useAction } from '../shared/useAction'
-import { formatDate } from '../shared/format'
+import { LifecycleBadge } from '../shared/badges'
 import { Badge, Button, Field, Notice, Panel, Skeleton, controlClass, cx } from '../../ui/ui'
 import { BackLink } from '../../shell/Layout'
 import { PageHeader } from '../../ui/page'
@@ -32,7 +32,8 @@ const FAILURE_TEXT: Record<string, string> = {
   provider_auth: 'Kunci API ditolak. Periksa Pengaturan AI.',
   timeout: 'Layanan AI terlalu lama menjawab. Coba lagi.',
   rate_limited: 'Terlalu banyak permintaan. Tunggu sebentar lalu coba lagi.',
-  validation: 'Sebagian soal tidak lolos validasi. Tinjau draf yang dihasilkan.',
+  schema_violation: 'Balasan AI tidak berbentuk daftar soal. Coba lagi.',
+  malformed_json: 'Balasan AI tidak bisa dibaca sebagai JSON. Coba lagi.',
 }
 
 export function GenerationSetup() {
@@ -42,7 +43,7 @@ export function GenerationSetup() {
       <PageHeader
         eyebrow="Pembuatan soal"
         title="Buat soal dengan AI"
-        lead="Soal baru masuk sebagai draf; tidak dipakai dalam sesi sampai kamu tinjau dan mengaktifkannya."
+        lead="Soal yang lolos pemeriksaan otomatis langsung masuk Bank Soal dan bisa dipakai dalam latihan."
       />
       <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_360px] lg:items-start">
         <SetupForm />
@@ -181,7 +182,7 @@ function JobList() {
                     <span className="min-w-0">
                       <span className="block truncate font-medium">{j.jobId}</span>
                       <span className="block text-sm text-muted">
-                        {formatDate(j.createdAt ?? '')} · {j.created}/{j.requested}
+                        {j.produced}/{j.requested} soal tersimpan
                       </span>
                     </span>
                     <Badge tone={j.status === 'done' ? 'success' : j.status === 'failed' || j.status === 'interrupted' ? 'danger' : 'accent'}>
@@ -276,15 +277,17 @@ export function GenerationProgress() {
               })}
             </ol>
 
-            <div className="mt-6 grid gap-4 sm:grid-cols-3">
+            <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
               <Figure label="Diminta" value={job.requested} />
-              <Figure label="Dibuat" value={job.created} highlight />
-              <Figure label="Gagal" value={job.failed} />
+              <Figure label="Tersimpan" value={job.produced} highlight />
+              <Figure label="Ditolak cek" value={job.rejected} />
+              <Figure label="Tidak terbaca" value={job.unparsed} />
+              <Figure label="Gagal dibuat" value={job.failed} />
             </div>
 
             {job.status === 'interrupted' ? (
               <Notice tone="warning" className="mt-4" title="Pekerjaan terhenti">
-                {job.interruptedReason ?? 'Pekerjaan berhenti sebelum selesai.'} Soal yang sudah dibuat tetap tersimpan sebagai draf.
+                {job.interruptedReason ?? 'Pekerjaan berhenti sebelum selesai.'} Soal yang sudah lolos pemeriksaan tetap tersimpan di Bank Soal.
               </Notice>
             ) : null}
 
@@ -318,24 +321,32 @@ export function GenerationProgress() {
                   Pekerjaan berjalan sampai selesai dan tidak bisa dibatalkan. Kamu boleh menutup halaman ini.
                 </p>
               ) : null}
-              {job.drafts && job.drafts.length > 0 ? (
-                <Link to="/lainnya/soal?lifecycle=ai_validated" className="inline-flex items-center gap-1.5 text-base font-semibold text-primary-ink underline-offset-4 hover:underline">
+              {/* A stored question is a normal bank question (AUD-95): there is no review step. */}
+              {job.questions.length > 0 ? (
+                <Link to="/lainnya/soal" className="inline-flex items-center gap-1.5 text-base font-semibold text-primary-ink underline-offset-4 hover:underline">
                   <IconBook size={16} />
-                  Tinjau {job.drafts.length} draf
+                  Lihat di Bank Soal
                 </Link>
               ) : null}
             </div>
           </Panel>
 
-          {job.drafts && job.drafts.length > 0 ? (
+          {job.questions.length > 0 ? (
             <Panel className="p-5">
-              <h2 className="text-lg">Draf yang dihasilkan</h2>
+              <h2 className="text-lg">Soal yang masuk Bank Soal</h2>
               <ul className="mt-2 divide-y divide-border">
-                {job.drafts.map((d) => (
+                {job.questions.map((d, i) => (
                   <li key={d.questionId} className="flex items-center justify-between gap-3 py-2.5">
-                    <span className="min-w-0 truncate text-md">{d.stem}</span>
+                    <span className="flex min-w-0 items-baseline gap-2.5">
+                      <span className="shrink-0 text-sm tabular-nums text-muted">{i + 1}.</span>
+                      {/* A stem the server could not read is said so, never rendered as an empty row. */}
+                      <span className={d.stem ? 'min-w-0 truncate text-md' : 'min-w-0 truncate text-md text-muted'}>
+                        {d.stem || 'Teks soal belum bisa dibaca'}
+                      </span>
+                      <LifecycleBadge lifecycle={d.lifecycle} />
+                    </span>
                     <Link to={`/lainnya/soal/${d.questionId}`} className="shrink-0 text-sm font-semibold text-primary-ink underline">
-                      Tinjau
+                      Buka
                     </Link>
                   </li>
                 ))}

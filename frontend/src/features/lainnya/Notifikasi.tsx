@@ -37,8 +37,6 @@ function messageOf(n: Notification): string {
       return 'Pekerjaan pembuatan soal terhenti dan bisa dicoba lagi.'
     case 'material_ready':
       return `Materi "${param('title')}" siap ditinjau.`
-    case 'batch_awaiting_sample':
-      return `Batch ${param('batchId')} menunggu pemeriksaan sampel.`
     case 'question_reported':
       return `Soal dilaporkan: ${param('severity') || 'tingkat tidak dicatat'}.`
     case 'restore_completed':
