@@ -57,6 +57,8 @@ async function withMigrator(sql, params) {
 async function cleanup(prisma, tag, sessionIds) {
   for (const id of sessionIds) await prisma.$queryRaw`SELECT tryoutsim.delete_session(${id})`.catch(() => undefined);
   await prisma.provisionalApproval.deleteMany({ where: { configId: `cfg-${tag}` } }).catch(() => undefined);
+  // Dropped below every real row first, so removing it cannot hand the resolver's pick to another row.
+  await withMigrator('UPDATE "exam_config" SET "configVersion" = 1 WHERE "id" = $1', [`cfg-${tag}`]).catch(() => undefined);
   await prisma.examConfig.deleteMany({ where: { id: `cfg-${tag}` } }).catch(() => undefined);
   // `package_version` is append-only for the app role: the version goes through the migrator connection.
   await withMigrator('DELETE FROM "package_version" WHERE "packageId" = $1', [`pkg-${tag}`]).catch(() => undefined);

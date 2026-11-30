@@ -16,7 +16,7 @@ import pg from 'pg';
 import { connect } from '../src/db/client.js';
 import { loadConfig } from '../src/config.js';
 import { createSession, loadRunner, saveAnswer } from '../src/repositories/session.js';
-import { assertUsableConfigRemains, deleteGuarded, lockExamConfigs } from './fixture-cleanup.js';
+import { assertUsableConfigRemains, deleteGuarded, demoteThenDeleteConfigs, lockExamConfigs } from './fixture-cleanup.js';
 
 const SKIP = !process.env.DATABASE_URL_APP && 'DATABASE_URL_APP is not set';
 
@@ -75,7 +75,7 @@ test('a session freezes exactly its own roster, and every frozen id exists and i
     await client.query('BEGIN');
     try {
       await lockExamConfigs(client);
-      await client.query('DELETE FROM "exam_config" WHERE "id" = $1', [`cfg-${tag}`]);
+      await demoteThenDeleteConfigs(client, [`cfg-${tag}`]);
       await assertUsableConfigRemains(client);
       await client.query('COMMIT');
     } catch (error) {
@@ -113,9 +113,6 @@ test('a session freezes exactly its own roster, and every frozen id exists and i
 
   const { session: fromB } = await start(b);
   sessions.push(fromB.id);
-  console.log('FR', fromB.id, fromB.rosterJson);
-  const [snap] = await prisma.$queryRaw`SELECT "questionsJson" FROM "session_snapshot" WHERE "sessionId" = ${fromB.id}`;
-  console.log('SN', JSON.parse(snap.questionsJson).map((q) => q.questionId));
   const frozenB = await assertRoster(fromB, new RegExp(`^q-${tag}z-\\d$|^q-${TRACE}${tag}z$`));
 
   const { session: fromA } = await start(a);

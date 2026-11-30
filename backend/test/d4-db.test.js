@@ -93,14 +93,14 @@ test('generation: batches, partial output and the report', { skip: !process.env.
     await store.remove(provider.id).catch(() => undefined);
     await db.close();
   });
-  // Mark the pair tested without a network call: the runner only reads `testedAt`. A manual `maxContext` of 2500 is
-  // below 5 × 2000, so `planBatches` halves the 5-question batch to 2 — this fixture needs two batches, one that
-  // succeeds and one that fails, to exercise partial output (GENERATION_JOBS §3).
+  // Mark the pair tested without a network call: the runner only reads `testedAt`. A manual `maxContext` of 4500 is
+  // below the full batch (5 × 2000) but still holds two questions, so `planBatches` turns count 4 into [2, 2] — one
+  // batch that succeeds and one that fails, which is what partial output (GENERATION_JOBS §3) needs.
   await prisma.provider.update({
     where: { id: provider.id },
     data: {
       testedAt: '2026-11-10T00:00:00.000Z',
-      capabilityFlagsJson: JSON.stringify({ maxContext: { value: 2500, source: 'manual' } }),
+      capabilityFlagsJson: JSON.stringify({ maxContext: { value: 4500, source: 'manual' } }),
     },
   });
   await saveRouting(prisma, { default: { providerId: provider.id, modelId: 'm' } });
@@ -121,6 +121,8 @@ test('generation: batches, partial output and the report', { skip: !process.env.
         },
       }),
       loadCompetency: async (id) => ({ id, test: 'TWK', label: 'l', goal: 'g' }),
+      // The report's draft list reads each stem through this seam (a drafted question's text must reach the list).
+      findQuestionBrief: async (questionId) => ({ questionId, stem: 'Soal', lifecycle: 'active' }),
       insertDraft: async (_tx, input) => {
         inserted.push({ tx: _tx, input });
         return `${input.batchId}-q${input.index}`;
@@ -140,6 +142,17 @@ test('generation: batches, partial output and the report', { skip: !process.env.
   assert.equal(report.partial, true, 'one batch failed, one produced');
   assert.equal(report.produced, 2);
   assert.equal(inserted.length, 2);
+  assert.equal(report.failed, 2, 'the failed batch was asked for 2 questions, none of which exists');
+  assert.equal(report.rejected, 0);
+  assert.equal(report.created, 2);
+  // The job report names every stored question: each id carries the brief the seam returned, and all are `active`.
+  assert.equal(report.questions.length, 2);
+  assert.ok(report.questions.every((q) => q.stem === 'Soal' && q.lifecycle === 'active'), 'the report lists each stored question with its stem');
+  assert.equal(report.questions[0].questionId, `${jobId}-b1-q0`, 'the report keeps the ids the seam stored');
+  // The counting lines live in the stored reference, never in what the report says the provider returned.
+  const batches = await prisma.generationBatch.findMany({ where: { jobId } });
+  assert.ok(batches.some((batch) => batch.rawResponseRef?.includes('[counts: failed=2]')), 'a failed batch records its size');
+  assert.ok(report.batches.every((batch) => !/(counts|rejected|unparsed):/.test(batch.rawResponseRef ?? '')), 'the wire carries provider text only');
 });
 
 test('provider delete is refused with 409 while a job is queued', { skip: !process.env.DATABASE_URL_APP && 'DATABASE_URL_APP is not set' }, async (t) => {
@@ -165,4 +178,74 @@ test('provider delete is refused with 409 while a job is queued', { skip: !proce
   await assert.rejects(store.remove(provider.id), (error) => error instanceof AppError && error.code === 'CONFLICT');
   assert.notEqual(await store.get(provider.id), null, 'the provider survives the refused delete');
   await prisma.generationJob.delete({ where: { id: job.id } });
+});
+
+test('AUD-95: the AI seam stores a passing question active with its record, and writes nothing for a refused one', { skip: !process.env.DATABASE_URL_APP && 'DATABASE_URL_APP is not set' }, async (t) => {
+  const { db, reason } = await database();
+  if (db === null) return t.skip(reason);
+  const prisma = /** @type {any} */ (db.prisma);
+  const secrets = createMemorySecretStore();
+  const store = createProviderStore({ prisma, secretStore: secrets, installId, logger: silent });
+  const tag = `d4a${Date.now()}`;
+  const leafId = `TIU.${tag}`;
+  const good = {
+    stem: `Soal uji ${tag}: deret bertambah dua, berapakah suku berikutnya dari 2, 4, 6?`,
+    options: [{ key: 'A', text: '7' }, { key: 'B', text: '8' }, { key: 'C', text: '9' }, { key: 'D', text: '10' }, { key: 'E', text: '11' }],
+    answerKey: { optionScores: { A: 0, B: 8, C: 0, D: 0, E: 0 }, maxScore: 8, unansweredScore: 0 },
+    explanation: 'Deret bertambah dua setiap langkah, sehingga suku berikutnya adalah delapan.',
+    difficultyAiInitial: 'medium',
+  };
+  const refused = { ...good, stem: '' };
+  await prisma.competency.create({ data: { id: leafId, test: 'TIU', label: 'uji', goal: 'uji', tier: 'EVIDENCE-BACKED-NOT-CPNS-2026', parentId: null } });
+  const provider = await store.create({
+    preset: 'openrouter', baseUrl: 'https://probe.invalid/v1', defaultModel: 'm',
+    timeoutMs: 1000, headers: {}, extraParams: {}, key: KEY,
+  });
+  const previousRouting = await loadRouting(prisma);
+  t.after(async () => {
+    await prisma.generationJob.deleteMany({ where: { providerId: provider.id } }).catch(() => undefined);
+    await store.remove(provider.id).catch(() => undefined);
+    await saveRouting(prisma, previousRouting).catch(() => undefined);
+    await prisma.question.deleteMany({ where: { competencyId: leafId } }).catch(() => undefined);
+    await prisma.competency.deleteMany({ where: { id: leafId } }).catch(() => undefined);
+    await db.close();
+  });
+  await prisma.provider.update({ where: { id: provider.id }, data: { testedAt: '2026-11-10T00:00:00.000Z' } });
+  await saveRouting(prisma, { default: { providerId: provider.id, modelId: 'm' } });
+
+  const { createAiServices } = await import('../src/routes/index.js');
+  const { generation } = createAiServices({
+    prisma, pool: db.pool,
+    // The transport reads the key at send time through the same store the provider row was created with.
+    secretStore: secrets,
+    installId, logger: silent,
+    // The transport answers one valid candidate, one invalid one and one entry that is not an object at all.
+    fetchImpl: async () => ({
+      ok: true, status: 200, headers: { get: () => null },
+      text: async () => JSON.stringify({ choices: [{ message: { content: JSON.stringify({ questions: [good, refused, 'junk'] }) }, finish_reason: 'stop' }] }),
+    }),
+  });
+  const { jobId } = await generation.createJob({ competencyIds: [leafId], count: 3 });
+  for (let attempt = 0; attempt < 200; attempt += 1) {
+    const row = await prisma.generationJob.findUnique({ where: { id: jobId } });
+    if (row.status === 'completed' || row.status === 'failed') break;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  const report = await generation.getReport(jobId);
+  assert.equal(report.status, 'completed');
+  assert.deepEqual(
+    { produced: report.produced, created: report.created, rejected: report.rejected, failed: report.failed, unparsed: report.unparsed },
+    { produced: 1, created: 2, rejected: 1, failed: 2, unparsed: 1 },
+    'one stored, one refused by a check, one entry not identifiable as a question, two never delivered',
+  );
+  assert.equal(report.questions.length, 1);
+  const [stored] = await prisma.$queryRaw`SELECT lifecycle, "dynamicEligible", "contentHash" FROM "question" WHERE id = ${report.questions[0].questionId}`;
+  assert.equal(stored.lifecycle, 'active', 'a generated question is stored active, never a draft');
+  assert.equal(stored.dynamicEligible, 1);
+  // The record must exist, be a pass, and belong to the content stored now (AUD-95 §3.3).
+  const records = await prisma.$queryRaw`SELECT result, "contentHash" FROM "validation_record" WHERE "questionId" = ${report.questions[0].questionId}`;
+  assert.deepEqual(records.map((r) => [r.result, r.contentHash]), [['pass', stored.contentHash]]);
+  // The refused candidate leaves no row behind (its stem was empty): only the stored question exists in this leaf.
+  const [count] = await prisma.$queryRaw`SELECT count(*)::int AS "n" FROM "question" WHERE "competencyId" = ${leafId}`;
+  assert.equal(count.n, 1);
 });

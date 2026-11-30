@@ -157,23 +157,23 @@ test('POST /exam-configs/:id/approval: 400 on ack/path mismatch, 409 on non-prov
   const prisma = fakePrisma();
   const { base, close } = await serve(routerWith(prisma));
   try {
-    const wrongId = await call(base, 'POST', '/exam-configs/cpns-2026/approval', { configId: 'other', acknowledgedWarnings: ['UNV-01', 'UNV-02'] });
+    const wrongId = await call(base, 'POST', '/exam-configs/cpns-2026/approval', { configId: 'other', acknowledgedWarnings: FIVE });
     assert.equal(wrongId.status, 400);
-    const missingAck = await call(base, 'POST', '/exam-configs/cpns-2026/approval', { configId: 'cpns-2026', acknowledgedWarnings: ['UNV-01'] });
+    const missingAck = await call(base, 'POST', '/exam-configs/cpns-2026/approval', { configId: 'cpns-2026', acknowledgedWarnings: ['UNV-03'] });
     assert.equal(missingAck.status, 400);
-    assert.equal(missingAck.envelope.error.details.fields[0].rule, 'acknowledge_all');
+    assert.equal(missingAck.envelope.error.details.fields[0].rule, 'acknowledgement_exact_set');
 
-    const first = await call(base, 'POST', '/exam-configs/cpns-2026/approval', { configId: 'cpns-2026', acknowledgedWarnings: ['UNV-02', 'UNV-01'] });
+    const first = await call(base, 'POST', '/exam-configs/cpns-2026/approval', { configId: 'cpns-2026', acknowledgedWarnings: FIVE });
     assert.equal(first.status, 200);
     // The wire `ProvisionalApproval` (CPNS_2026_REGULATIONS §4.3) carries no storage id.
     const { id: _approvalId, ...approvalWire } = first.envelope.data.approval;
     assert.deepEqual(approvalWire, {
       configId: 'cpns-2026', configVersion: 3, scoringVersion: 1, regulatoryBasisHash: 'hash-3',
-      approvedByUserAt: NOW, approvedBy: 'local-user', acknowledgedWarnings: ['UNV-02', 'UNV-01'],
+      approvedByUserAt: NOW, approvedBy: 'local-user', acknowledgedWarnings: FIVE, // as sent, in its order
     });
     assert.equal(prisma.state.created.length, 1);
 
-    const again = await call(base, 'POST', '/exam-configs/cpns-2026/approval', { configId: 'cpns-2026', acknowledgedWarnings: ['UNV-02', 'UNV-01'] });
+    const again = await call(base, 'POST', '/exam-configs/cpns-2026/approval', { configId: 'cpns-2026', acknowledgedWarnings: FIVE });
     assert.equal(again.status, 200);
     assert.equal(prisma.state.created.length, 1, 'same four values: no second row');
     assert.deepEqual(again.envelope.data.approval.approvedByUserAt, NOW);
@@ -185,7 +185,7 @@ test('POST /exam-configs/:id/approval: 400 on ack/path mismatch, 409 on non-prov
 test('approval of an official_verified config is 409 state_not_provisional', async () => {
   const { base, close } = await serve(routerWith(fakePrisma({ config: configRow({ state: 'official_verified' }) })));
   try {
-    const { status, envelope } = await call(base, 'POST', '/exam-configs/cpns-2026/approval', { configId: 'cpns-2026', acknowledgedWarnings: ['UNV-01', 'UNV-02'] });
+    const { status, envelope } = await call(base, 'POST', '/exam-configs/cpns-2026/approval', { configId: 'cpns-2026', acknowledgedWarnings: [] });
     assert.equal(status, 409);
     assert.equal(envelope.error.details.reason, 'state_not_provisional');
   } finally {
@@ -193,10 +193,132 @@ test('approval of an official_verified config is 409 state_not_provisional', asy
   }
 });
 
-test('outstandingWarnings: only UNV- ids the config itself carries', () => {
-  assert.deepEqual(outstandingWarnings(configRow({ notice: 'UNV-01 and UNV-05; nothing else' }), []), ['UNV-01', 'UNV-05']);
-  assert.deepEqual(outstandingWarnings(configRow({ notice: 'no warnings' }), []), []);
-  assert.deepEqual(outstandingWarnings(configRow({ notice: 'no warnings' }), [{ title: 'UNV-02 x' }]), ['UNV-02']);
+// A1–A9: the acknowledgement contract (AUD-98). The required set is the fixed list, never derived from text.
+const FIVE = ['UNV-03', 'UNV-04', 'UNV-05', 'UNV-09', 'UNV-10'];
+
+test('A1: the required set is the fixed five for a provisional config, empty otherwise', () => {
+  assert.deepEqual(outstandingWarnings(configRow()).map((w) => w.id), FIVE);
+  assert.deepEqual(outstandingWarnings(configRow({ state: 'official_verified' })), []);
+  assert.deepEqual(outstandingWarnings(configRow({ state: 'historical' })), []);
+});
+
+test('A2: free text is never scanned — a notice naming UNV ids adds nothing, and none is missing', () => {
+  const noisy = configRow({ notice: 'UNV-01 UNV-02 UNV-07 no warnings at all' });
+  assert.deepEqual(outstandingWarnings(noisy).map((w) => w.id), FIVE);
+  const silent = configRow({ notice: '' });
+  assert.deepEqual(outstandingWarnings(silent).map((w) => w.id), FIVE);
+});
+
+test('A3: a missing id is 400 acknowledgement_exact_set and writes nothing', async () => {
+  const prisma = fakePrisma();
+  const { base, close } = await serve(routerWith(prisma));
+  try {
+    const { status, envelope } = await call(base, 'POST', '/exam-configs/cpns-2026/approval', {
+      configId: 'cpns-2026', acknowledgedWarnings: ['UNV-03', 'UNV-04', 'UNV-05', 'UNV-09'],
+    });
+    assert.equal(status, 400);
+    assert.equal(envelope.error.details.fields[0].rule, 'acknowledgement_exact_set');
+    assert.equal(prisma.state.created.length, 0);
+  } finally {
+    await close();
+  }
+});
+
+test('A4: an extra id is 400 and writes nothing', async () => {
+  const prisma = fakePrisma();
+  const { base, close } = await serve(routerWith(prisma));
+  try {
+    const { status, envelope } = await call(base, 'POST', '/exam-configs/cpns-2026/approval', {
+      configId: 'cpns-2026', acknowledgedWarnings: [...FIVE, 'UNV-07'],
+    });
+    assert.equal(status, 400);
+    assert.equal(envelope.error.details.fields[0].rule, 'acknowledgement_exact_set');
+    assert.match(envelope.error.details.fields[0].message, /UNV-07/);
+    assert.equal(prisma.state.created.length, 0);
+  } finally {
+    await close();
+  }
+});
+
+test('A5: a duplicate id is 400 and writes nothing', async () => {
+  const prisma = fakePrisma();
+  const { base, close } = await serve(routerWith(prisma));
+  try {
+    const { status } = await call(base, 'POST', '/exam-configs/cpns-2026/approval', {
+      configId: 'cpns-2026', acknowledgedWarnings: [...FIVE, 'UNV-03'],
+    });
+    assert.equal(status, 400, 'five ids plus one repeat is not the five-id set');
+    assert.equal(prisma.state.created.length, 0);
+  } finally {
+    await close();
+  }
+});
+
+test('A6: a wrong type or a non-array is 400 and writes nothing', async () => {
+  for (const acknowledgedWarnings of [FIVE.join(','), [3, 4], null, { ids: FIVE }]) {
+    const prisma = fakePrisma();
+    const { base, close } = await serve(routerWith(prisma));
+    try {
+      const { status } = await call(base, 'POST', '/exam-configs/cpns-2026/approval', { configId: 'cpns-2026', acknowledgedWarnings });
+      assert.equal(status, 400, `refused: ${JSON.stringify(acknowledgedWarnings)}`);
+      assert.equal(prisma.state.created.length, 0);
+    } finally {
+      await close();
+    }
+  }
+});
+
+test('A7: the exact five ids are accepted and recorded as sent once', async () => {
+  const prisma = fakePrisma();
+  const { base, close } = await serve(routerWith(prisma));
+  try {
+    const { status, envelope } = await call(base, 'POST', '/exam-configs/cpns-2026/approval', { configId: 'cpns-2026', acknowledgedWarnings: [...FIVE].reverse() });
+    assert.equal(status, 200);
+    assert.deepEqual(envelope.data.approval.acknowledgedWarnings, [...FIVE].reverse(), 'order is the client\'s, the set is what is checked');
+    assert.equal(prisma.state.created.length, 1);
+  } finally {
+    await close();
+  }
+});
+
+test('A8: a non-provisional config requires nothing, and is refused with state_not_provisional instead', async () => {
+  const prisma = fakePrisma({ config: configRow({ state: 'official_verified' }) });
+  const { base, close } = await serve(routerWith(prisma));
+  try {
+    const { status, envelope } = await call(base, 'POST', '/exam-configs/cpns-2026/approval', { configId: 'cpns-2026', acknowledgedWarnings: [] });
+    assert.equal(status, 409, 'an empty set is correct for a non-provisional config, so the refusal is the state');
+    assert.equal(envelope.error.details.reason, 'state_not_provisional');
+  } finally {
+    await close();
+  }
+});
+
+test('A9: approval binds (configId, configVersion) — an older version\'s approval never applies', async () => {
+  // Version 2 of the same id: the approval recorded for version 1 is in the table but must not be read as current.
+  const stale = {
+    id: 'apr-old', configId: 'cpns-2026', configVersion: 2, scoringVersion: 1, regulatoryBasisHash: 'hash-2',
+    approvedByUserAt: '2026-01-01T00:00:00.000Z', approvedBy: 'local-user', acknowledgedWarningsJson: JSON.stringify(FIVE),
+  };
+  const prisma = fakePrisma({ approvals: [stale] });
+  const { base, close } = await serve(routerWith(prisma));
+  try {
+    const detail = await call(base, 'GET', '/exam-configs/cpns-2026');
+    assert.equal(detail.status, 200);
+    assert.equal(detail.envelope.data.approval, null, 'the v2 approval does not apply to the v3 config');
+
+    const listed = await call(base, 'GET', '/exam-configs');
+    assert.equal(listed.envelope.data[0].approvedAt, null);
+
+    const approved = await call(base, 'POST', '/exam-configs/cpns-2026/approval', { configId: 'cpns-2026', acknowledgedWarnings: FIVE });
+    assert.equal(approved.status, 200, 'a fresh approval for v3 is appended, not deduplicated against v2');
+    assert.equal(prisma.state.created.length, 1);
+    assert.equal(prisma.state.created[0].configVersion, 3);
+
+    const after = await call(base, 'GET', '/exam-configs/cpns-2026');
+    assert.equal(after.envelope.data.approval.configVersion, 3, 'the v3 approval now applies');
+  } finally {
+    await close();
+  }
 });
 
 test('GET /sessions: filters, derived status and the summary shape', async () => {

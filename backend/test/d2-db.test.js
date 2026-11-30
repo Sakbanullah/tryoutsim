@@ -21,7 +21,7 @@ import { loadScoreResult } from '../src/repositories/score-result.js';
 import { createSession, deleteSession, loadResult, loadRunner, rescoreSession, saveAnswer, submitSession } from '../src/repositories/session.js';
 import { createPurgeService } from '../src/repositories/purge.js';
 
-import { assertUsableConfigRemains, deleteGuarded, lockExamConfigs } from './fixture-cleanup.js';
+import { assertUsableConfigRemains, deleteGuarded, demoteThenDeleteConfigs, lockExamConfigs } from './fixture-cleanup.js';
 
 const SKIP = !process.env.DATABASE_URL_APP && 'DATABASE_URL_APP is not set';
 /** The fixed acknowledgement set a provisional config requires (AUD-98). */
@@ -68,7 +68,7 @@ async function cleanupFixture(migrator, prisma, tag, { sessionIds = [], configId
       await migrator.client.query(`ALTER TABLE "public"."provisional_approval" ENABLE ${guard.tgenabled === 'O' ? 'ORIGIN' : 'ALWAYS'} TRIGGER "provisional_approval_append_only"`);
     }
     // `basis_ref` and `thresholds` cascade with the config; the approval guard is back before this runs.
-    await migrator.client.query('DELETE FROM "exam_config" WHERE id = ANY($1::text[])', [configIds]);
+    await demoteThenDeleteConfigs(migrator.client, configIds);
     await assertUsableConfigRemains(migrator.client);
     await migrator.client.query('COMMIT');
   } catch (error) {
@@ -177,7 +177,7 @@ test('session: snapshot, tryout duration, autosave clock, submit verdict follows
   const { db, reason } = await database();
   if (db === null) return t.skip(reason);
   const prisma = /** @type {any} */ (db.prisma);
-  const tag = `d2s${Date.now()}`;
+  const tag = `d2s${Date.now()}-${process.pid}`;
   const migrator = await migratorConnection();
   /** @type {string[]} */
   const sessionIds = [];
@@ -354,15 +354,21 @@ test('runner payload carries the frozen question content the screen renders (B2)
   sessions.push(session.id);
 
   const runner = await loadRunner(prisma, session.id, Date.now());
-  // The roster's questions are chosen by the bank's own availability, so the served row is identified from the
-  // snapshot itself; what this test pins is that the payload carries that frozen content, not a live re-read.
+  // What this test pins is that the payload carries the frozen content, not a live re-read: every served question's
+  // content equals the snapshot's, and the run's own questions are among those served (checked from the snapshot).
   const snapshot = await prisma.sessionSnapshot.findUnique({ where: { sessionId: session.id } });
-  const frozen = JSON.parse(snapshot.questionsJson).find((q) => q.questionId === runner.questions[0].questionId);
-  const [first] = runner.questions;
+  const frozen = JSON.parse(snapshot.questionsJson);
+  const byId = new Map(frozen.map((q) => [q.questionId, q]));
   assert.equal(runner.questions.length, 3);
-  assert.equal(first.stem, frozen.stem, 'the runner renders the frozen stem');
-  assert.equal(first.provenanceKind, frozen.provenanceKind, 'provenance comes from the question that was frozen');
-  assert.equal(first.difficulty, frozen.difficulty, 'the frozen difficulty, not a live read');
+  for (const served of runner.questions) {
+    const row = byId.get(served.questionId);
+    assert.ok(row, 'every served question is in the snapshot');
+    assert.equal(served.stem, row.stem, 'the runner renders the frozen stem');
+    assert.equal(served.provenanceKind, row.provenanceKind, 'provenance comes from the question that was frozen');
+    assert.equal(served.difficulty, row.difficulty, 'the frozen difficulty, not a live read');
+  }
+  assert.ok(frozen.some((q) => q.questionId.startsWith(`q-${tag}-`)), 'the roster includes the fixture question');
+  const [first] = runner.questions;
   assert.deepEqual(first.options.map((o) => o.key), ['A', 'B', 'C', 'D', 'E']);
   assert.equal(first.selected, null);
   assert.equal(typeof runner.durationMs, 'number', 'the clock is part of the payload');

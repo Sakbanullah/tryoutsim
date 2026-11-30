@@ -24,26 +24,37 @@ test('a small context yields more, smaller batches and never zero', () => {
   assert.deepEqual(tiny, [1, 1, 1]);
 });
 
-test('partial output: questions from successful batches are counted and kept', () => {
+test('partial output: questions from successful batches are counted and kept (AUD-95)', () => {
   const batches = [
-    { status: 'completed', produced: 5, quarantined: 0 },
-    { status: 'completed', produced: 5, quarantined: 1 },
-    { status: 'failed', produced: 0, quarantined: 0 },
+    { status: 'completed', requested: 5, produced: 5, rejected: 0 },
+    { status: 'completed', requested: 5, produced: 4, rejected: 1 },
+    { status: 'failed', requested: 2, produced: 0, rejected: 0 },
   ];
-  assert.deepEqual(aggregateJob(batches), { status: 'completed', produced: 10, quarantined: 1, partial: true, awaitingSampling: true });
+  // created = every candidate the provider returned in a completed batch (5 + 5); failed = the shortfall inside
+  // the second batch (1) plus every question the failed batch was asked for (2).
+  assert.deepEqual(aggregateJob(batches), { status: 'completed', produced: 9, created: 10, rejected: 1, failed: 3, partial: true });
 });
 
 test('a complete job is not partial; a job with no successful batch fails', () => {
-  assert.equal(aggregateJob([{ status: 'completed', produced: 2, quarantined: 0 }]).partial, false);
-  const failed = aggregateJob([{ status: 'failed', produced: 0, quarantined: 0 }, { status: 'failed', produced: 0, quarantined: 0 }]);
+  const complete = aggregateJob([{ status: 'completed', requested: 2, produced: 2, rejected: 0 }]);
+  assert.deepEqual(complete, { status: 'completed', produced: 2, created: 2, rejected: 0, failed: 0, partial: false });
+  const failed = aggregateJob([
+    { status: 'failed', requested: 3, produced: 0, rejected: 0 },
+    { status: 'failed', requested: 2, produced: 0, rejected: 0 },
+  ]);
   assert.equal(failed.status, 'failed');
+  assert.equal(failed.failed, 5, 'a failed batch loses every question it was asked for');
   assert.equal(failed.partial, false, 'nothing produced means nothing partial');
 });
 
 test('an interrupted batch with earlier output is partial', () => {
-  const aggregate = aggregateJob([{ status: 'completed', produced: 4, quarantined: 0 }, { status: 'interrupted', produced: 0, quarantined: 0 }]);
+  const aggregate = aggregateJob([
+    { status: 'completed', requested: 4, produced: 4, rejected: 0 },
+    { status: 'interrupted', requested: 3, produced: 0, rejected: 0 },
+  ]);
   assert.equal(aggregate.status, 'completed');
   assert.equal(aggregate.partial, true);
+  assert.equal(aggregate.failed, 3);
 });
 
 test('restart: queued resumes, running with a sent batch interrupts, terminal untouched', () => {
@@ -74,16 +85,35 @@ test('output parsing accepts bare JSON and a fenced block', () => {
   assert.deepEqual(parseJsonOutput('```json\n{"questions":[]}\n```'), { questions: [] });
   assert.equal(parseJsonOutput('Sorry, I cannot.'), null);
   assert.equal(extractQuestions({ items: [] }), null);
-  assert.equal(extractQuestions({ questions: [{ stem: 'a' }, 'junk', null] }).length, 1);
+});
+
+test('a candidate that is not an object is unparsed, not a question and not a rejection (QUESTION_GENERATION §4)', () => {
+  const entries = extractQuestions({ questions: [{ stem: 'a' }, 'junk', null] });
+  assert.equal(entries.length, 3, 'every entry keeps its index so the refusal can name it');
+  assert.equal(entries.filter((entry) => typeof entry.question === 'object' && entry.question !== null).length, 1);
 });
 
 test('the job report carries counts, batches and no token/cost field', () => {
-  const job = { id: 'j1', status: 'completed', count: 6, producedCount: 4, quarantinedCount: 1, partial: 1 };
-  const batches = [{ id: 'j1-b1', status: 'completed', failureCategory: null, draftQuestionIds: '["a","b"]' }, { id: 'j1-b2', status: 'failed', failureCategory: 'timeout', draftQuestionIds: '[]' }];
-  const report = toJobReport(job, batches, [{ questionId: 'a', stem: 's', lifecycle: 'draft' }]);
+  const job = { id: 'j1', status: 'completed', count: 6, producedCount: 4, createdCount: 5, rejectedCount: 1, failedCount: 1, partial: 1 };
+  const batches = [
+    { id: 'j1-b1', status: 'completed', failureCategory: null, draftQuestionIds: '["a","b"]', rawResponseRef: '{"questions":[]}\n[counts: success=3]\n[rejected: #3]' },
+    { id: 'j1-b2', status: 'failed', failureCategory: 'timeout', draftQuestionIds: '[]', rawResponseRef: 'timed out\n[counts: failed=3]' },
+  ];
+  const report = toJobReport(job, batches, [{ questionId: 'a', stem: 's', lifecycle: 'active' }]);
   assert.equal(report.partial, true);
+  assert.deepEqual(
+    { produced: report.produced, created: report.created, rejected: report.rejected, failed: report.failed, unparsed: report.unparsed },
+    { produced: 4, created: 5, rejected: 1, failed: 1, unparsed: 0 },
+  );
   assert.deepEqual(report.failureCategories, { timeout: 1 });
   assert.equal(report.batches[1].failureCategory, 'timeout');
+  assert.deepEqual(
+    report.batches.map((batch) => [batch.produced, batch.rejected, batch.unparsed]),
+    [[2, 1, 0], [0, 0, 0]],
+    'each batch reports its own counts',
+  );
+  assert.equal(report.batches[1].rawResponseRef, 'timed out', 'the runner bookkeeping is not provider text');
+  assert.deepEqual(report.questions, [{ questionId: 'a', stem: 's', lifecycle: 'active' }]);
   const text = JSON.stringify(report).toLowerCase();
   for (const banned of ['token', 'cost', 'price', 'usage']) assert.equal(text.includes(banned), false, `report leaks ${banned}`);
 });

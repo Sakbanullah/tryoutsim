@@ -18,7 +18,7 @@ import { loadConfig } from '../src/config.js';
 import { AppError } from '../src/errors.js';
 import { ACKNOWLEDGEMENT_WARNINGS } from '../src/domain/exam-config.js';
 import { configDeletionImpact, createExamConfig, deleteExamConfig } from '../src/repositories/exam-config.js';
-import { assertUsableConfigRemains, lockExamConfigs } from './fixture-cleanup.js';
+import { assertUsableConfigRemains, demoteThenDeleteConfigs, lockExamConfigs } from './fixture-cleanup.js';
 
 const SKIP = !process.env.DATABASE_URL_APP && 'DATABASE_URL_APP is not set';
 const ACKS = ACKNOWLEDGEMENT_WARNINGS.map((w) => w.id);
@@ -71,7 +71,7 @@ async function cleanup(migrator, configIds) {
     if (guard) await migrator.query('ALTER TABLE "public"."provisional_approval" DISABLE TRIGGER "provisional_approval_append_only"');
     await migrator.query('DELETE FROM "provisional_approval" WHERE "configId" = ANY($1::text[])', [configIds]);
     if (guard) await migrator.query(`ALTER TABLE "public"."provisional_approval" ENABLE ${guard.tgenabled === 'O' ? 'ORIGIN' : 'ALWAYS'} TRIGGER "provisional_approval_append_only"`);
-    await migrator.query('DELETE FROM "exam_config" WHERE "id" = ANY($1::text[])', [configIds]);
+    await demoteThenDeleteConfigs(migrator, configIds);
     await assertUsableConfigRemains(migrator);
     await migrator.query('COMMIT');
   } catch (error) {
@@ -155,7 +155,7 @@ test('C2a: two deletes that do not move the pick both commit while released toge
   const { db, reason } = await database();
   if (db === null) return t.skip(reason);
   const prisma = /** @type {any} */ (db.prisma);
-  const tag = `c2a${Date.now()}`;
+  const tag = `c2a${Date.now()}-${process.pid}`;
   const active = `cfg-${tag}-active`;
   const spare = `cfg-${tag}-spare`;
   t.after(async () => {
@@ -188,7 +188,7 @@ test('C2b: two deletes of the same config — exactly one commits, the other is 
   const { db, reason } = await database();
   if (db === null) return t.skip(reason);
   const prisma = /** @type {any} */ (db.prisma);
-  const tag = `c2b${Date.now()}`;
+  const tag = `c2b${Date.now()}-${process.pid}`;
   const id = `cfg-${tag}`;
   const migrator = await clients(1);
   t.after(async () => {
@@ -197,6 +197,8 @@ test('C2b: two deletes of the same config — exactly one commits, the other is 
     await db.close();
   });
 
+  // Version 1 is below every real config, so no delete here moves the resolver's pick; a fixture serving a session
+  // needs the same (and this test's configuration is one a session could bind).
   await createExamConfig(prisma, payload(id), NOW);
   await migrator[0].query('UPDATE "exam_config" SET "configVersion" = 1 WHERE id = $1', [id]);
 
@@ -210,7 +212,7 @@ test('C2c: two deletes of different non-default configs both commit', { skip: SK
   const { db, reason } = await database();
   if (db === null) return t.skip(reason);
   const prisma = /** @type {any} */ (db.prisma);
-  const tag = `c2c${Date.now()}`;
+  const tag = `c2c${Date.now()}-${process.pid}`;
   const one = `cfg-${tag}-1`;
   const two = `cfg-${tag}-2`;
   const migrator = await clients(1);
@@ -257,7 +259,7 @@ test('C4: a reader released with a writer never observes an empty usable set', {
   const { db, reason } = await database();
   if (db === null) return t.skip(reason);
   const prisma = /** @type {any} */ (db.prisma);
-  const tag = `c4${Date.now()}`;
+  const tag = `c4${Date.now()}-${process.pid}`;
   const doomed = `cfg-${tag}-doomed`;
   const reader = await clients(1);
   t.after(async () => {

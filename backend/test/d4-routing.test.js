@@ -23,6 +23,14 @@ test('no global model: unmapped with the reason, never another provider', () => 
   assert.deepEqual(resolveGlobalRoute({ default: D }, new Set(['p-q'])), { status: 'unmapped', effect: 'provider_missing' });
 });
 
+test('the conflated failure: same provider, model never tested vs model set but untested — distinct effects', () => {
+  // A provider that exists and carries the global model but was never tested (or was tested for another model) is NOT
+  // "no global model": the resolver maps it, and only the tested-pair rule refuses it (AI_PROVIDER_ARCHITECTURE §5).
+  assert.equal(resolveGlobalRoute({ default: D }, new Set(['p-d'])).status, 'mapped');
+  assert.equal(isPairTested({ testedAt: null, defaultModel: 'm-d' }, 'm-d'), false);
+  assert.equal(isPairTested({ testedAt: '2026-11-10T00:00:00.000Z', defaultModel: 'm-other' }, 'm-d'), false);
+});
+
 test('the tested pair is the provider defaultModel with testedAt set', () => {
   assert.equal(isPairTested({ testedAt: '2026-11-10T00:00:00.000Z', defaultModel: 'm' }, 'm'), true);
   assert.equal(isPairTested({ testedAt: '2026-11-10T00:00:00.000Z', defaultModel: 'm' }, 'other'), false);

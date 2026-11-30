@@ -16,7 +16,7 @@ import { loadConfig } from '../src/config.js';
 import { AppError } from '../src/errors.js';
 import { ACKNOWLEDGEMENT_WARNINGS } from '../src/domain/exam-config.js';
 import { createExamConfig, configDeletionImpact, deleteExamConfig, getExamConfig } from '../src/repositories/exam-config.js';
-import { assertUsableConfigRemains, lockExamConfigs } from './fixture-cleanup.js';
+import { assertUsableConfigRemains, demoteThenDeleteConfigs, lockExamConfigs } from './fixture-cleanup.js';
 
 const SKIP = !process.env.DATABASE_URL_APP && 'DATABASE_URL_APP is not set';
 const ACKS = ACKNOWLEDGEMENT_WARNINGS.map((w) => w.id);
@@ -78,7 +78,7 @@ async function cleanup(migrator, { sessionIds = [], configIds = [], packageIds =
       await client.query('ALTER TABLE "public"."package_version" ENABLE ALWAYS TRIGGER "package_version_append_only"');
       await client.query('DELETE FROM "package" WHERE "id" = $1', [packageId]);
     }
-    await client.query('DELETE FROM "exam_config" WHERE "id" = ANY($1::text[])', [configIds]);
+    await demoteThenDeleteConfigs(client, configIds);
     await assertUsableConfigRemains(client);
     await client.query('COMMIT');
   } catch (error) {

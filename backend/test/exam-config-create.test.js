@@ -14,7 +14,7 @@ import { AppError } from '../src/errors.js';
 import { ACKNOWLEDGEMENT_WARNINGS } from '../src/domain/exam-config.js';
 import { createExamConfig, getExamConfig } from '../src/repositories/exam-config.js';
 import { nextConfigVersion } from '../src/domain/exam-config-create.js';
-import { assertUsableConfigRemains, lockExamConfigs } from './fixture-cleanup.js';
+import { assertUsableConfigRemains, demoteThenDeleteConfigs, lockExamConfigs } from './fixture-cleanup.js';
 
 const SKIP = !process.env.DATABASE_URL_APP && 'DATABASE_URL_APP is not set';
 const ACKS = ACKNOWLEDGEMENT_WARNINGS.map((w) => w.id);
@@ -84,7 +84,7 @@ async function cleanup(migrator, configIds) {
     if (guard) await client.query('ALTER TABLE "public"."provisional_approval" DISABLE TRIGGER "provisional_approval_append_only"');
     await client.query('DELETE FROM "provisional_approval" WHERE "configId" = ANY($1::text[])', [configIds]);
     if (guard) await client.query(`ALTER TABLE "public"."provisional_approval" ENABLE ${guard.tgenabled === 'O' ? 'ORIGIN' : 'ALWAYS'} TRIGGER "provisional_approval_append_only"`);
-    await client.query('DELETE FROM "exam_config" WHERE id = ANY($1::text[])', [configIds]);
+    await demoteThenDeleteConfigs(client, configIds);
     await assertUsableConfigRemains(client);
     await client.query('COMMIT');
   } catch (error) {

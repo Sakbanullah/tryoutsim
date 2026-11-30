@@ -67,7 +67,7 @@ test('GET /bootstrap: the first-paint snapshot, with no exam-config list (B3)', 
     assert.deepEqual(data.questionBankSummary, {
       total: 9,
       active: 7,
-      byLifecycle: { draft: 2, ai_validated: 0, human_reviewed: 0, active: 7, quarantined: 0, archived: 0, withdrawn: 0 },
+      byLifecycle: { draft: 2, ai_validated: 0, human_reviewed: 0, active: 7, quarantined: 0, rejected: 0, archived: 0 },
     });
     assert.equal(data.analyticsReady, true, 'a stored result makes analytics available');
     assert.ok(Number.isInteger(data.notifications.unreadCount), 'the unread count is read, never computed here');
