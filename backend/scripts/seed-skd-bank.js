@@ -92,8 +92,17 @@ function seededId(hash) {
  * @param {string} id
  * @param {number} scoringVersion
  */
-function answerKeyFor(question, id, scoringVersion) {
-  return { ...question.answerKey, questionId: id, scoringVersion, unansweredScore: 0 };
+function answerKeyFor(question, id, scoringVersion, weights) {
+  if (question.test === 'TKP') return { ...question.answerKey, questionId: id, scoringVersion };
+  // The data file writes a 5 for the keyed option as a placeholder; the config's TWK/TIU weight is the stored value.
+  const weight = question.test === 'TWK' ? weights.twk : weights.tiu;
+  return {
+    optionScores: Object.fromEntries(Object.entries(question.answerKey.optionScores).map(([o, w]) => [o, w === 5 ? weight : 0])),
+    unansweredScore: 0,
+    maxScore: weight,
+    questionId: id,
+    scoringVersion,
+  };
 }
 
 /**
@@ -101,10 +110,11 @@ function answerKeyFor(question, id, scoringVersion) {
  * @param {import('../generated/prisma/client.ts').PrismaClient} prisma
  * @param {object} question
  * @param {number} scoringVersion
+ * @param {{twk: number, tiu: number}} weights the config's per-question maximum for TWK and TIU
  * @param {boolean} apply
  * @returns {Promise<'written' | 'present' | 'failed'>}
  */
-async function seedQuestion(prisma, question, scoringVersion, apply) {
+async function seedQuestion(prisma, question, scoringVersion, weights, apply) {
   const hash = contentHash({ stem: question.stem, options: question.options, explanation: question.explanation });
   const id = seededId(hash);
   const existing = await prisma.question.findUnique({ where: { id }, select: { id: true } });
@@ -112,7 +122,7 @@ async function seedQuestion(prisma, question, scoringVersion, apply) {
   if (!apply) return 'written';
 
   const createdAt = new Date().toISOString();
-  const answerKey = answerKeyFor(question, id, scoringVersion);
+  const answerKey = answerKeyFor(question, id, scoringVersion, { twk: config.twkWeight, tiu: config.tiuWeight });
   const provenance = { kind: 'human_authored', authoredAt: createdAt };
   try {
     return await prisma.$transaction(async (tx) => {
@@ -191,7 +201,7 @@ try {
   const scoringVersion = config.scoringVersion;
 
   const results = { written: 0, present: 0, failed: 0 };
-  for (const question of BANK) results[await seedQuestion(prisma, question, scoringVersion, apply)] += 1;
+  for (const question of BANK) results[await seedQuestion(prisma, question, scoringVersion, { twk: config.twkWeight, tiu: config.tiuWeight }, apply)] += 1;
   console.log('QUESTIONS', JSON.stringify({ bank: BANK.length, scoringVersion, ...results }));
   if (results.failed > 0) throw new Error(`${results.failed} question(s) failed validation; packages were not touched.`);
 

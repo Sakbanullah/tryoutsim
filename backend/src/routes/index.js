@@ -104,6 +104,32 @@ async function scoringVersionFor(tx) {
 }
 
 /**
+ * The answer key a generated question is stored with (SCORING_METHODOLOGY §2.2, §3.1).
+ *
+ * The model is asked for the key, but its weights are not trusted: SKD marks one keyed option at the per-question
+ * maximum (5) and the rest at 0, and the app refuses any other TWK/TIU shape. The keyed option is the one the model
+ * scored highest; the model's scores are otherwise discarded. A TKP key keeps the model's weights and justifications
+ * — its options carry no right answer, only attainment — and is checked by the validation run like any other.
+ * A key from which no single keyed option can be read fails validation, writes nothing and is counted `rejected`.
+ *
+ * @param {string} test the competency's test (the question inherits it)
+ * @param {object} proposed the key the provider returned
+ * @param {string} id the question id (V-06 identity)
+ * @param {number} scoringVersion the version the weights are authored against
+ * @returns {object}
+ */
+function aiAnswerKey(test, proposed, id, scoringVersion) {
+  const scores = proposed !== null && typeof proposed === 'object' && typeof proposed.optionScores === 'object' && proposed.optionScores !== null
+    ? /** @type {Record<string, unknown>} */ (proposed.optionScores)
+    : {};
+  if (test === 'TKP') return { ...proposed, questionId: id, scoringVersion };
+  const ranked = Object.entries(scores).filter(([, weight]) => Number.isSafeInteger(weight) && Number(weight) > 0);
+  const keyed = ranked.length === 0 ? null : ranked.reduce((best, entry) => (Number(entry[1]) > Number(best[1]) ? entry : best))[0];
+  const optionScores = Object.fromEntries(Object.keys(scores).map((option) => [option, option === keyed ? 5 : 0]));
+  return { optionScores, unansweredScore: 0, maxScore: 5, questionId: id, scoringVersion };
+}
+
+/**
  * Give a Prisma transaction client the `pg` shape the question repositories read.
  *
  * They were written against `pg`, whose `query()` resolves `{ rows }`; the adapter's `$queryRawUnsafe` resolves the
@@ -174,7 +200,7 @@ export function createAiServices({ prisma, pool, secretStore, installId, logger 
         await client.query('SELECT pg_advisory_xact_lock(hashtext($1))::text', [hash]);
         // Server-owned key fields: the version its weights were authored against (SCORING_METHODOLOGY §2.2) and the
         // identity the key validator requires equal to the question id (V-06). The model supplies neither.
-        const answerKey = { .../** @type {object} */ (question.answerKey), questionId: id, scoringVersion };
+        const answerKey = aiAnswerKey(competency.test, /** @type {object} */ (question.answerKey), id, scoringVersion);
         const provenance = {
           kind: 'ai_generated',
           providerId: question.providerId ?? null,
