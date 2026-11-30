@@ -14,6 +14,9 @@ export const JOB_STATUSES = Object.freeze(['queued', 'running', 'completed', 'fa
 /** The closed batch status set (DATABASE_SCHEMA C-19). */
 export const BATCH_STATUSES = Object.freeze(['completed', 'failed', 'interrupted']);
 
+/** The runner's bookkeeping lines appended to a batch's `rawResponseRef`; they are counts, not provider text. */
+export const COUNTS_MARKER = /\n\[counts: (?:failed|success)=\d+\]|\n\[rejected: [^\]]*\]|\n\[unparsed: \d+\]/g;
+
 /**
  * Questions per provider call. PRD §12 fixes only the review budget
  * ("≤ 60 s median per AI question"); it does not state a number of calls per
@@ -53,37 +56,50 @@ export function planBatches({ count, maxContext }) {
 /**
  * A job's status once no caller is working on it, and its counters, from its
  * batches. `partial` is true iff some batch failed or was interrupted and the
- * job still produced questions (§3).
+ * job still produced questions (§3). `produced` counts stored questions; `created`
+ * counts every candidate the provider returned in a completed batch (produced,
+ * rejected and unparsed alike); `rejected` counts candidates the validation refused;
+ * `failed` counts the questions the provider never delivered — the full size of a
+ * failed or interrupted batch, or the shortfall when a success returned too few.
  *
- * @param {{status: string, produced: number, quarantined: number}[]} batches
- * @returns {{status: 'completed'|'failed', produced: number, quarantined: number, partial: boolean, awaitingSampling: boolean}}
+ * @param {{status: string, produced: number, rejected?: number, requested?: number | null}[]} batches
+ * @returns {{status: 'completed'|'failed', produced: number, created: number, rejected: number, failed: number, partial: boolean}}
  */
 export function aggregateJob(batches) {
   const produced = batches.reduce((sum, batch) => sum + batch.produced, 0);
-  const quarantined = batches.reduce((sum, batch) => sum + batch.quarantined, 0);
+  const rejected = batches.reduce((sum, batch) => sum + (batch.rejected ?? 0), 0);
+  const failed = batches.reduce((sum, batch) => {
+    if (batch.status === 'failed' || batch.status === 'interrupted') return sum + (batch.requested ?? 0);
+    if (batch.status === 'completed' && batch.requested != null) return sum + Math.max(0, batch.requested - batch.produced);
+    return sum;
+  }, 0);
+  const created = batches.reduce(
+    (sum, batch) => sum + (batch.status === 'completed' ? batch.produced + (batch.rejected ?? 0) : 0),
+    0,
+  );
   const succeeded = batches.filter((batch) => batch.status === 'completed').length;
-  const unresolved = batches.length - succeeded;
   return {
     status: succeeded === 0 ? 'failed' : 'completed',
     produced,
-    quarantined,
-    partial: unresolved > 0 && produced > 0,
-    // §3: the batch gate is unsatisfied while any batch delivered questions that
-    // have not been sampled. Batches this runner just wrote are never sampled.
-    awaitingSampling: produced - quarantined > 0,
+    created,
+    rejected,
+    failed,
+    partial: failed > 0 && produced > 0,
   };
 }
 
 /**
  * The `JobReport` of §3 — the only job shape the API returns. No token, cost or
- * rate field exists (AI_PROVIDER_ARCHITECTURE §9).
+ * rate field exists (AI_PROVIDER_ARCHITECTURE §9). The four counts are canonical
+ * (QUESTION_GENERATION §4, AUD-95): `produced` stored, `rejected` read and refused,
+ * `failed` batches unprocessable, `unparsed` candidates not identifiable as a question.
  *
  * @param {object} job a `generation_job` row
  * @param {(object | null)[]} batches its `generation_batch` rows
- * @param {{questionId: string, stem: string, lifecycle: string}[]} drafts
+ * @param {{questionId: string, stem: string, lifecycle: string}[]} questions the stored questions
  * @returns {object}
  */
-export function toJobReport(job, batches, drafts) {
+export function toJobReport(job, batches, questions) {
   /** @type {Record<string, number>} */
   const failedByCategory = {};
   for (const batch of batches) {
@@ -91,22 +107,41 @@ export function toJobReport(job, batches, drafts) {
       failedByCategory[batch.failureCategory] = (failedByCategory[batch.failureCategory] ?? 0) + 1;
     }
   }
+  const live = batches.filter((batch) => batch !== null);
+  const unparsed = live.reduce((sum, batch) => {
+    const ref = /** @type {{rawResponseRef: string | null, draftQuestionIds: string}} */ (batch).rawResponseRef ?? '';
+    const match = /\[unparsed: (\d+)\]/.exec(ref);
+    return sum + (match === null ? 0 : Number(match[1]));
+  }, 0);
   return {
     jobId: job.id,
     status: job.status,
     requested: job.count,
     produced: job.producedCount,
-    quarantined: job.quarantinedCount,
+    created: job.createdCount ?? job.producedCount,
+    rejected: job.rejectedCount ?? 0,
+    // `queued` and `running` have not failed: their not-yet-delivered candidates are still expected.
+    failed: job.status === 'queued' || job.status === 'running' ? 0 : job.failedCount ?? 0,
+    unparsed,
     partial: job.partial === 1,
-    awaitingSampling: (job.producedCount - job.quarantinedCount > 0) && job.status === 'completed',
     failureCategories: failedByCategory,
-    batches: batches.filter((batch) => batch !== null).map((batch) => ({
-      batchId: /** @type {{id: string}} */ (batch).id,
-      status: /** @type {{status: string}} */ (batch).status,
-      produced: JSON.parse(/** @type {{draftQuestionIds: string}} */ (batch).draftQuestionIds).length,
-      failureCategory: /** @type {{failureCategory: string | null}} */ (batch).failureCategory ?? undefined,
-    })),
-    drafts,
+    batches: live.map((batch) => {
+      const row = /** @type {{id: string, status: string, draftQuestionIds: string, rawResponseRef: string | null, failureCategory: string | null}} */ (batch);
+      const match = /\[rejected: ([^\]]*)\]/.exec(row.rawResponseRef ?? '');
+      const unparsedMatch = /\[unparsed: (\d+)\]/.exec(row.rawResponseRef ?? '');
+      return {
+        batchId: row.id,
+        status: row.status,
+        produced: JSON.parse(row.draftQuestionIds).length,
+        rejected: match === null || match[1].trim() === '' ? 0 : match[1].split(',').length,
+        unparsed: unparsedMatch === null ? 0 : Number(unparsedMatch[1]),
+        // The provider text the batch stored, with the runner's counting lines removed: they are bookkeeping,
+        // and the counts above already say what they said.
+        rawResponseRef: String(row.rawResponseRef ?? '').replace(COUNTS_MARKER, ''),
+        failureCategory: row.failureCategory ?? undefined,
+      };
+    }),
+    questions,
   };
 }
 
@@ -168,15 +203,15 @@ export function parseJsonOutput(content) {
 
 /**
  * Extract the `questions[]` array from a parsed output. Each entry keeps its
- * index so a per-question failure can be reported.
+ * index so a per-question failure can be reported. An entry that is not an
+ * object is kept too: the runner counts it `unparsed` (§4), it is never silently
+ * dropped.
  *
  * @param {unknown} parsed
- * @returns {{index: number, question: Record<string, unknown>}[] | null} `null` when the shape is wrong
+ * @returns {{index: number, question: unknown}[] | null} `null` when the shape is wrong
  */
 export function extractQuestions(parsed) {
   const questions = /** @type {{questions?: unknown}} */ (parsed)?.questions;
   if (!Array.isArray(questions)) return null;
-  return questions
-    .map((question, index) => ({ index, question: /** @type {Record<string, unknown>} */ (question) }))
-    .filter(({ question }) => question !== null && typeof question === 'object' && !Array.isArray(question));
+  return questions.map((question, index) => ({ index, question }));
 }

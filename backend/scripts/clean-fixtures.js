@@ -40,7 +40,7 @@ const BUILTIN = ['pkg-tryout-skd-e2e', 'pkg-latihan-twk-e2e', 'pkg-latihan-tiu-e
 const PROVISIONAL = 'skd-cpns-2026-provisional';
 
 /** A test tag followed by digits, optionally with a run suffix (`-<hex>`) or a trailing `b`. */
-const TAG = String.raw`(OLD ?)?(d2[svprb]|d4[gsac]|rr|b11|diag|why|sn|dbg|qq|iso|p31|valid|bug4)[0-9]{6,}(-[0-9a-f]{4,})?b?`;
+const TAG = String.raw`(OLD ?)?(d2[svprb]|d4[gsac]|rr|b11|diag|why|sn|dbg|qq|iso|p31|valid|bug4)[0-9]{6,}(-[0-9a-f]{4,})?(?:-[0-9]{2,})?b?`;
 /** A fixed-number debug probe (`dbg1599999999999`): a tag and digits only. */
 const FIXED = String.raw`(dbg|qq|iso|p31|valid|bug4)[0-9]{6,}`;
 const CFG = String.raw`^cfg-(-?${TAG}|${FIXED})$`;

@@ -16,6 +16,9 @@ import { insertQuestion, findQuestion } from '../repositories/question.js';
 import { createProviderStore, transportFor } from '../repositories/provider.js';
 import { loadRouting } from '../repositories/routing.js';
 import { createGenerationService } from '../repositories/generation-job.js';
+import { createPurgeService, liveJobProbe } from '../repositories/purge.js';
+import { recordValidation, validateAndRecord } from '../repositories/question-validation.js';
+import { QUESTION_PROMPT } from '../prompts/question.v1.js';
 import { registerHealthRoutes } from './health.js';
 import { registerExamConfigRoutes } from './exam-configs.js';
 import { registerPackageRoutes } from './packages.js';
@@ -27,6 +30,7 @@ import { registerGenerationRoutes } from './generation.js';
 import { registerProviderRoutes } from './providers.js';
 import { registerNotificationRoutes } from './notifications.js';
 import { registerBootstrapRoutes } from './bootstrap.js';
+import { registerPurgeRoutes } from './purge.js';
 
 /**
  * Build the router with every domain mounted.
@@ -47,9 +51,9 @@ export function buildRouter(deps) {
   registerBootstrapRoutes(router, { pool, prisma, providerStore: deps.providerStore });
   registerTaxonomyRoutes(router, { pool });
   registerExamConfigRoutes(router, { prisma, nowIso: clock });
-  registerPackageRoutes(router, { prisma, now, nowIso: clock });
+  registerPackageRoutes(router, { prisma, pool, now, nowIso: clock, isJobRunning: deps.isJobRunning });
   registerSessionRoutes(router, { prisma, now, nowIso: clock });
-  registerQuestionRoutes(router, { pool });
+  registerQuestionRoutes(router, { pool, isJobRunning: deps.isJobRunning });
   registerMaterialRoutes(router, { pool });
   registerNotificationRoutes(router, { prisma });
 
@@ -63,6 +67,8 @@ export function buildRouter(deps) {
       prisma, generation: deps.generation, materialGeneration: deps.materialGeneration ?? null,
     });
   }
+  // The fresh start is destructive, so it is wired only when the caller opts in: `main.js` passes `purge: true`.
+  if (deps.purge === true) registerPurgeRoutes(router, { pool, isJobRunning: deps.isJobRunning });
   return router;
 }
 
@@ -97,9 +103,18 @@ async function scoringVersionFor(tx) {
   return version;
 }
 
+/**
+ * Give a Prisma transaction client the `pg` shape the question repositories read.
+ *
+ * They were written against `pg`, whose `query()` resolves `{ rows }`; the adapter's `$queryRawUnsafe` resolves the
+ * rows array itself. Wrapping it here keeps one repository implementation for both callers (AUD-95).
+ *
+ * @param {{$queryRawUnsafe: (sql: string, ...params: unknown[]) => Promise<unknown>}} tx
+ * @returns {{query: (sql: string, params?: unknown[]) => Promise<{rows: any[]}>}}
+ */
 function pgClientOver(tx) {
   return {
-    query: (sql, params = []) => tx.$queryRawUnsafe(sql, ...params),
+    query: async (sql, params = []) => ({ rows: await tx.$queryRawUnsafe(sql, ...params) }),
   };
 }
 
@@ -130,7 +145,14 @@ export function createAiServices({ prisma, pool, secretStore, installId, logger 
         if (row === null) throw conflict('competency', 'not_found', 'The competency no longer exists.');
         return { competencyId: row.id, test: row.test, label: row.label, goal: row.goal };
       },
+      /**
+       * Store one generated question (QUESTION_GENERATION §3, AUD-95). It is written only when the
+       * shared validation run passes: the row, its first version and its validation record commit
+       * inside the caller's per-question transaction, and the question is stored `active` and
+       * eligible. A failed run returns `null`; the runner counts it `rejected` and writes no row.
+       */
       insertDraft: async (prismaTx, { jobId, batchId, question, competencyId, index }) => {
+        void index;
         if (typeof competencyId !== 'string' || competencyId === '') {
           throw new TypeError(`insertDraft received no competencyId (got ${typeof competencyId}).`);
         }
@@ -140,36 +162,64 @@ export function createAiServices({ prisma, pool, secretStore, installId, logger 
         });
         // The model returns the question content only: `test` is the competency's (the prompt's `test` slot) and the
         // key carries the scoring version its weights were authored against (SCORING_METHODOLOGY §2.2), which the
-        // client never supplies. Reading them here keeps the draft insertable and scorable.
+        // client never supplies. Reading them here keeps the question scorable.
         const competency = await prismaTx.competency.findUnique({ where: { id: competencyId }, select: { test: true } });
         if (competency === null) throw conflict('competency', 'not_found', 'The competency no longer exists.');
         const scoringVersion = await scoringVersionFor(prismaTx);
         // `insertQuestion` speaks the `pg` client's `query(sql, params)`; a Prisma transaction client does not, so the
-        // two calls go through `$queryRawUnsafe` inside that same transaction (one batch, one atomic unit).
-        await insertQuestion(pgClientOver(prismaTx), {
+        // two calls go through `$queryRawUnsafe` inside that same transaction.
+        const client = pgClientOver(prismaTx);
+        // `pg_advisory_xact_lock` returns `void`, which the Prisma adapter cannot deserialize; cast to text so the
+        // same statement works through `$queryRawUnsafe` and through a `pg` client.
+        await client.query('SELECT pg_advisory_xact_lock(hashtext($1))::text', [hash]);
+        // Server-owned key fields: the version its weights were authored against (SCORING_METHODOLOGY §2.2) and the
+        // identity the key validator requires equal to the question id (V-06). The model supplies neither.
+        const answerKey = { .../** @type {object} */ (question.answerKey), questionId: id, scoringVersion };
+        const provenance = {
+          kind: 'ai_generated',
+          providerId: question.providerId ?? null,
+          modelId: question.modelId ?? null,
+          promptTemplateId: QUESTION_PROMPT.id,
+          promptVersion: QUESTION_PROMPT.version,
+          generationId: jobId,
+          batchId,
+          generatedAt: nowIso(),
+        };
+        const record = await validateAndRecord(client, {
+          questionId: id,
+          test: competency.test,
+          competencyId,
+          stem: question.stem,
+          stimulus: question.stimulus,
+          options: question.options,
+          answerKey,
+          explanation: question.explanation,
+          difficultyAiInitial: question.difficultyAiInitial ?? 'medium',
+          provenance,
+          contentVersion: 1,
+          // The candidate has no `question` row yet and a refused one never gets one. `persist: false` still runs the
+          // whole validation (including the duplicate read); the record is written only on a pass, after the row.
+          persist: false,
+        });
+        if (record.result !== 'pass') return null;
+        await insertQuestion(client, {
           id,
           test: competency.test,
           competencyId,
           stimulus: question.stimulus ?? '',
           stem: question.stem,
           optionsJson: question.options,
-          answerKey: { .../** @type {object} */ (question.answerKey), scoringVersion },
+          answerKey,
           explanation: question.explanation,
           difficultyAiInitial: question.difficultyAiInitial ?? 'medium',
-          lifecycle: 'draft',
-          provenanceJson: JSON.stringify({
-            kind: 'ai_generated',
-            providerId: question.providerId ?? null,
-            modelId: question.modelId ?? null,
-            batchId,
-            generationId: jobId,
-            generatedAt: nowIso(),
-            sampling: { status: 'pending' },
-          }),
+          lifecycle: 'active',
+          provenanceJson: JSON.stringify(provenance),
           contentHash: hash,
           taxonomyVersion: '',
           createdAt: nowIso(),
         });
+        // The row exists now, so the same run's record can name it (FK `validation_record_questionId_fkey`).
+        await recordValidation(client, record);
         return id;
       },
       findQuestionBrief: async (questionId) => {
@@ -178,7 +228,11 @@ export function createAiServices({ prisma, pool, secretStore, installId, logger 
       },
     },
   });
-  return { providerStore, generation };
+  // The purge needs to know whether this process is working a generation job (PURGE_SPEC §4.3); the runner exposes the
+  // set of jobs it holds. `main.js` mounts the purge routes when the AI services exist, as it does for generation.
+  const isJobRunning = liveJobProbe(generation);
+  const purge = createPurgeService({ pool, isJobRunning, logger });
+  return { providerStore, generation, purge, isJobRunning };
 }
 
 /**

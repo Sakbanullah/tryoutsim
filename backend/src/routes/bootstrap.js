@@ -11,7 +11,8 @@ import { listNotifications } from '../repositories/notification.js';
 import { toProviderView } from '../domain/provider-input.js';
 
 /** The statuses a question bank counts separately on the bank screen. */
-const LIFECYCLES = Object.freeze(['draft', 'ai_validated', 'human_reviewed', 'active', 'quarantined', 'archived', 'withdrawn']);
+// The column's closed set (DATABASE_SCHEMA C-8 / QUESTION_SPECIFICATION §3). `withdrawn` is not a lifecycle value.
+const LIFECYCLES = Object.freeze(['draft', 'ai_validated', 'human_reviewed', 'active', 'quarantined', 'rejected', 'archived']);
 
 /**
  * `{ total, active, byLifecycle }` over the whole bank (not one filtered page).

@@ -30,12 +30,6 @@ const FILTER_SQL = Object.freeze({
     column: `lifecycle = $::text`,
     enum: ['draft', 'ai_validated', 'human_reviewed', 'active', 'quarantined', 'rejected', 'archived'],
   },
-  provenance: {
-    // `provenance` is stored as JSON text and never queried by containment (DATABASE_SCHEMA §3.5);
-    // this is a whole-string match on the parsed field via the JSON accessor.
-    column: `("provenanceJson"::jsonb ->> 'kind') = $::text`,
-    enum: ['ai_generated', 'ai_generated_human_reviewed', 'human_authored', 'official_historical'],
-  },
 });
 
 /** Query keys this route understands; everything else is `unknown_query`. */
@@ -165,68 +159,9 @@ export async function eligibleStock(pool, competencyId) {
   return rows[0].count;
 }
 
-/**
- * The stored columns the activation gate reads (QUESTION_SPECIFICATION §3.3).
- * @param {import('pg').Pool} pool
- * @param {string} id
- * @returns {Promise<{lifecycle: string, contentHash: string, answerKeyValidatedAt: string | null, provenanceJson: string} | null>}
- */
-export async function gateRow(pool, id) {
-  const { rows } = await pool.query(
-    `SELECT lifecycle, "contentHash", "answerKeyValidatedAt", "provenanceJson" FROM "question" WHERE id = $1`,
-    [id],
-  );
-  return rows[0] ?? null;
-}
 
-/**
- * The `active` questions of one AI batch, for the sampling outcome (§6.4).
- * @param {import('pg').Pool} pool
- * @param {string} batchId
- * @returns {Promise<string[]>}
- */
-export async function batchActiveIds(pool, batchId) {
-  const { rows } = await pool.query(
-    `SELECT id FROM "question" WHERE lifecycle = 'active' AND "provenanceJson"::jsonb ->> 'batchId' = $1 ORDER BY id`,
-    [batchId],
-  );
-  return rows.map((row) => row.id);
-}
 
-/**
- * Store the sampling outcome on each question's provenance (§6.1, FR-G7).
- * @param {import('pg').PoolClient} tx
- * @param {string[]} questionIds
- * @param {{status: string, sampledAt: string, findings?: object, systemic?: boolean}} sampling
- * @returns {Promise<number>} rows changed
- */
-export async function recordSampling(tx, questionIds, sampling) {
-  if (questionIds.length === 0) return 0;
-  const { rowCount } = await tx.query(
-    `UPDATE "question" SET "provenanceJson" = jsonb_set("provenanceJson"::jsonb, '{sampling}', $2::jsonb)::text
-     WHERE id = ANY($1::text[])`,
-    [questionIds, JSON.stringify(sampling)],
-  );
-  return rowCount ?? 0;
-}
 
-/**
- * Change eligibility of every `active` question of one AI batch that passed its sampling.
- * Only the call of `POST /question-batches/:id/sample` with `clean` reaches this.
- * @param {import('pg').PoolClient} tx
- * @param {string[]} questionIds
-
- * @returns {Promise<number>} rows changed
- */
-export async function markEligible(tx, questionIds) {
-  if (questionIds.length === 0) return 0;
-  const { rowCount } = await tx.query(
-    `UPDATE "question" SET "dynamicEligible" = 1
-     WHERE id = ANY($1::text[]) AND lifecycle = 'active' AND "dynamicEligible" = 0`,
-    [questionIds],
-  );
-  return rowCount ?? 0;
-}
 
 /**
  * The person present at this local, single-user machine (ADR-001/ADR-009: no accounts). It is

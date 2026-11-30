@@ -1,24 +1,23 @@
 /**
- * `/questions`, `/question-reports`, `/question-batches` (API_ENDPOINTS §6).
+ * `/questions` and `/question-reports` (API_ENDPOINTS §6, AUD-95).
  *
- * The lifecycle edges themselves are QUESTION_SPECIFICATION §3 and are enforced in
- * `domain/question-lifecycle.js`; this file only maps a request onto one documented edge and
- * persists it in one transaction. No route here decides a threshold, a score or a sampling
- * outcome — those arrive from the user or from the validator.
+ * One path for every question, whatever produced it: creation validates and stores the row
+ * `active`; an edit re-validates and keeps it `active` or quarantines it; a legacy row is activated
+ * by validating its stored content. No route here decides a threshold or a score.
  */
 
 import { randomUUID } from 'node:crypto';
 import { nowIso } from '../db/ids.js';
 import { conflict, notFound, validationError } from '../errors.js';
 import { asObject, boundedText, FieldErrors } from '../http/validation.js';
-import { activationBlockers, isLegalTransition } from '../domain/question-lifecycle.js';
+import { isActivatable, isEligible, isLegalTransition } from '../domain/question-lifecycle.js';
 import { contentHash } from '../domain/question-validation.js';
+import { LOCAL_USER, duplicateClusters, listQuestions, parseListFilters } from '../repositories/question-bank.js';
+import { validateAndRecord } from '../repositories/question-validation.js';
+import { createPurgeService } from '../repositories/purge.js';
+import { parseBody } from '../domain/validate.js';
 import {
-  LOCAL_USER, batchActiveIds, duplicateClusters, duplicateFacts, gateRow, listQuestions, markEligible,
-  parseListFilters, recordSampling,
-} from '../repositories/question-bank.js';
-import {
-  appendContentVersion, assertId, findQuestion, findReport, hasReviewDecision, insertQuestion,
+  appendContentVersion, assertId, findQuestion, findReport, insertQuestion,
   insertReport, insertReview, latestValidation, openReports, openSessionHoldsKey, requireQuestion,
   resolveReport, sessionsUsing, toQuestion, updateState, versionHistory,
 } from '../repositories/question.js';
@@ -28,7 +27,8 @@ import { findNode } from '../repositories/competency.js';
 const SEVERITIES = Object.freeze(['critical', 'non_critical']);
 const CATEGORIES = Object.freeze(['wrong_key', 'ambiguous', 'typo', 'explanation_unclear', 'other']);
 const RESOLUTIONS = Object.freeze(['repaired', 'withdrawn', 'rejected']);
-const SAMPLING_OUTCOMES = Object.freeze(['clean', 'findings', 'systemic']);
+/** The content fields an edit may carry (API_SPECIFICATION §7.1a). */
+const EDITABLE_CONTENT = Object.freeze(['stem', 'stimulus', 'options', 'explanation', 'answerKey']);
 
 /**
  * Run `work(client)` inside one transaction.
@@ -101,14 +101,18 @@ export function parseCreateBody(body) {
  * @param {import('pg').Pool} pool
  * @param {{questionId: string, contentHash: string, stem: string}} input
  */
-async function assertNoDuplicate(pool, input) {
-  const facts = await duplicateFacts(pool, input);
-  if (facts.exactMatch > 0) {
-    throw validationError([{ path: 'content', message: 'An identical question already exists.', rule: 'V-08' }]);
-  }
-  if (facts.nearMatches > 0) {
-    throw validationError([{ path: 'content', message: 'A near-identical question already exists.', rule: 'V-09' }]);
-  }
+/** The `400` a failed validation run answers with: one field error per failed check (API_ENDPOINTS §6). */
+function failedValidation(record) {
+  return validationError(record.layers[0].checks.filter((c) => !c.passed).map((c) => ({
+    path: 'content', message: c.message ?? `Check ${c.id} failed.`, rule: c.id,
+  })));
+}
+
+async function lockContentHash(tx, hash) {
+  // Creation coordination only (QUESTION_SPECIFICATION §7.1): two inserts of the same content run one
+  // after the other, so the second sees the first (V-08). Not a database guarantee — no unique index.
+  // Cast the `void` result: the generation seam runs this same statement through Prisma's `$queryRawUnsafe`.
+  await tx.query('SELECT pg_advisory_xact_lock(hashtext($1))::text', [hash]);
 }
 
 /**
@@ -135,9 +139,9 @@ async function currentScoringVersion(pool) {
 /**
  * Register the question, report and batch routes.
  * @param {ReturnType<import('../http/router.js').createRouter>} router
- * @param {{pool: import('pg').Pool}} deps
+ * @param {{pool: import('pg').Pool, isJobRunning?: (jobId: string | null) => boolean}} deps
  */
-export function registerQuestionRoutes(router, { pool }) {
+export function registerQuestionRoutes(router, { pool, isJobRunning = () => false }) {
   router.add('GET', '/questions', async ({ query }) => {
     const filters = parseListFilters(query, (fields) => {
       throw validationError(fields);
@@ -159,156 +163,201 @@ export function registerQuestionRoutes(router, { pool }) {
     };
   });
 
+  /**
+   * Create a question (API_ENDPOINTS §6, QUESTION_SPECIFICATION §6.1). It is stored `active` and
+   * eligible only when the validation run passes; a failure stores nothing and answers `400` with
+   * the failing checks.
+   */
   router.add('POST', '/questions', async ({ body }) => {
     const input = parseCreateBody(body);
     const id = `q-${randomUUID()}`;
-    const hash = contentHash({ stem: input.stem, options: input.options, explanation: input.explanation });
     const createdAt = nowIso();
 
-    const provenance = { kind: 'human_authored', sampling: { status: 'not_applicable' } };
+    // Provenance on arrival (BR-Q1): origin only — the sampling record is no longer part of it.
+    const provenance = { kind: 'human_authored', authoredAt: createdAt };
     // SCORING_METHODOLOGY §2.2: an answer key carries the `scoringVersion` its weights were authored against. The
     // client does not supply it; the live config's version is the one a session frozen from it will check (PF-04).
     const scoringVersion = await currentScoringVersion(pool);
-    const question = {
-      id,
-      test: input.test,
-      competencyId: input.competencyId,
-      stimulus: input.stimulus,
-      stem: input.stem,
-      optionsJson: input.options,
-      answerKey: { ...input.answerKey, scoringVersion },
-      explanation: input.explanation,
-      difficultyAiInitial: input.difficultyAiInitial,
-      lifecycle: 'draft',
-      provenanceJson: JSON.stringify(provenance),
-      contentHash: hash,
-      // The taxonomy version a manual question is authored against. `ponytail:` a fixed label for
-      // the single seeded taxonomy; make it a stored column on `competency` when a second version
-      // is ever loaded.
-      taxonomyVersion: 'CPNS-2026/1',
-      createdAt,
-    };
+    // Server-owned key fields: the version its weights were authored against, and the identity the key validator
+    // requires to equal the question id (V-06). The client supplies neither.
+    const answerKey = { ...input.answerKey, questionId: id, scoringVersion };
+    const hash = contentHash({ stem: input.stem, options: input.options, explanation: input.explanation });
 
-    // A manual question starts `draft`; §3.2's `draft → human_reviewed` needs the checks to pass,
-    // and only the user's accept makes that move (PATCH /questions/:id/accept).
     await inTransaction(pool, async (tx) => {
       const node = await findNode(tx, input.competencyId);
       if (node === null) throw validationError([{ path: 'competencyId', message: 'competencyId does not exist.', rule: 'exists' }]);
-      await assertNoDuplicate(tx, { questionId: id, contentHash: hash, stem: input.stem });
-      await insertQuestion(tx, question);
+      await lockContentHash(tx, hash);
+      // The row is written first because `validation_record` has a foreign key to `question`: the record cannot name a
+      // question that does not exist yet. A failed run rolls the whole transaction back, so nothing is stored and the
+      // failure is reported from the record the caller still holds (AUD-95).
+      await insertQuestion(tx, {
+        id,
+        test: input.test,
+        competencyId: input.competencyId,
+        // The column is NOT NULL; an absent stimulus is the empty string, as the AI seam already writes it.
+        stimulus: input.stimulus ?? '',
+        stem: input.stem,
+        optionsJson: input.options,
+        answerKey,
+        explanation: input.explanation,
+        difficultyAiInitial: input.difficultyAiInitial,
+        lifecycle: 'active',
+        provenanceJson: JSON.stringify(provenance),
+        contentHash: hash,
+        // The taxonomy version a manual question is authored against. `ponytail:` a fixed label for
+        // the single seeded taxonomy; make it a stored column on `competency` when a second version
+        // is ever loaded.
+        taxonomyVersion: 'CPNS-2026/1',
+        createdAt,
+      });
+      const record = await validateAndRecord(tx, {
+        questionId: id, test: input.test, competencyId: input.competencyId, stem: input.stem,
+        stimulus: input.stimulus, options: input.options, answerKey, explanation: input.explanation,
+        difficultyAiInitial: input.difficultyAiInitial, provenance, contentVersion: 1,
+      });
+      // V-08 is part of the run; the other failed checks reject the creation by the same rule.
+      if (record.result !== 'pass') {
+        // Throw inside the transaction so the row, its version and the record all roll back: a refused creation
+        // stores nothing (AUD-95). The checks the caller reports are carried on the error.
+        throw failedValidation(record);
+      }
     });
     return { status: 201, data: toQuestion(await requireQuestion(pool, id)) };
   });
 
+  /**
+   * Edit content (API_SPECIFICATION §7.1a, QUESTION_SPECIFICATION §6.4, §7.1).
+   *
+   * `expectedVersion` guards the write: a stale value is `409 stale_version` and nothing is written.
+   * A passing edit keeps the question `active`; a failing edit still stores the new version and a
+   * failing validation record, then quarantines the question and takes it out of the pool.
+   */
   router.add('PATCH', '/questions/:id', async ({ params, body }) => {
-    const row = await requireQuestion(pool, assertId(params.id));
     const input = asObject(body);
-    const content = ['stem', 'options', 'explanation', 'answerKey'];
     const errors = new FieldErrors();
     for (const key of Object.keys(input)) {
-      if (!content.includes(key)) errors.add(key, `${key} is not accepted; content is edited through the accept contract.`, 'unknown_field');
+      if (key !== 'expectedVersion' && !EDITABLE_CONTENT.includes(key)) {
+        errors.add(key, `${key} is not accepted; an edit carries expectedVersion and content fields.`, 'unknown_field');
+      }
+    }
+    if (!Number.isSafeInteger(input.expectedVersion) || input.expectedVersion < 1) {
+      errors.add('expectedVersion', 'expectedVersion must be a positive integer.', 'required');
+    }
+    if (Object.keys(input).every((key) => key === 'expectedVersion')) {
+      errors.add('content', 'At least one content field is required.', 'required');
     }
     errors.throwIfAny();
 
+    const id = assertId(params.id);
     // V-06 protection (API_ENDPOINTS §6): the *answer key* is refused while a frozen key is open.
-    if (input.answerKey !== undefined && await openSessionHoldsKey(pool, row.id)) {
+    if (input.answerKey !== undefined && await openSessionHoldsKey(pool, id)) {
       throw conflict('question', 'key_frozen_by_open_session', 'The answer key cannot change while an open session holds it.');
     }
 
-    const next = {
-      stem: input.stem ?? row.stem,
-      options: input.options ?? JSON.parse(row.optionsJson),
-      explanation: input.explanation ?? row.explanation,
-      answerKey: input.answerKey ?? JSON.parse(row.answerKeyJson),
-    };
-    const hash = contentHash(next);
-    const nextVersion = row.contentVersion + 1;
-    const editedFields = Object.keys(input);
+    const outcome = await inTransaction(pool, async (tx) => {
+      const { rows } = await tx.query(`SELECT * FROM "question" WHERE id = $1 FOR UPDATE`, [id]);
+      const row = rows[0];
+      if (row === undefined) throw notFound('question', id);
+      if (row.contentVersion !== input.expectedVersion) return { stale: true };
+      if (row.lifecycle === 'archived') {
+        throw conflict('question', 'illegal_transition', 'An archived question cannot be edited.');
+      }
 
-    await inTransaction(pool, async (tx) => {
-      await assertNoDuplicate(tx, { questionId: row.id, contentHash: hash, stem: next.stem });
-      await appendContentVersion(tx, row.id, {
+      const next = {
+        stem: typeof input.stem === 'string' ? input.stem : row.stem,
+        stimulus: typeof input.stimulus === 'string' ? input.stimulus : row.stimulus,
+        options: input.options ?? JSON.parse(row.optionsJson),
+        explanation: typeof input.explanation === 'string' ? input.explanation : row.explanation,
+        answerKey: input.answerKey ?? JSON.parse(row.answerKeyJson),
+      };
+      const hash = contentHash(next);
+      const nextVersion = row.contentVersion + 1;
+      const record = await validateAndRecord(tx, {
+        questionId: id, test: row.test, competencyId: row.competencyId, stem: next.stem, stimulus: next.stimulus,
+        options: next.options, answerKey: next.answerKey, explanation: next.explanation,
+        difficultyAiInitial: row.difficultyAiInitial, provenance: JSON.parse(row.provenanceJson),
+        contentVersion: nextVersion,
+      });
+      const passed = record.result === 'pass';
+      const failedChecks = record.layers[0].checks.filter((c) => !c.passed).map((c) => c.id).join(',');
+      // Order matters. `question_quarantined_reason_check` (B-9) refuses a quarantined row without a reason, and
+      // `appendContentVersion` writes the lifecycle. So for a failing edit the reason goes in first; for a passing one
+      // the reason is cleared after the lifecycle is no longer `quarantined` (the same constraint, other direction).
+      if (!passed) await updateState(tx, id, { quarantinedReason: `validation:${failedChecks}` });
+      await tx.query(`UPDATE "question" SET stimulus = $2 WHERE id = $1`, [id, next.stimulus]);
+      await appendContentVersion(tx, id, {
         contentHash: hash,
         stem: next.stem,
         optionsJson: JSON.stringify(next.options),
         answerKeyJson: JSON.stringify(next.answerKey),
         explanation: next.explanation,
-        // §6.2: a content edit goes back to `draft` for re-validation, except from `archived`,
-        // which is terminal and is not reopened by an edit.
-        lifecycle: row.lifecycle === 'archived' || row.lifecycle === 'rejected' ? row.lifecycle : 'draft',
+        // A passing edit stays usable; a failing one leaves the pool (QUESTION_SPECIFICATION §6.4).
+        lifecycle: passed ? 'active' : 'quarantined',
         provenanceJson: row.provenanceJson,
         createdAt: nowIso(),
       }, nextVersion);
+      await updateState(tx, id, {
+        dynamicEligible: passed ? 1 : 0,
+        ...(passed ? { quarantinedReason: null } : {}),
+      });
       await insertReview(tx, {
         id: `rv-${randomUUID()}`,
-        questionId: row.id,
+        questionId: id,
         reviewer: LOCAL_USER,
         reviewedAt: nowIso(),
         decision: 'edited',
         activity: 'content',
-        editsJson: JSON.stringify(editedFields),
+        editsJson: JSON.stringify(Object.keys(input).filter((key) => key !== 'expectedVersion')),
       });
+      return { stale: false, passed, record };
     });
-    return { data: toQuestion(await requireQuestion(pool, row.id)) };
+    if (outcome.stale) {
+      throw conflict('question', 'stale_version', 'The question changed since it was loaded. Reload and re-apply the edit.');
+    }
+    return { data: toQuestion(await requireQuestion(pool, id)) };
   });
 
-  router.add('PATCH', '/questions/:id/accept', async ({ params, body }) => {
-    const row = await requireQuestion(pool, assertId(params.id));
-    const input = asObject(body);
-    const errors = new FieldErrors();
-    for (const key of Object.keys(input)) {
-      if (key !== 'decision') errors.add(key, `${key} is not accepted.`, 'unknown_field');
-    }
-    if (!['accepted', 'rejected'].includes(input.decision)) {
-      errors.add('decision', 'decision must be accepted or rejected.', 'enum');
-    }
-    errors.throwIfAny();
-
-    const decision = /** @type {'accepted' | 'rejected'} */ (input.decision);
-    const target = decision === 'accepted' ? 'human_reviewed' : 'rejected';
-    if (!isLegalTransition(row.lifecycle, target)) {
-      throw conflict('question', 'illegal_transition', 'That decision does not apply in the current state.');
-    }
-
-    await inTransaction(pool, async (tx) => {
-      await updateState(tx, row.id, { lifecycle: target });
-      await insertReview(tx, {
-        id: `rv-${randomUUID()}`,
-        questionId: row.id,
-        reviewer: LOCAL_USER,
-        reviewedAt: nowIso(),
-        decision,
-        activity: 'batch_decision',
-      });
-    });
-    return { data: toQuestion(await requireQuestion(pool, row.id)) };
-  });
-
+  /**
+   * Activate a legacy row (API_SPECIFICATION §7.1, QUESTION_SPECIFICATION §3.3): re-validate the
+   * stored content. A pass makes the row `active` and eligible and clears the reason; a failure
+   * changes no content and no lifecycle — the single exception is an inconsistent
+   * `dynamicEligible = 1`, corrected to `0` in the same transaction.
+   */
   router.add('POST', '/questions/:id/activate', async ({ params }) => {
-    const row = await requireQuestion(pool, assertId(params.id));
-    const latest = await latestValidation(pool, row.id);
-    const accepted = await hasReviewDecision(pool, row.id, 'accepted');
-    const reasons = activationBlockers({
-      question: await gateRow(pool, row.id),
-      latestValidation: latest,
-      acceptedByUser: accepted,
-    });
-    if (reasons.length > 0) {
-      throw conflict('question', 'illegal_transition', 'The question cannot be activated yet.');
-    }
-    await inTransaction(pool, async (tx) => {
-      await updateState(tx, row.id, { lifecycle: 'active' });
+    const id = assertId(params.id);
+    const outcome = await inTransaction(pool, async (tx) => {
+      const { rows } = await tx.query(`SELECT * FROM "question" WHERE id = $1 FOR UPDATE`, [id]);
+      const row = rows[0];
+      if (row === undefined) throw notFound('question', id);
+      if (!isActivatable(row.lifecycle)) return { refused: row.lifecycle };
+      const record = await validateAndRecord(tx, {
+        questionId: id, test: row.test, competencyId: row.competencyId, stem: row.stem, stimulus: row.stimulus,
+        options: JSON.parse(row.optionsJson), answerKey: JSON.parse(row.answerKeyJson), explanation: row.explanation,
+        difficultyAiInitial: row.difficultyAiInitial, provenance: JSON.parse(row.provenanceJson),
+        contentVersion: row.contentVersion,
+      });
+      if (record.result !== 'pass') {
+        // Nothing changes except an inconsistent flag: the row may not claim eligibility it does not have.
+        if (row.dynamicEligible === 1) await updateState(tx, id, { dynamicEligible: 0 });
+        return { failed: record };
+      }
+      await updateState(tx, id, { lifecycle: 'active', dynamicEligible: 1, quarantinedReason: null });
       await insertReview(tx, {
         id: `rv-${randomUUID()}`,
-        questionId: row.id,
+        questionId: id,
         reviewer: LOCAL_USER,
         reviewedAt: nowIso(),
         decision: 'accepted',
         activity: 'content',
         notes: 'activated',
       });
+      return { passed: true };
     });
-    return { data: toQuestion(await requireQuestion(pool, row.id)) };
+    if (outcome.refused !== undefined) {
+      throw conflict('question', 'not_activatable', 'Only a draft, human-reviewed or quarantined question can be activated.');
+    }
+    if (outcome.failed !== undefined) throw failedValidation(outcome.failed);
+    return { data: toQuestion(await requireQuestion(pool, id)) };
   });
 
   router.add('POST', '/questions/:id/archive', async ({ params }) => {
@@ -317,7 +366,7 @@ export function registerQuestionRoutes(router, { pool }) {
       throw conflict('question', 'illegal_transition', 'Only an active question can be archived.');
     }
     await inTransaction(pool, async (tx) => {
-      await updateState(tx, row.id, { lifecycle: 'archived' });
+      await updateState(tx, row.id, { lifecycle: 'archived', dynamicEligible: 0 });
       await insertReview(tx, {
         id: `rv-${randomUUID()}`,
         questionId: row.id,
@@ -378,7 +427,7 @@ export function registerQuestionRoutes(router, { pool }) {
       throw conflict('question', 'illegal_transition', 'That question cannot be quarantined from its current state.');
     }
     await inTransaction(pool, async (tx) => {
-      await updateState(tx, row.id, { lifecycle: 'quarantined', quarantinedReason: input.reason });
+      await updateState(tx, row.id, { lifecycle: 'quarantined', dynamicEligible: 0, quarantinedReason: input.reason });
       await insertReview(tx, {
         id: `rv-${randomUUID()}`,
         questionId: row.id,
@@ -421,7 +470,7 @@ export function registerQuestionRoutes(router, { pool }) {
     await inTransaction(pool, async (tx) => {
       await insertReport(tx, report);
       if (report.severity === 'critical' && isLegalTransition(row.lifecycle, 'quarantined')) {
-        await updateState(tx, row.id, { lifecycle: 'quarantined', quarantinedReason: `report:${report.category}` });
+        await updateState(tx, row.id, { lifecycle: 'quarantined', dynamicEligible: 0, quarantinedReason: `report:${report.category}` });
       }
     });
     return { status: 201, data: report };
@@ -438,54 +487,35 @@ export function registerQuestionRoutes(router, { pool }) {
     }
     const resolution = /** @type {string} */ (input.resolution);
 
-    // §6.5(6) + §3.2 `quarantined → human_reviewed`: the user's `repaired` decision is the act
-    // that returns a quarantined question to review; `withdrawn`/`rejected` change no state.
+    // §6.5(4): the final decision is the user's. `repaired` records the repair act; the question's own
+    // content edit (PATCH /questions/:id) is what returns it to `active`, never the report alone.
     await inTransaction(pool, async (tx) => {
       const resolved = await resolveReport(tx, report.id, { resolution, resolvedAt: nowIso() });
       if (!resolved) throw conflict('question_report', 'illegal_transition', 'The report is already resolved.');
       if (resolution === 'repaired') {
         const row = await findQuestion(tx, report.questionId);
-        if (row !== null && row.lifecycle === 'quarantined') {
-          await updateState(tx, row.id, { lifecycle: 'human_reviewed', quarantinedReason: null });
+        if (row !== null && isLegalTransition(row.lifecycle, 'human_reviewed')) {
+          await updateState(tx, row.id, { lifecycle: 'human_reviewed', dynamicEligible: 0, quarantinedReason: null });
         }
       }
     });
     return { data: await findReport(pool, report.id) };
   });
 
-  router.add('POST', '/question-batches/:batchId/sample', async ({ params, body }) => {
-    const input = asObject(body);
-    if (!SAMPLING_OUTCOMES.includes(input.outcome)) {
-      throw validationError([{ path: 'outcome', message: 'outcome must be clean, findings or systemic.', rule: 'enum' }]);
-    }
-    const outcome = /** @type {string} */ (input.outcome);
-    const ids = await batchActiveIds(pool, params.batchId);
-    if (ids.length === 0) throw notFound('question_batch', params.batchId);
-
-    const status = outcome === 'clean' ? 'sampled_pass' : outcome === 'findings' ? 'sampled_findings' : 'sampled_systemic';
-    const sampling = {
-      status,
-      sampledAt: nowIso(),
-      ...(Array.isArray(input.findings) ? { findings: input.findings } : {}),
-    };
-
-    await inTransaction(pool, async (tx) => {
-      await recordSampling(tx, ids, sampling);
-      // §6.4/FR-G7: only a clean sample moves the batch's active questions into the pool.
-      if (outcome === 'clean') await markEligible(tx, ids);
-    });
-    return { data: { batchId: params.batchId, status, questions: ids.length } };
+  /**
+   * Bulk delete of the selected questions (API_ENDPOINTS §6, PURGE_SPEC §3). This is not bulk archive: an archived
+   * question stays in the bank, a deleted one leaves it for good. Every id is checked first — one unknown id refuses
+   * the whole call and nothing changes (`404`), the same rule the archive operation follows — and then the selected
+   * questions, their versions, records and reviews go in one transaction through the schema's own delete function.
+   */
+  router.add('POST', '/questions/bulk-delete', async ({ body }) => {
+    const input = parseBody(body, [{
+      name: 'questionIds', required: true, kind: 'stringArray', minItems: 1, itemMax: 500,
+    }]);
+    const questionIds = /** @type {string[]} */ (input.questionIds);
+    const purge = createPurgeService({ pool, isJobRunning });
+    const outcome = await purge.purge({ scope: 'question', targetIds: questionIds, allowTriggerBypass: true });
+    return { data: { deletedCount: outcome.categories.find((c) => c.key === 'questions')?.count ?? 0, sessionsDeleted: outcome.categories.find((c) => c.key === 'sessions')?.count ?? 0 } };
   });
 
-  router.add('GET', '/question-batches', async () => {
-    const { rows } = await pool.query(
-      `SELECT "provenanceJson"::jsonb ->> 'batchId' AS "batchId",
-              "provenanceJson"::jsonb -> 'sampling' ->> 'status' AS status,
-              count(*)::int AS questions
-       FROM "question"
-       WHERE "provenanceJson"::jsonb ->> 'batchId' IS NOT NULL
-       GROUP BY 1, 2 ORDER BY 1`,
-    );
-    return { data: rows };
-  });
 }

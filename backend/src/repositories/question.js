@@ -100,9 +100,11 @@ export async function insertQuestion(tx, q) {
       `INSERT INTO "question" (id, test, "competencyId", stimulus, stem, "optionsJson", "answerKeyJson",
          explanation, "difficultyAiInitial", lifecycle, "dynamicEligible", "provenanceJson",
          "contentHash", "taxonomyVersion", "contentVersion")
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,0,$11,$12,$13,1)`,
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$14,$11,$12,$13,1)`,
       [q.id, q.test, q.competencyId, q.stimulus, q.stem, optionsJson, answerKeyJson, q.explanation,
-        q.difficultyAiInitial, q.lifecycle, q.provenanceJson, q.contentHash, q.taxonomyVersion],
+        q.difficultyAiInitial, q.lifecycle, q.provenanceJson, q.contentHash, q.taxonomyVersion,
+        // Eligible only when the row is stored active, i.e. it passed validation (AUD-95 §3.3).
+        q.lifecycle === 'active' ? 1 : 0],
     );
     await tx.query(
       `INSERT INTO "question_version" ("questionId", "contentVersion", "contentHash", stem,

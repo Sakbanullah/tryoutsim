@@ -47,6 +47,64 @@ function upsertDecidedBatch(client, row) {
 }
 
 /**
+ * Move a job's status through a row-locked write (PURGE_SPEC §4.3). The runner updates its own job with an
+ * unconditional `UPDATE … WHERE id`, which never meets the purge's `FOR UPDATE` row lock: the purge could delete a job
+ * between the runner's read and its write, and the runner's write would then raise P2025. This statement takes the
+ * same lock the purge holds, and when the row is gone it writes nothing instead of failing — the run ends quietly.
+ * @param {any} tx Prisma client or transaction client
+ * @param {string} jobId
+ * @param {Record<string, unknown>} data the columns to set
+ * @returns {Promise<boolean>} false when the job no longer exists
+ */
+function lockedJobUpdate(tx, jobId, data) {
+  const columns = Object.keys(data);
+  return tx.$executeRawUnsafe(
+    `UPDATE "generation_job" SET ${columns.map((column, index) => `"${column}" = $${index + 2}`).join(', ')}
+      WHERE id = $1 AND id IN (SELECT id FROM "generation_job" WHERE id = $1 FOR UPDATE)`,
+    jobId,
+    ...columns.map((column) => data[column]),
+  ).then((count) => count > 0);
+}
+
+/** The runner's bookkeeping lines appended to `rawResponseRef` (no column is added for them). */
+const COUNTS_MARKER = /\n\[counts: (?:failed|success)=\d+\]|\n\[rejected: [^\]]*\]|\n\[unparsed: \d+\]/g;
+
+/**
+ * How many candidates a batch's reference marks as refused (`[rejected: #1, #3]`).
+ * @param {string | null} rawRef
+ * @returns {number}
+ */
+function rejectedCount(rawRef) {
+  const match = /\[rejected: ([^\]]*)\]/.exec(String(rawRef ?? ''));
+  return match === null || match[1].trim() === '' ? 0 : match[1].split(',').length;
+}
+
+/** How many questions one batch was asked for (`[counts: success=2]`, `[counts: failed=3]`). */
+function requestedCount(rawRef) {
+  const match = /\[counts: (?:failed|success)=(\d+)\]/.exec(String(rawRef ?? ''));
+  return match === null ? null : Number(match[1]);
+}
+
+/**
+ * The scrubbed answer plus the batch's outcome and the candidate indexes the validation refused, so the stored
+ * reference carries the counts without a new column (AUD-95). Appended, never prefixed; `toJobReport` strips them
+ * from the wire.
+ * @param {string} raw scrubbed provider answer, already truncated to `RAW_RESPONSE_LIMIT`
+ * @param {{index: number}[]} rejected
+ * @param {number} unparsed entries the parser could not identify as a question
+ * @param {{kind: 'success' | 'failed', size: number} | null} outcome how many questions the batch asked for
+ * @returns {string}
+ */
+function compactRaw(raw, rejected, unparsed = 0, outcome = null) {
+  const notes = [
+    outcome === null ? '' : `\n[counts: ${outcome.kind}=${outcome.size}]`,
+    rejected.length === 0 ? '' : `\n[rejected: ${rejected.map((r) => `#${r.index + 1}`).join(', ')}]`,
+    unparsed === 0 ? '' : `\n[unparsed: ${unparsed}]`,
+  ].join('');
+  return notes === '' ? raw : (raw + notes).slice(0, RAW_RESPONSE_LIMIT + notes.length);
+}
+
+/**
  * Seams this domain does not own. Each is one call into another domain's
  * documented contract; the runner never reads another domain's tables.
  *
@@ -54,7 +112,7 @@ function upsertDecidedBatch(client, row) {
  * @property {(providerId: string) => Promise<string | null>} readKey key for the transport, at send time
  * @property {(row: object) => Promise<{chat: (req: object) => Promise<{content: string}>}>} transportFor
  * @property {(competencyId: string) => Promise<{competencyId: string, test: string, label: string, goal: string}>} loadCompetency taxonomy row for the prompt's `{{goal}}` slot
- * @property {(tx: unknown, input: {jobId: string, batchId: string, question: Record<string, unknown>, competencyId: string, index: number}) => Promise<string | null>} insertDraft writes one `draft` question in the caller's transaction (D3)
+ * @property {(tx: unknown, input: {jobId: string, batchId: string, question: Record<string, unknown>, competencyId: string, index: number}) => Promise<string | null>} insertDraft validates and writes one question `active` in the caller's transaction; `null` when the validation refuses it (D3, AUD-95)
  * @property {(questionId: string) => Promise<{questionId: string, stem: string, lifecycle: string} | null>} findQuestionBrief for the job report's drafts
  */
 
@@ -165,7 +223,7 @@ export function createGenerationService({ prisma, seams, loadRouting, logger = c
       const provider = await prisma.provider.findUnique({ where: { id: job.providerId } });
       if (provider === null) return;
       const transport = await seams.transportFor(provider);
-      await prisma.generationJob.update({ where: { id: jobId }, data: { status: 'running' } });
+      await lockedJobUpdate(prisma, jobId, { status: 'running' });
 
       const competencyIds = JSON.parse(job.competencyIdsJson);
       const maxContext = readCapability(provider, 'maxContext');
@@ -226,19 +284,19 @@ export function createGenerationService({ prisma, seams, loadRouting, logger = c
     const aggregate = aggregateJob(
       decided.map((batch) => ({
         status: batch.status,
+        requested: requestedCount(batch.rawResponseRef),
         produced: JSON.parse(batch.draftQuestionIds).length,
-        quarantined: 0,
+        rejected: rejectedCount(batch.rawResponseRef),
       })),
     );
     await prisma.$transaction(async (tx) => {
-      await tx.generationJob.update({
-        where: { id: jobId },
-        data: {
-          status: aggregate.status,
-          producedCount: aggregate.produced,
-          quarantinedCount: aggregate.quarantined,
-          partial: aggregate.partial ? 1 : 0,
-        },
+      await lockedJobUpdate(tx, jobId, {
+        status: aggregate.status,
+        producedCount: aggregate.produced,
+        // `quarantinedCount` keeps its column but now holds the refused-candidate count: no column is added for
+        // `rejected`, and the report maps it back (AUD-95).
+        quarantinedCount: aggregate.rejected,
+        partial: aggregate.partial ? 1 : 0,
       });
       await raise({
         database: tx,
@@ -277,43 +335,54 @@ export function createGenerationService({ prisma, seams, loadRouting, logger = c
       if (questions === null) {
         await upsertDecidedBatch(prisma, {
           id: batch.id, jobId: job.id, status: 'failed',
-          failureCategory: parsed === null ? 'malformed_json' : 'schema_violation', rawResponseRef: raw, draftQuestionIds: '[]',
+          failureCategory: parsed === null ? 'malformed_json' : 'schema_violation', rawResponseRef: compactRaw(raw, [], 0, { kind: 'failed', size }), draftQuestionIds: '[]',
         });
         return;
       }
-      batchDone = { questions: questions.slice(0, size) };
+      // A real question list: entries that are not objects are `unparsed`, not `rejected` (QUESTION_GENERATION §4) —
+      // they are removed before `slice(0, size)` so a refused entry never costs a slot the batch asked for.
+      const usable = questions.filter(({ question }) => question !== null && typeof question === 'object' && !Array.isArray(question));
+      batchDone = {
+        questions: usable.slice(0, size).map(({ index, question }) => ({ index, question: /** @type {Record<string, unknown>} */ (question) })),
+        unparsed: questions.length - usable.length,
+      };
     } catch (error) {
       raw = raw ?? scrub(error instanceof Error ? error.message : String(error)).slice(0, RAW_RESPONSE_LIMIT);
       await upsertDecidedBatch(prisma, {
         id: batch.id, jobId: job.id, status: 'failed',
-        failureCategory: failureCategoryForError(error), rawResponseRef: raw, draftQuestionIds: '[]',
+        failureCategory: failureCategoryForError(error), rawResponseRef: compactRaw(raw, [], 0, { kind: 'failed', size }), draftQuestionIds: '[]',
       });
       return;
     }
 
-    // All of the batch's drafts and its row, or none (GENERATION_JOBS §4). A write that throws is the batch's own
-    // failure, decided in the same path as a bad response — a crash here must not escape to the job runner.
-    try {
-      await prisma.$transaction(async (tx) => {
-        /** @type {string[]} */
-        const draftIds = [];
-        for (const { index, question } of batchDone.questions) {
-          // The batch runs on one competency, so every question in it carries that competency's id.
-          const questionId = await seams.insertDraft(tx, { jobId: job.id, batchId: batch.id, question, competencyId: competency.competencyId, index });
-          if (questionId !== null) draftIds.push(questionId);
-        }
-        await upsertDecidedBatch(tx, {
-          id: batch.id, jobId: job.id, status: 'completed', failureCategory: null,
-          rawResponseRef: raw, draftQuestionIds: JSON.stringify(draftIds),
+    // Each question is its own unit (QUESTION_SPECIFICATION §6.2, AUD-95): it is validated and written in
+    // its own transaction, so one failing question never rolls back another. A failed question writes no
+    // row and is counted `rejected`; its id is reported so the user can see which candidate was refused.
+    /** @type {string[]} */
+    const storedIds = [];
+    /** @type {{index: number}[]} */
+    const rejected = [];
+    for (const { index, question } of batchDone.questions) {
+      try {
+        const questionId = await prisma.$transaction(async (tx) => {
+          return seams.insertDraft(tx, { jobId: job.id, batchId: batch.id, question, competencyId: competency.competencyId, index });
         });
-      });
-    } catch (error) {
-      const cause = scrub(error instanceof Error ? error.message : String(error)).slice(0, RAW_RESPONSE_LIMIT);
-      await upsertDecidedBatch(prisma, {
-        id: batch.id, jobId: job.id, status: 'failed',
-        failureCategory: failureCategoryForError(error), rawResponseRef: cause, draftQuestionIds: '[]',
-      });
+        if (questionId !== null) storedIds.push(questionId);
+        else rejected.push({ index });
+      } catch (error) {
+        // A seam or write failure is this question's own; the rest of the batch continues.
+        logger.error(JSON.stringify({
+          level: 'warn', event: 'generation_question_failed', jobId: job.id, batchId: batch.id, index,
+          message: error instanceof Error ? error.message : String(error),
+        }));
+        rejected.push({ index });
+      }
     }
+    await upsertDecidedBatch(prisma, {
+      id: batch.id, jobId: job.id, status: 'completed', failureCategory: null,
+      rawResponseRef: compactRaw(raw, rejected, batchDone.unparsed, { kind: 'success', size }),
+      draftQuestionIds: JSON.stringify(storedIds),
+    });
   }
 
   /**
@@ -334,19 +403,19 @@ export function createGenerationService({ prisma, seams, loadRouting, logger = c
     const aggregate = aggregateJob(
       decided.map((batch) => ({
         status: batch.status,
+        requested: requestedCount(batch.rawResponseRef),
         produced: JSON.parse(batch.draftQuestionIds).length,
-        quarantined: 0,
+        rejected: rejectedCount(batch.rawResponseRef),
       })),
     );
     await prisma.$transaction(async (tx) => {
-      await tx.generationJob.update({
-        where: { id: jobId },
-        data: {
-          status: aggregate.status,
-          producedCount: aggregate.produced,
-          quarantinedCount: aggregate.quarantined,
-          partial: aggregate.partial ? 1 : 0,
-        },
+      await lockedJobUpdate(tx, jobId, {
+        status: aggregate.status,
+        producedCount: aggregate.produced,
+        // `quarantinedCount` keeps its column but now holds the refused-candidate count: no column is added for
+        // `rejected`, and the report maps it back (AUD-95).
+        quarantinedCount: aggregate.rejected,
+        partial: aggregate.partial ? 1 : 0,
       });
       await raise({
         database: tx,
@@ -377,7 +446,7 @@ export function createGenerationService({ prisma, seams, loadRouting, logger = c
       // The failed attempts' rows go; the questions they produced (none on
       // failure) stay, and completed batches are kept as they are (§3).
       await tx.generationBatch.deleteMany({ where: { jobId, status: { in: ['failed', 'interrupted'] } } });
-      await tx.generationJob.update({ where: { id: jobId }, data: { status: 'queued', partial: 0 } });
+      await lockedJobUpdate(tx, jobId, { status: 'queued', partial: 0 });
     });
     schedule(jobId);
     return { jobId, status: 'queued' };
@@ -412,7 +481,7 @@ export function createGenerationService({ prisma, seams, loadRouting, logger = c
           if (decision.markBatches.length > 0) {
             await tx.generationBatch.updateMany({ where: { id: { in: decision.markBatches } }, data: { status: 'interrupted' } });
           }
-          await tx.generationJob.update({ where: { id: job.id }, data: { status: 'interrupted' } });
+          await lockedJobUpdate(tx, job.id, { status: 'interrupted' });
           await raise({
             database: tx,
             type: 'generation_interrupted',
@@ -434,10 +503,33 @@ export function createGenerationService({ prisma, seams, loadRouting, logger = c
   async function getReport(jobId) {
     const job = await prisma.generationJob.findUnique({ where: { id: jobId }, include: { batches: { orderBy: { id: 'asc' } } } });
     if (job === null) throw notFound('generation_job', jobId);
-    const draftIds = /** @type {string[]} */ (job.batches.flatMap((batch) => JSON.parse(batch.draftQuestionIds)));
-    // Counts come from the stored ids alone, so the report never depends on
-    // another domain's read.
-    return toJobReport(job, job.batches, draftIds.map((questionId) => ({ questionId, stem: '', lifecycle: 'draft' })));
+    const storedIds = /** @type {string[]} */ (job.batches.flatMap((batch) => JSON.parse(batch.draftQuestionIds)));
+    // The stems are read one by one so the report can name each stored question. A question that cannot be read
+    // keeps its id and an empty stem — the list still opens it.
+    const questions = await Promise.all(storedIds.map(async (questionId) => {
+      try {
+        const brief = await seams.findQuestionBrief(questionId);
+        return brief === null ? { questionId, stem: '', lifecycle: 'active' } : { ...brief, questionId };
+      } catch {
+        return { questionId, stem: '', lifecycle: 'active' };
+      }
+    }));
+    const rejected = job.batches.reduce((sum, batch) => sum + rejectedCount(batch.rawResponseRef), 0);
+    // `created` and `failed` are derived from the batch rows rather than stored: the schema has one spare counter
+    // (`quarantinedCount`, now holding `rejected`) and inventing a second encoding would make the row unreadable
+    // (AUD-95, no schema change). A job still running has not failed anything yet.
+    const counted = aggregateJob(job.batches.map((batch) => ({
+      status: batch.status,
+      requested: requestedCount(batch.rawResponseRef),
+      produced: JSON.parse(batch.draftQuestionIds).length,
+      rejected: rejectedCount(batch.rawResponseRef),
+    })));
+    const pending = job.status === 'queued' || job.status === 'running';
+    return toJobReport(
+      { ...job, rejectedCount: rejected, createdCount: counted.created, failedCount: pending ? 0 : counted.failed },
+      job.batches,
+      questions,
+    );
   }
 
   /**
@@ -452,7 +544,9 @@ export function createGenerationService({ prisma, seams, loadRouting, logger = c
     return Promise.all(rows.map((row) => getReport(row.id)));
   }
 
-  return { createJob, retryJob, runJob, inspectOnStart, getReport, listJobs };
+  // `active` is exposed so the purge can ask whether this process is working a job right now (PURGE_SPEC §4.3); the
+  // purge's own row locks are the actual guarantee.
+  return { createJob, retryJob, runJob, inspectOnStart, getReport, listJobs, active };
 }
 
 /**
@@ -463,7 +557,10 @@ export function createGenerationService({ prisma, seams, loadRouting, logger = c
  */
 function readCapability(provider, field) {
   try {
-    return JSON.parse(provider.capabilityFlagsJson)?.[field]?.value ?? null;
+    // Stored as `{ value, source }` by both `recordTest` and `setCapabilities`; a bare value is tolerated too.
+    const raw = JSON.parse(provider.capabilityFlagsJson)?.[field];
+    const value = raw !== null && typeof raw === 'object' && 'value' in raw ? raw.value : raw;
+    return typeof value === 'number' || typeof value === 'boolean' ? value : null;
   } catch {
     return null;
   }

@@ -298,6 +298,10 @@ async function deletionState(prisma, config, { activeConfigId }) {
     prisma.thresholds.count({ where: { examConfigId: config.id } }),
   ]);
   const blockers = [];
+  // The pick-promotion blocker leads: it is the same test the DELETE applies, so a refused delete always names it.
+  if (activeConfigId === config.id) {
+    blockers.push({ reason: 'is_active_default', message: 'Konfigurasi ini sedang menjadi acuan aktif tryout; hapus hanya setelah konfigurasi lain menggantikannya.' });
+  }
   if (sessions > 0) {
     blockers.push({ reason: 'in_use_by_session', count: sessions, message: `${sessions} sesi mereferensikan konfigurasi ini; riwayat sesi tidak boleh hilang.` });
   }
@@ -306,9 +310,6 @@ async function deletionState(prisma, config, { activeConfigId }) {
   }
   if (pins > 0) {
     blockers.push({ reason: 'has_package_pins', count: pins, message: `${pins} versi paket menyematkan konfigurasi ini; paket akan kehilangan acuan aturannya.` });
-  }
-  if (activeConfigId === config.id) {
-    blockers.push({ reason: 'is_active_default', message: 'Konfigurasi ini sedang menjadi acuan aktif tryout; hapus hanya setelah konfigurasi lain menggantikannya.' });
   }
   return { blockers, impact: { basisRefsRemoved: basisRefs, thresholdsRemoved: thresholds } };
 }
@@ -360,7 +361,8 @@ async function activeConfigId(client, excluding = []) {
  * binds. `basis_ref` and `thresholds` go with it (their foreign keys cascade); approvals, sessions and pins are never
  * touched.
  *
- * One transaction, `READ COMMITTED`, lock order global → per id (the same order every writer uses). Every blocker is
+ * One transaction, `READ COMMITTED`, lock order global → usable set (`FOR SHARE`) → per id (the same order every writer
+ * uses). Every blocker is
  * re-checked here; the `deletion-impact` answer is never trusted. The usable set and the resolver's pick are then
  * evaluated as they would be after the delete: a delete that would leave none is answered `409 last_usable_config`,
  * and one that would hand the pick to another row `409 is_active_default`. Being the current pick is not a blocker by
@@ -373,7 +375,10 @@ export async function deleteExamConfig(prisma, configId) {
   await prisma.$transaction(async (tx) => {
     await tx.$queryRawUnsafe('SELECT pg_advisory_xact_lock(hashtext($1))::text', [RESOLVE_LOCK]);
     await lockConfigId(tx, configId);
-    // `FOR UPDATE` after the advisory lock: the row cannot change under the checks below.
+    // The decision reads the whole usable set (the resolver's pick, the remaining count), so it takes a share lock on
+    // that set first: a concurrent version bump or approval cannot change the pick between the check and the delete.
+    await tx.$queryRawUnsafe(`SELECT id FROM "exam_config" WHERE "pathway" = 'CPNS' AND "dataProvenance" = 'seed' AND "state" IN ('official_verified', 'provisional') ORDER BY id FOR SHARE`);
+    // `FOR UPDATE` on the target after the share lock: the row cannot change under the checks below.
     const [locked] = await tx.$queryRawUnsafe('SELECT id FROM "exam_config" WHERE id = $1 FOR UPDATE', configId);
     if (locked === undefined) throw notFound('exam_config', configId);
     const config = await tx.examConfig.findUnique({ where: { id: configId } });

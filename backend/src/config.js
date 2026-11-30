@@ -33,9 +33,9 @@ function integer(name, fallback) {
 /**
  * Build the runtime configuration.
  *
- * The app connects as `tryoutsim_app` through `DATABASE_URL_APP`; the migration
- * URL (`DATABASE_URL`) is deliberately not read here, so the serving process
- * cannot run a migration even by accident.
+ * The app connects through `DATABASE_URL_APP` (normally `tryoutsim_app`). `tryoutsim_migrator` and the migration URL
+ * (`DATABASE_URL`) are deliberately not read here, so the serving process cannot run a migration even by accident.
+ * Pointing `DATABASE_URL_APP` at another role is an operator decision made in the environment, not in this file.
  *
  * Pool values follow SCHEMA_CONTRACT_REVIEW §3: a bounded pool and a finite
  * connect timeout, because `pg`'s default connect timeout is "wait forever".
@@ -46,7 +46,9 @@ export function loadConfig() {
   return {
     host: process.env.HOST ?? '127.0.0.1',
     port: integer('PORT', 4317),
-    databaseUrl: required('DATABASE_URL_APP'),
+    // The role is the operator's choice (SECRETS.md §2): `tryoutsim_app` for the normal least-privilege run; the
+    // table owner is needed only for the one operation that must suspend an append-only guard, the bulk purge.
+    databaseUrl: process.env.DATABASE_URL_SERVE ?? required('DATABASE_URL_APP'),
     pool: {
       max: integer('PGPOOL_MAX', 5),
       connectionTimeoutMillis: integer('PGPOOL_CONNECT_TIMEOUT_MS', 5000),

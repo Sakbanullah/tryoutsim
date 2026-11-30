@@ -10,13 +10,15 @@ import { notFound, validationError } from '../errors.js';
 import { parseBody } from '../domain/validate.js';
 import { findPackage, listPackages, requirePackageView, retirePackage, toPackageView } from '../repositories/package.js';
 import { createSession, loadRunner } from '../repositories/session.js';
+import { createPurgeService } from '../repositories/purge.js';
 
 /**
  * Register the package routes.
  * @param {ReturnType<import('../http/router.js').createRouter>} router
- * @param {{prisma: object, now: () => number, nowIso: () => string}} deps
+ * @param {{prisma: object, pool: import('pg').Pool, now: () => number, nowIso: () => string,
+ *   isJobRunning?: (jobId: string | null) => boolean}} deps
  */
-export function registerPackageRoutes(router, { prisma, now, nowIso }) {
+export function registerPackageRoutes(router, { prisma, pool, now, nowIso, isJobRunning = () => false }) {
   /** Packages with availability, filtered by `mode` (200, 400). */
   router.add('GET', '/packages', async ({ query }) => {
     const mode = query.get('mode');
@@ -69,5 +71,24 @@ export function registerPackageRoutes(router, { prisma, now, nowIso }) {
         configResolution,
       },
     };
+  });
+
+  /**
+   * Bulk delete of the selected packages (API_ENDPOINTS §3, PURGE_SPEC §3). A package is removed for good — retire
+   * only hides it and keeps its sessions in Riwayat — so its sessions go first (through the sanctioned delete
+   * function), then its append-only versions, then the package row. One transaction: all or none.
+   */
+  router.add('POST', '/packages/bulk-delete', async ({ body }) => {
+    const input = parseBody(body, [{ name: 'packageIds', required: true, kind: 'stringArray', minItems: 1, itemMax: 200 }]);
+    const packageIds = /** @type {string[]} */ (input.packageIds);
+    const missing = [];
+    for (const id of packageIds) {
+      if (!(await prisma.package.findUnique({ where: { id }, select: { id: true } }))) missing.push({ path: 'packageIds', message: `Package ${id} does not exist.`, rule: 'exists' });
+    }
+    if (missing.length > 0) throw validationError(missing);
+    const purge = createPurgeService({ pool, isJobRunning });
+    const outcome = await purge.purge({ scope: 'package', targetIds: packageIds, allowTriggerBypass: true });
+    const count = (key) => outcome.categories.find((c) => c.key === key)?.count ?? 0;
+    return { data: { deletedCount: count('packages'), sessionsDeleted: count('sessions') } };
   });
 }

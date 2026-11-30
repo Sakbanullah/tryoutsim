@@ -8,7 +8,7 @@
   },
   "scripts": {
     "start": "node src/main.js",
-    "test": "node --test",
+    "test": "node --test --test-concurrency=4",
     "migrate:status": "prisma migrate status",
     "migrate:deploy": "prisma migrate deploy",
     "migrate:create": "prisma migrate dev --create-only"

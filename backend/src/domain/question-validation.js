@@ -1,21 +1,20 @@
 /**
- * The T-layer validation run (QUESTION_SPECIFICATION §5): V-01…V-13 over one
- * question's current content, recorded as a `ValidationRecord` (§5.1 shape).
+ * The validation run (QUESTION_SPECIFICATION §5, AUD-95, 2026-11-14): the same
+ * rules for a manual and an AI question, recorded as a `ValidationRecord`.
  *
  * Pure: no clock, no database, no provider. The caller supplies the duplicate
  * facts it read from the bank and the timestamp.
  *
- * Only checks whose rule the canonical docs state completely are implemented.
- * A check whose parameter is undecided is **not run**, so it neither passes nor
- * blocks by assumption (see `NOT_RUN` below and the open questions reported with
- * this module).
+ * A **blocking** check fails the record. V-09 is a **warning**: it is recorded
+ * and never blocks. Checks whose rule has no approved value are **not run**, so
+ * they neither pass nor block by assumption (see `NOT_RUN`).
  */
 
 import { createHash } from 'node:crypto';
 import { OPTION_KEYS, validateAnswerKey } from './scoring-key.js';
 
 /** Version of the rules in this file; stored on every record it produces. */
-export const VALIDATOR_VERSION = 't-layer/1';
+export const VALIDATOR_VERSION = 'question/2';
 
 /**
  * Documented checks this module does not run, with the reason. They are omitted from
@@ -25,8 +24,7 @@ export const VALIDATOR_VERSION = 't-layer/1';
 export const NOT_RUN = Object.freeze({
   'V-03': 'stem length bounds are config bounds (QUESTION_SPECIFICATION §5.1 "e.g. 20–600") — no approved value',
   'V-04': 'explanation minimum length is a config value — no approved value',
-  'V-07': 'heuristic, does not block activation — deferred',
-  'V-09': 'near-duplicate token set is an undefined algorithm — deferred',
+  'V-07': 'a term-overlap heuristic; would be a warning, not a rule',
   'V-10': 'no documented structure links explanation text to each option weight',
   'V-11': 'the question has no sourceRefs column (QUESTION_SPECIFICATION §1 vs DATABASE_SCHEMA §2)',
 });
@@ -107,7 +105,7 @@ function optionKeys(options) {
  * @param {number} input.contentVersion
  * @param {{exactMatch: number, nearMatches: number}} input.duplicates bank facts for V-08/V-09
  * @param {string} input.validatedAt ISO-8601 UTC
- * @returns {{contentVersion: number, contentHash: string, layers: {layer: 'T', result: string, checks: {id: string, passed: boolean, message?: string}[]}[], result: string, validatorVersion: string, validatedAt: string}}
+ * @returns {{contentVersion: number, contentHash: string, layers: {layer: 'T', result: string, checks: {id: string, passed: boolean, message?: string}[]}[], result: 'pass' | 'fail', warnings: string[], validatorVersion: string, validatedAt: string}}
  */
 export function runTechnicalValidation({ questionId, question, contentHash: hash, contentVersion, duplicates, validatedAt }) {
   /** @type {{id: string, passed: boolean, message?: string}[]} */
@@ -141,10 +139,13 @@ export function runTechnicalValidation({ questionId, question, contentHash: hash
   const provenanceOk = typeof provenanceKind === 'string' && PROVENANCE_KINDS.includes(provenanceKind);
   check('V-12a', provenanceOk, 'Provenance must be present with a known kind (BR-Q1).');
 
-  const claims = provenanceOk && isAiOrigin(provenanceKind)
-    ? [...prohibitedClaims(question.stem), ...prohibitedClaims(question.explanation)]
-    : [];
-  check('V-12', claims.length === 0, claims.length === 0 ? undefined : 'AI-origin content carries an official-claim string.');
+  // V-12 applies to every question, whatever produced it (QUESTION_SPECIFICATION §5.2, AUD-95).
+  const claims = [
+    ...prohibitedClaims(question.stem),
+    ...prohibitedClaims(question.explanation),
+    ...(typeof question.stimulus === 'string' ? prohibitedClaims(question.stimulus) : []),
+  ];
+  check('V-12', claims.length === 0, claims.length === 0 ? undefined : 'The content makes an official claim.');
 
   check('V-13', keyResult.ok && keyV13(question.test, keyResult.ok ? keyResult.key : null),
     'Option justifications do not match the key.');
@@ -159,14 +160,16 @@ export function runTechnicalValidation({ questionId, question, contentHash: hash
   }
 
   const failed = checks.some((c) => !c.passed);
-  const flagged = duplicates.nearMatches > 1 && !failed;
-  const result = failed ? 'fail' : flagged ? 'flagged' : 'pass';
+  const result = failed ? 'fail' : 'pass';
+  /** Warnings never change the result; V-09 names the coarse near-duplicate signal. */
+  const warnings = duplicates.nearMatches > 1 ? ['V-09'] : [];
 
   return {
     contentVersion,
     contentHash: hash,
     layers: [{ layer: 'T', result, checks }],
     result,
+    warnings,
     validatorVersion: VALIDATOR_VERSION,
     validatedAt,
   };
