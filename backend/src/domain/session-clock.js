@@ -58,17 +58,6 @@ export function assessWrite(session, durationMs, nowMs) {
 }
 
 /**
- * The share of the session's active time a question carries: `savedActiveMs - previously spent on that
- * question`, clamped at 0. A deliberate simplification — not the per-question stopwatch of §8.1 rule 8.
- * @param {string | null} previousElapsedMs the answer row's stored `elapsedActiveMs`, if any
- * @param {number} savedActiveMs active time stored by this write
- * @returns {number}
- */
-export function questionElapsed(previousElapsedMs, savedActiveMs) {
-  return Math.max(0, savedActiveMs - (previousElapsedMs ?? 0));
-}
-
-/**
  * Start a session clock.
  * @param {{durationMs: number | null}} timing the frozen `snapshot.timing`
  * @param {string} nowIso

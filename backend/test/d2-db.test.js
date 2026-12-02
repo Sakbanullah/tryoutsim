@@ -235,6 +235,39 @@ test('session: snapshot, tryout duration, autosave clock, submit verdict follows
   assert.equal(await deleteSession(prisma, session.id), false, 'a second call reports nothing');
 });
 
+test("autosave: a question stores the session clock, not the client value", { skip: SKIP }, async (t) => {
+  const { db, reason } = await database();
+  if (db === null) return t.skip(reason);
+  const prisma = /** @type {any} */ (db.prisma);
+  const tag = `d2e${Date.now()}`;
+  const migrator = await migratorConnection();
+  /** @type {string[]} */
+  const sessionIds = [];
+  t.after(async () => {
+    await cleanupFixture(migrator, prisma, tag, { sessionIds, configIds: [`cfg-${tag}`] });
+    await migrator.end();
+    await db.close();
+  });
+  const created = await fixture(prisma, { tag });
+
+  const now = Date.parse('2026-11-10T10:00:00.000Z');
+  const iso = (offset) => new Date(now + offset).toISOString();
+  const { session } = await createSession(prisma, created, 'tryout', iso(0));
+  sessionIds.push(session.id);
+  const [first, second] = (await loadRunner(prisma, session.id, now)).questions.map((q) => q.questionId);
+
+  // The body value is client-supplied; the row stores the server's clock reading instead.
+  await saveAnswer(prisma, session.id, { questionId: first, selected: 'B', flagged: false, elapsedActiveMs: 9_999_999 }, now + 1_000, iso(1_000));
+  await saveAnswer(prisma, session.id, { questionId: second, selected: 'A', flagged: false, elapsedActiveMs: 9_999_999 }, now + 1_000, iso(1_000));
+
+  const rows = await prisma.answerSheet.findMany({ where: { sessionId: session.id } });
+  const runner = await loadRunner(prisma, session.id, now + 1_000);
+  const stored = (questionId) => rows.find((row) => row.questionId === questionId);
+  assert.equal(stored(first).elapsedActiveMs, 1_000, 'a body value cannot set the stored time (9999999 is ignored)');
+  assert.equal(stored(second).elapsedActiveMs, 1_000, "another question reads the same clock, not the first one's remainder");
+  assert.equal(stored(first).answerTimestampMs, 1_000, 'the timestamp is the same clock reading');
+  assert.equal(runner.questions.find((q) => q.questionId === first).elapsedActiveMs, 1_000, 'the runner reports the stored reading');
+});
 test('AUD-85: verdict-only re-score adds a withheld verdict through the function, never by UPDATE', { skip: SKIP }, async (t) => {
   const { db, reason } = await database();
   if (db === null) return t.skip(reason);

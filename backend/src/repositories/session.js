@@ -472,7 +472,8 @@ export async function loadRunner(prisma, sessionId, nowMs) {
 /**
  * Autosave one answer, its flag and the clock in one write (PATCH /sessions/:id/answers, API_SPECIFICATION §7.5).
  * The write also pauses the clock (§8.1 rule 2), so an answer is never stored without its time.
- * @param {{questionId: string, selected: string | null, flagged: boolean, elapsedActiveMs: number}} input
+ * @param {{questionId: string, selected: string | null, flagged: boolean}} input `elapsedActiveMs` in the body is
+ *   accepted for §7.5 shape compatibility but ignored: the stored time is this server's clock reading
  * @returns {Promise<{savedAt: string, activeMs: number, expired: boolean}>}
  */
 export async function saveAnswer(prisma, sessionId, input, nowMs, nowIso) {
@@ -491,14 +492,13 @@ export async function saveAnswer(prisma, sessionId, input, nowMs, nowIso) {
   }
   if (fields.length > 0) throw new AppError('VALIDATION_FAILED', 'One or more fields are invalid.', { fields });
 
-  const previous = await prisma.answerSheet.findUnique({ where: { sessionId_questionId: { sessionId, questionId: input.questionId } } });
+  // The request body's `elapsedActiveMs` is client-supplied and not trusted: §7.5 defines the stored value as the
+  // question's cumulative active time from the session clock, which only this server computes (§8.1 rule 2).
   const activeMs = activeNow(session, nowMs);
-  // `elapsedActiveMs` is the time spent on the question: this save's banked time less what was already recorded.
-  const elapsedActiveMs = Math.max(0, input.elapsedActiveMs - (previous?.elapsedActiveMs ?? 0));
   const answer = {
     selectedOption: input.selected,
-    answerTimestampMs: input.elapsedActiveMs,
-    elapsedActiveMs,
+    answerTimestampMs: activeMs,
+    elapsedActiveMs: activeMs,
     flagged: input.flagged ? 1 : 0,
   };
 
