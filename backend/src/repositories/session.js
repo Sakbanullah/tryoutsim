@@ -658,25 +658,38 @@ export function blockingError({ errors }) {
 export async function submitSession(prisma, sessionId, overrideSheets, nowMs, nowIso) {
   const session = await requireSession(prisma, sessionId);
   assertSubmittable(session);
-
-  // A body carries the answers the client last saw, not necessarily every question (§7.3 "a blank never earns
-  // credit"). Merge it over the stored sheet and complete the set: PF-01 needs one row per roster question (SOME blank).
   const snapshot = await requireSnapshot(prisma, sessionId);
-  const persisted = await storedSheets(prisma, sessionId);
   const override = overrideSheets ?? [];
-  const merged = [
-    ...persisted.filter((row) => !override.some((sent) => sent.questionId === row.questionId)),
-    ...override,
-  ];
-  const sheets = completeSheets(snapshot, merged);
-  const stored = await scoreAndStore(prisma, session, sheets, nowMs, nowIso);
 
+  let stored;
   try {
-    const updated = await prisma.session.updateMany({
-      where: { id: sessionId, status: 'open' },
-      data: { status: 'submitted', submittedAt: nowIso, activeMs: activeNow(session, nowMs), runningSince: null },
+    // TS-01: claim, read, score and store are one unit. A losing submit rolls back before it writes anything, so the
+    // stored result is always the one of the submit that won the claim (SCORING_METHODOLOGY §7).
+    stored = await prisma.$transaction(async (tx) => {
+      // Claim first: `updateMany` takes the row lock, and the `session_transition_guard` trigger backs it up, so
+      // exactly one concurrent submit passes here. A loser gets the 409 before it scores, leaving no orphan result.
+      const claimed = await tx.session.updateMany({
+        where: { id: sessionId, status: 'open' },
+        data: { status: 'submitted', submittedAt: nowIso, activeMs: activeNow(session, nowMs), runningSince: null },
+      });
+      if (claimed.count === 0) assertSubmittable(await requireSession(tx, sessionId));
+
+      // Read inside the transaction: after the claim, `answer_sheet_guard` refuses every concurrent autosave (the
+      // parent is no longer `open`), so this read is stable. A body carries the answers the client last saw, not
+      // necessarily every question (§7.3 "a blank never earns credit"): merge it over the stored sheet and complete
+      // the set, because PF-01 needs one row per roster question (SOME blank).
+      const persisted = await storedSheets(tx, sessionId);
+      const merged = [
+        ...persisted.filter((row) => !override.some((sent) => sent.questionId === row.questionId)),
+        ...override,
+      ];
+      const sheets = completeSheets(snapshot, merged);
+
+      // PF-12/PF-13 read the live config/approval through the same transaction.
+      const result = await scoreOnce(tx, session, sheets, nowMs, nowIso);
+      await writeScoreResult(tx, { sessionId: session.id, result });
+      return result;
     });
-    if (updated.count === 0) assertSubmittable(await requireSession(prisma, sessionId));
   } catch (error) {
     if (error instanceof AppError) throw error;
     translateDbError(error, { resource: 'session', id: sessionId });
