@@ -666,25 +666,63 @@ export async function submitSession(prisma, sessionId, overrideSheets, nowMs, no
     // TS-01: claim, read, score and store are one unit. A losing submit rolls back before it writes anything, so the
     // stored result is always the one of the submit that won the claim (SCORING_METHODOLOGY §7).
     stored = await prisma.$transaction(async (tx) => {
-      // Claim first: `updateMany` takes the row lock, and the `session_transition_guard` trigger backs it up, so
-      // exactly one concurrent submit passes here. A loser gets the 409 before it scores, leaving no orphan result.
+      // Rows, not statements: the claim below keeps TS-01's guarantee synchronously. `answer_sheet_guard` (T-12)
+      // refuses every answer write once the parent leaves `open`, so the final sheet is written while the claim
+      // still reads `open`, and the claim comes last — AUD-101 needs that order. This `FOR UPDATE` is the lock that
+      // holds the other submit at bay until that claim commits; the app role may read the row but may not update `id`.
+      const held = await tx.$queryRaw`SELECT "status" FROM "session" WHERE "id" = ${sessionId} FOR UPDATE`;
+      if (held.length === 0) throw notFound('session', sessionId);
+
+      // Read inside the transaction: every other writer of this session waits on the row lock taken above, so this
+      // read and the writes below see a stable sheet.
+      const existing = await tx.answerSheet.findMany({ where: { sessionId } });
+      const claimedMs = activeNow(session, nowMs);
+      const claimedAt = { activeMs: claimedMs, runningSince: null };
+
+      // AUD-101: the body's answers are the final ones, so they are written to `answer_sheet` — not only scored from
+      // memory — before scoring. Re-score and review read this table, so it has to hold the answers the result was
+      // built from. A body carries the answers the client last saw, not necessarily every question (§7.3 "a blank
+      // never earns credit"): an id with no row yet is inserted, an existing row updated, and the set is completed
+      // because PF-01 needs one row per roster question. The clock is this server's reading, as on autosave (§8.1
+      // rule 2); `flagged` is the client's, defaulting to the stored flag when the body omits it.
+      const storedFlags = new Map(existing.map((row) => [row.questionId, row.flagged === 1]));
+      const roster = new Map((snapshot.questions ?? []).map((question) => [question.questionId, question]));
+      const fields = [];
+      for (const answer of override) {
+        const question = roster.get(answer.questionId);
+        if (!question) {
+          fields.push({ path: 'questionId', message: 'questionId must belong to this session.', rule: 'membership' });
+        } else if (answer.selected !== null && !(question.optionKeys ?? []).includes(answer.selected)) {
+          fields.push({ path: 'selected', message: 'selected must be one of the question options.', rule: 'enum' });
+        }
+      }
+      if (fields.length > 0) throw new AppError('VALIDATION_FAILED', 'One or more fields are invalid.', { fields });
+
+      for (const answer of override) {
+        const flagged = answer.flagged ?? storedFlags.get(answer.questionId) ?? false;
+        const row = {
+          selectedOption: answer.selected,
+          answerTimestampMs: claimedMs,
+          elapsedActiveMs: claimedMs,
+          flagged: flagged ? 1 : 0,
+        };
+        await tx.answerSheet.upsert({
+          where: { sessionId_questionId: { sessionId, questionId: answer.questionId } },
+          create: { sessionId, questionId: answer.questionId, ...row },
+          update: row,
+        });
+      }
+
+      // Last: the row is ours, so this claim cannot lose, and it is the statement that makes the answer sheet
+      // immutable to every other writer. `updateMany` keeps the open-only guard.
       const claimed = await tx.session.updateMany({
         where: { id: sessionId, status: 'open' },
-        data: { status: 'submitted', submittedAt: nowIso, activeMs: activeNow(session, nowMs), runningSince: null },
+        data: { status: 'submitted', submittedAt: nowIso, ...claimedAt },
       });
       if (claimed.count === 0) assertSubmittable(await requireSession(tx, sessionId));
 
-      // Read inside the transaction: after the claim, `answer_sheet_guard` refuses every concurrent autosave (the
-      // parent is no longer `open`), so this read is stable. A body carries the answers the client last saw, not
-      // necessarily every question (§7.3 "a blank never earns credit"): merge it over the stored sheet and complete
-      // the set, because PF-01 needs one row per roster question (SOME blank).
-      const persisted = await storedSheets(tx, sessionId);
-      const merged = [
-        ...persisted.filter((row) => !override.some((sent) => sent.questionId === row.questionId)),
-        ...override,
-      ];
-      const sheets = completeSheets(snapshot, merged);
-
+      // Score the persisted rows, so the result and every later read come from one source.
+      const sheets = completeSheets(snapshot, (await tx.answerSheet.findMany({ where: { sessionId } })).map(toSheet));
       // PF-12/PF-13 read the live config/approval through the same transaction.
       const result = await scoreOnce(tx, session, sheets, nowMs, nowIso);
       await writeScoreResult(tx, { sessionId: session.id, result });
