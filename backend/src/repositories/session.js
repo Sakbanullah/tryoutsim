@@ -484,13 +484,7 @@ export async function saveAnswer(prisma, sessionId, input, nowMs, nowIso) {
   }
 
   const snapshot = await requireSnapshot(prisma, sessionId);
-  const question = (snapshot.questions ?? []).find((q) => q.questionId === input.questionId);
-  const fields = [];
-  if (!question) fields.push({ path: 'questionId', message: 'questionId must belong to this session.', rule: 'membership' });
-  if (input.selected !== null && question && !question.optionKeys.includes(input.selected)) {
-    fields.push({ path: 'selected', message: 'selected must be one of the question options.', rule: 'enum' });
-  }
-  if (fields.length > 0) throw new AppError('VALIDATION_FAILED', 'One or more fields are invalid.', { fields });
+  assertRosterAnswers(snapshot, [input]);
 
   // The request body's `elapsedActiveMs` is client-supplied and not trusted: §7.5 defines the stored value as the
   // question's cumulative active time from the session clock, which only this server computes (§8.1 rule 2).
@@ -686,17 +680,10 @@ export async function submitSession(prisma, sessionId, overrideSheets, nowMs, no
       // because PF-01 needs one row per roster question. The clock is this server's reading, as on autosave (§8.1
       // rule 2); `flagged` is the client's, defaulting to the stored flag when the body omits it.
       const storedFlags = new Map(existing.map((row) => [row.questionId, row.flagged === 1]));
-      const roster = new Map((snapshot.questions ?? []).map((question) => [question.questionId, question]));
-      const fields = [];
-      for (const answer of override) {
-        const question = roster.get(answer.questionId);
-        if (!question) {
-          fields.push({ path: 'questionId', message: 'questionId must belong to this session.', rule: 'membership' });
-        } else if (answer.selected !== null && !(question.optionKeys ?? []).includes(answer.selected)) {
-          fields.push({ path: 'selected', message: 'selected must be one of the question options.', rule: 'enum' });
-        }
-      }
-      if (fields.length > 0) throw new AppError('VALIDATION_FAILED', 'One or more fields are invalid.', { fields });
+      // AUD-102: the body's ids and options are checked against the frozen roster before any write, the same rule as
+      // `saveAnswer`, so a refused body leaves the session open with nothing written. A question sent twice is also
+      // a refusal here; PF-02 stays what catches a duplicated *stored* row.
+      assertRosterAnswers(snapshot, override, { detectDuplicates: true });
 
       for (const answer of override) {
         const flagged = answer.flagged ?? storedFlags.get(answer.questionId) ?? false;
@@ -771,6 +758,34 @@ export async function rescoreSession(prisma, sessionId, nowMs, nowIso) {
 /** The stored answers of a session as pre-flight/scoring sheets. */
 async function storedSheets(prisma, sessionId) {
   return (await prisma.answerSheet.findMany({ where: { sessionId } })).map(toSheet);
+}
+
+/**
+ * Refuse answers whose question is not in the frozen roster or whose option is not one that question offers — the
+ * boundary check `saveAnswer` has always made, and the one a submit body must make before it is written (AUD-102).
+ * `detectDuplicates` is on for a submit body, where one question may arrive twice; PF-02 must not be what finds it.
+ * @param {object} snapshot normalised snapshot
+ * @param {{questionId: string, selected: string | null}[]} answers
+ * @param {{detectDuplicates?: boolean}} [options]
+ * @throws {AppError} `VALIDATION_FAILED` 400, rules `membership` / `enum` / `duplicate`
+ */
+function assertRosterAnswers(snapshot, answers, { detectDuplicates = false } = {}) {
+  const roster = new Map((snapshot.questions ?? []).map((question) => [question.questionId, question]));
+  const seen = new Set();
+  const fields = [];
+  for (const answer of answers) {
+    const question = roster.get(answer.questionId);
+    if (!question) {
+      fields.push({ path: 'questionId', message: 'questionId must belong to this session.', rule: 'membership' });
+    } else if (answer.selected !== null && !(question.optionKeys ?? []).includes(answer.selected)) {
+      fields.push({ path: 'selected', message: 'selected must be one of the question options.', rule: 'enum' });
+    }
+    if (detectDuplicates && seen.has(answer.questionId)) {
+      fields.push({ path: 'questionId', message: 'questionId appears more than once.', rule: 'duplicate' });
+    }
+    seen.add(answer.questionId);
+  }
+  if (fields.length > 0) throw new AppError('VALIDATION_FAILED', 'One or more fields are invalid.', { fields });
 }
 
 /**

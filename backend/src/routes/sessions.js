@@ -5,7 +5,7 @@
  * §7.5 documents a single `{questionId, selected, flagged?, elapsedActiveMs}` object while the client autosaves
  * `{answers: [{questionId, selectedOption}]}` (FRONTEND_DATA_CONTRACTS `AnswersPatch`, GAP-F3). Both are accepted;
  * nothing else is. `selected` is A–E or `null`; membership in the question's own frozen keys is checked against the
- * snapshot by `saveAnswer` and PF-04, not guessed here.
+ * snapshot by `saveAnswer` and `submitSession`, not guessed here.
  *
  * Response caveat: `src/http/server.js` sends no `Cache-Control`, so a 200 is cacheable by default. Reported as an
  * open item rather than edited, because that file is outside this task.

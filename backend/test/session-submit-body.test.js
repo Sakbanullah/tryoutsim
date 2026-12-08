@@ -202,3 +202,41 @@ test('AUD-101: a submit whose body fails validation writes no answers and leaves
   assert.equal(results.length, 0);
   assert.ok(roster.length >= 1);
 });
+
+test('AUD-102: an option letter the frozen question does not offer is refused at the boundary', { skip: SKIP }, async (t) => {
+  const { db, reason } = await database();
+  if (db === null) return t.skip(reason);
+  const prisma = /** @type {any} */ (db.prisma);
+  const tag = `a102${Date.now()}`;
+  /** @type {string[]} */
+  const sessionIds = [];
+  t.after(async () => {
+    await cleanup(prisma, tag, sessionIds);
+    await db.close();
+  });
+
+  const created = await fixture(prisma, tag);
+  const now = Date.parse('2026-12-08T12:00:00.000Z');
+  const { session } = await createSession(prisma, created, 'tryout', new Date(now).toISOString());
+  sessionIds.push(session.id);
+  const snapshot = await prisma.sessionSnapshot.findUnique({ where: { sessionId: session.id } });
+  const questions = JSON.parse(snapshot.questionsJson);
+  const [first] = questions.map((q) => q.questionId);
+  // The route only knows A–E. Pick a letter the question does not offer: the snapshot's own keys are the authority.
+  const offered = new Set(questions[0].optionKeys ?? []);
+  const foreign = ['A', 'B', 'C', 'D', 'E'].find((letter) => !offered.has(letter));
+
+  if (foreign === undefined) {
+    // Every A–E letter is offered, so this fixture cannot express the case; the route-level duplicate test still runs.
+    t.diagnostic('this question offers every A–E letter; the enum case is covered by the route tests');
+    return;
+  }
+  await assert.rejects(
+    submitSession(prisma, session.id, [{ questionId: first, selected: foreign }], now + 100, new Date(now + 100).toISOString()),
+    (error) => error.code === 'VALIDATION_FAILED' && error.details.fields.some((f) => f.rule === 'enum'),
+  );
+  const after = await prisma.session.findUnique({ where: { id: session.id } });
+  assert.equal(after.status, 'open');
+  const rows = await prisma.answerSheet.findMany({ where: { sessionId: session.id } });
+  assert.equal(rows.length, 0, 'nothing was written');
+});

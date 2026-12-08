@@ -426,6 +426,8 @@ function memoryPrisma(tables, onUpdate = () => {}) {
   const matches = (row, where = {}) => Object.entries(where).every(([key, value]) => {
     if (key === 'OR') return /** @type {object[]} */ (value).some((part) => matches(row, part));
     if (key === 'AND') return /** @type {object[]} */ (value).every((part) => matches(row, part));
+    // A compound unique key (`sessionId_questionId`): part of every `answer_sheet` upsert, on autosave and on submit.
+    if (key === 'sessionId_questionId') return matches(row, /** @type {object} */ (value));
     if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
       if ('in' in value) return value.in.includes(row[key]);
       if ('startsWith' in value) return String(row[key]).startsWith(value.startsWith);
@@ -516,6 +518,10 @@ function memoryPrisma(tables, onUpdate = () => {}) {
       if (sql.includes('exists')) return [{ exists: true }].filter(() => values[0]);
       // `createSession`'s package guard (BUG-002): one row of the package named by the id parameter.
       if (sql.includes('FROM "package"')) return table('package').filter((row) => row.id === values[0]).map((row) => ({ retiredAt: row.retiredAt }));
+      // `submitSession`'s row lock (AUD-101): the session named by the id parameter, as a real `FOR UPDATE` returns it.
+      if (sql.includes('FROM "session"') && sql.includes('FOR UPDATE')) {
+        return table('session').filter((row) => row.id === values[0]).map((row) => ({ status: row.status }));
+      }
       return [{ n: 0 }];
     },
   };
@@ -702,6 +708,54 @@ test('POST /sessions/:id/submit: a plain pre-flight failure is 422 PREFLIGHT_FAI
     assert.equal(status, 422);
     assert.equal(envelope.error.code, 'PREFLIGHT_FAILED');
     assert.ok(Array.isArray(envelope.error.details.errors) && envelope.error.details.errors.some((e) => e.code === 'DUPLICATE_QUESTION_ID'));
+    assert.equal(prisma.tables.score_result.length, 0, 'nothing was stored');
+  } finally {
+    await close();
+  }
+});
+
+test('POST /sessions/:id/submit: a body naming a roster question is accepted (AUD-102)', async () => {
+  const tables = verdictOnlyTables();
+  const prisma = memoryPrisma({ ...tables, session: [{ ...tables.session[0], status: 'open', submittedAt: null }], score_result: [] });
+  const { base, close } = await serve(routerWith(prisma));
+  try {
+    const { status, envelope } = await call(base, 'POST', '/sessions/s1/submit', { answers: [{ questionId: 'q2', selected: 'B' }] });
+    assert.equal(status, 200, JSON.stringify(envelope));
+    assert.ok(Array.isArray(envelope.data.byQuestion) && envelope.data.byQuestion.length === 3);
+    assert.equal(envelope.data.byQuestion.find((q) => q.questionId === 'q2').selected, 'B', 'the submitted answer was scored');
+  } finally {
+    await close();
+  }
+});
+
+test('POST /sessions/:id/submit: a questionId outside the frozen roster is 400 at the boundary (AUD-102)', async () => {
+  const tables = verdictOnlyTables();
+  const prisma = memoryPrisma({ ...tables, session: [{ ...tables.session[0], status: 'open', submittedAt: null }], score_result: [] });
+  const { base, close } = await serve(routerWith(prisma));
+  try {
+    const { status, envelope } = await call(base, 'POST', '/sessions/s1/submit', { answers: [{ questionId: 'q-not-in-this-session', selected: 'A' }] });
+    assert.equal(status, 400);
+    assert.equal(envelope.error.code, 'VALIDATION_FAILED');
+    assert.equal(envelope.error.details.fields[0].rule, 'membership');
+    assert.equal(envelope.error.details.fields[0].path, 'questionId');
+    assert.equal(prisma.tables.score_result.length, 0, 'nothing was stored');
+    assert.equal(prisma.tables.session[0].status, 'open', 'the refused submit did not freeze the session');
+  } finally {
+    await close();
+  }
+});
+
+test('POST /sessions/:id/submit: the same questionId twice is 400, not a PF-02 pre-flight failure (AUD-102)', async () => {
+  const tables = verdictOnlyTables();
+  const prisma = memoryPrisma({ ...tables, session: [{ ...tables.session[0], status: 'open', submittedAt: null }], score_result: [] });
+  const { base, close } = await serve(routerWith(prisma));
+  try {
+    const { status, envelope } = await call(base, 'POST', '/sessions/s1/submit', {
+      answers: [{ questionId: 'q1', selected: 'A' }, { questionId: 'q1', selected: 'B' }],
+    });
+    assert.equal(status, 400);
+    assert.equal(envelope.error.code, 'VALIDATION_FAILED');
+    assert.equal(envelope.error.details.fields[0].rule, 'duplicate');
     assert.equal(prisma.tables.score_result.length, 0, 'nothing was stored');
   } finally {
     await close();
