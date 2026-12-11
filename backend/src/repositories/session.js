@@ -436,8 +436,14 @@ export function toSessionSummary(row) {
  * (API_ENDPOINTS §4). `expired` is server-computed, never decided by the client (§8.1 rule 4).
  * @returns {Promise<object>}
  */
-export async function loadRunner(prisma, sessionId, nowMs) {
-  const session = await requireSession(prisma, sessionId);
+export async function loadRunner(prisma, sessionId, nowMs, nowIso = new Date(nowMs).toISOString()) {
+  let session = await requireSession(prisma, sessionId);
+  // AUD-103 (TS-02): a reload after the deadline must show the result, not an open session with a clock past 0.
+  // The finalisation is the same submit path; the row is read again because it now carries the submitted status.
+  if (session.status === 'open' && isExpired(session, session.durationMs, nowMs)) {
+    await submitSession(prisma, sessionId, null, nowMs, nowIso);
+    session = await requireSession(prisma, sessionId);
+  }
   const snapshot = await requireSnapshot(prisma, sessionId);
   const answers = await prisma.answerSheet.findMany({ where: { sessionId } });
   const answerById = new Map(answers.map((a) => [a.questionId, a]));
@@ -529,16 +535,24 @@ export async function pauseSession(prisma, sessionId, nowMs) {
 
 /**
  * Re-arm the clock, or report expiry (POST /sessions/:id/resume, §8.1 rules 3–4).
- * @returns {Promise<{activeMs: number, runningSince: string | null, expired: boolean}>}
+ *
+ * AUD-103 (TS-02): rule 4 makes the server submit an expired session "with the answers already saved", and the
+ * client must never decide this. Resume is where expiry is evaluated, so it is where the submission happens —
+ * the session is scored, and its result is returned with the `expired` flag so the client can show it.
+ * @returns {Promise<{activeMs: number, runningSince: string | null, expired: boolean, result: object | null}>}
  */
 export async function resumeSession(prisma, sessionId, nowMs, nowIso) {
   const session = await requireSession(prisma, sessionId);
   assertOpen(session);
   const next = resume(session, session.durationMs, nowMs, nowIso);
+  if (next.expired) {
+    const result = await submitSession(prisma, sessionId, null, nowMs, nowIso);
+    return { activeMs: next.activeMs, runningSince: next.runningSince, expired: true, result };
+  }
   const data = { activeMs: next.activeMs, runningSince: next.runningSince };
   const updated = await prisma.session.updateMany({ where: { id: sessionId, status: 'open' }, data });
   if (updated.count === 0) assertOpen(await requireSession(prisma, sessionId));
-  return { ...data, expired: next.expired };
+  return { ...data, expired: next.expired, result: null };
 }
 
 /**
@@ -685,7 +699,12 @@ export async function submitSession(prisma, sessionId, overrideSheets, nowMs, no
       // a refusal here; PF-02 stays what catches a duplicated *stored* row.
       assertRosterAnswers(snapshot, override, { detectDuplicates: true });
 
-      for (const answer of override) {
+      // AUD-103 (TS-02): past the deadline the body has no authority — the session was auto-submitted with the
+      // answers already saved, so a submit that arrives late (or a click after the timer reached 0) scores only
+      // what was stored. `claimedMs` is still the full active time, which is at or past the duration: evidence.
+      const late = isExpired(session, session.durationMs, nowMs);
+      const finalOverride = late ? [] : override;
+      for (const answer of finalOverride) {
         const flagged = answer.flagged ?? storedFlags.get(answer.questionId) ?? false;
         const row = {
           selectedOption: answer.selected,
@@ -699,7 +718,6 @@ export async function submitSession(prisma, sessionId, overrideSheets, nowMs, no
           update: row,
         });
       }
-
       // Last: the row is ours, so this claim cannot lose, and it is the statement that makes the answer sheet
       // immutable to every other writer. `updateMany` keeps the open-only guard.
       const claimed = await tx.session.updateMany({

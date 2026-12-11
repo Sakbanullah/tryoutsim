@@ -45,9 +45,9 @@ export function isExpired(clock, durationMs, nowMs = Date.now()) {
 }
 
 /**
- * §8.1 outcome of asking to write answers. Expiry is decided only on resume, and `PATCH …/answers` answers
- * `409 session_expired` once the accumulated time is at the limit (API_SPECIFICATION §7.5); §8.1 rule 4's
- * automatic submit-on-expiry has no server trigger defined, so the client submits.
+ * §8.1 outcome of asking to write answers. Expiry is decided on resume and at submit, and `PATCH …/answers`
+ * answers `409 session_expired` once the accumulated time is at the limit (API_SPECIFICATION §7.5). §8.1 rule 4's
+ * submit-on-expiry runs on the next request that touches the session (resume, submit, or the runner read).
  * @param {{status: string}} session
  * @param {number | null} durationMs
  * @param {number} nowMs
