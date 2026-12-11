@@ -56,7 +56,7 @@ the client never sends a roster.
 | GET | `/sessions/:id` | 200 | 404, 409 | Runner payload: frozen question content (stem, options, asset) **and** saved answers, plus the clock state. Explanations/keys **excluded** for a tryout |
 | PATCH | `/sessions/:id/answers` | 200 | 400, 404, 409 | Autosave: one answer, its flag, and the clock update in one call (FR-T4, scoring §8.1). `409` once submitted — answers freeze at submit |
 | POST | `/sessions/:id/pause` | 200 | 404, 409 | Persist `activeMs`, clear `runningSince` |
-| POST | `/sessions/:id/resume` | 200 | 404, 409 | Re-arm the clock; returns expired state when `activeMs ≥ durationMs` |
+| POST | `/sessions/:id/resume` | 200 | 404, 409 | Re-arm the clock. Once `activeMs ≥ durationMs` the server **submits the session** (§8.1 rule 4, AUD-103) and returns `expired: true` with the stored `result` — the same body then carries the score the screen renders; while open, `result` is `null` |
 | POST | `/sessions/:id/answer-feedback` | 200 | 404, 409 | **Latihan only.** Returns the key + explanation + per-option weights for the just-answered question (FR-P2). `409 reason:"tryout_no_feedback"` for a tryout |
 | POST | `/sessions/:id/submit` | 200 | 400, 404, 422 | Freeze answers, pre-flight, score, emit a verdict when possible (§below) |
 | POST | `/sessions/:id/score` | 200 | 404, 409, 422 | Re-run pre-flight on the **same** snapshot after a genuine abort (codes 1 or 6). Contract: [API_SPECIFICATION](./API_SPECIFICATION.md) §7.3 |
@@ -94,27 +94,25 @@ deletion is §7 there. The frontend consumes both verbatim
 
 | Method | Path | Success | Errors | Notes |
 |---|---|---|---|---|
-| GET | `/questions` | 200 | 400 | Filters: text, test, competency (leaf/domain), `difficultyAiInitial`, `empiricalDifficulty`, lifecycle, origin, provider, model, batch, created from/to (query keys; the stored columns are `difficultyAiInitial` and `empiricalDifficultyJson` — [DATABASE_SCHEMA](./DATABASE_SCHEMA.md) §2). **No saved filters** (FR-Q1) |
+| GET | `/questions` | 200 | 400 | Filters: text, test, competency (leaf/domain), `difficultyAiInitial`, `empiricalDifficulty`, lifecycle, created from/to (query keys; the stored columns are `difficultyAiInitial` and `empiricalDifficultyJson` — [DATABASE_SCHEMA](./DATABASE_SCHEMA.md) §2). **No origin/provider/batch filter** and **no saved filters** (FR-Q1) |
 | GET | `/questions/duplicates` | 200 | — | Candidate duplicate clusters from `contentHash` (V-08/V-09) — FR-Q5 |
-| GET | `/questions/:id` | 200 | 404 | Full question incl. hidden answerKey, validation layers, sampling record, **version history**, sessions that used it |
-| POST | `/questions` | 201 | 400 | Manual create, one at a time (FR-Q6). **No bulk import, no bulk edit** |
-| PATCH | `/questions/:id` | 200 | 400, 404, 409 | Content edit; bumps `contentVersion`, invalidates validation, sets sampling `pending`. Refused while a session that froze it is `open` only for the *answer key* (V-06 protection) |
-| PATCH | `/questions/:id/accept` | 200 | 400, 404, 409 | User accepts/rejects a draft: `draft`/`quarantined` → `human_reviewed`, or → `rejected` (FR-G4, FR-Q3) |
-| POST | `/questions/:id/activate` | 200 | 409 | Activation gate: T pass on the current hash, `answerKeyValidatedAt` set, sampling gate satisfied when AI-origin |
-| POST | `/questions/:id/archive` | 200 | 409 | `active` → `archived` |
-| POST | `/questions/bulk` | 200 | 400, 409 | Bulk **archive only** (`active → archived`), one transaction (FR-Q4). Cannot activate, accept or edit content |
-| POST | `/questions/:id/quarantine` | 200 | 409 | → `quarantined`, reason required (withdrawal, later defect) |
+| GET | `/questions/:id` | 200 | 404 | Full question incl. hidden answerKey, validation record, **version history**, sessions that used it |
+| POST | `/questions` | 201 | 400 | Manual create, one at a time (FR-Q6). Runs the validation of QUESTION_SPECIFICATION §5.1; a pass stores the question `active` with `dynamicEligible = 1`, its first version and its validation record in one transaction. A failure writes nothing. **No bulk import, no bulk edit** |
+| PATCH | `/questions/:id` | 200 | 400, 404, 409 | Content edit, body carries `expectedVersion`. Pass → the question stays/becomes `active` and eligible with a new version and record. Fail → the new version **is stored**, a failing record is written, the question becomes `quarantined` with `dynamicEligible = 0` and the reason; all in one transaction. `expectedVersion` out of date → `409 stale_version`, nothing written. Refused while a session that froze it is `open` only for the *answer key* (V-06 protection) |
+| POST | `/questions/:id/activate` | 200 | 404, 409 | **Legacy rows only** (`draft`, `ai_validated`, `human_reviewed`, `quarantined`): re-validates the stored content; a pass sets `active` + `dynamicEligible = 1` and clears the reason; a failure changes no content, no lifecycle and writes no record — **except** an inconsistent `dynamicEligible = 1` on a non-eligible row, which is corrected to `0` in the same transaction. `active`/`archived`/`rejected` → `409 not_activatable` |
+| POST | `/questions/:id/archive` | 200 | 409 | `active` → `archived`, `dynamicEligible = 0` |
+| POST | `/questions/bulk` | 200 | 400, 409 | Bulk **archive only** (`active → archived`), one transaction (FR-Q4). Cannot activate or edit content |
+| POST | `/questions/:id/quarantine` | 200 | 409 | → `quarantined`, `dynamicEligible = 0`, reason required (withdrawal, later defect) |
 | POST | `/questions/:id/reports` | 201 | 400, 404 | File a report (`critical` auto-quarantines) — FR-Q7 |
 | GET | `/question-reports` | 200 | 400 | Queue for **Kelola → Review Soal** |
-| PATCH | `/question-reports/:id` | 200 | 400, 404 | Record the user's final decision (`repaired`/`withdrawn`/`rejected`) |
-| POST | `/question-batches/:batchId/sample` | 200 | 400, 404, 409 | Record the sampling outcome (`clean` / `findings[]` / `systemic`); moves eligible questions to `dynamicEligible` — FR-G7 |
-| GET | `/question-batches` | 200 | 400 | Batches awaiting sampling / sampled, with counts |
+| PATCH | `/question-reports/:id` | 200 | 400, 404 | Record the user's final decision (`repaired`/`withdrawn`/`rejected`); a repair re-validates the content |
 
-The seven lifecycle states and their legal transitions are canonical in
+`PATCH /questions/:id/accept`, `POST /question-batches/:batchId/sample` and `GET /question-batches`
+were **removed** with the draft/review/sampling workflow (Product Owner 2026-11-14).
+
+The lifecycle states and their legal transitions are canonical in
 [QUESTION_SPECIFICATION.md](../examination/QUESTION_SPECIFICATION.md) §3; this table names the routes,
-not a second state machine. **Bulk archive** (`POST /questions/bulk`, same table) is a bank housekeeping
-operation for `active → archived` only; it cannot activate, accept or edit content (FR-Q4 narrowed).
-There is no route that moves a question to `active` except `activate`.
+not a second state machine.
 
 ## 7. Material (Kelola → Materi)
 
@@ -136,7 +134,7 @@ Rules and validation: [MATERIAL_SPECIFICATION](../examination/MATERIAL_SPECIFICA
 |---|---|---|---|---|
 | POST | `/generation-jobs` | 202 | 400, 409, 502, 504, 429 | Enqueue N per competency set; returns job id — FR-G1. `409 reason:"provider_untested"` / `"task_unmapped"` |
 | GET | `/generation-jobs` | 200 | 400 | List jobs, newest first |
-| GET | `/generation-jobs/:id` | 200 | 404 | Status + per-batch results + drafts + partial counts — FR-G2. **No token/cost fields** |
+| GET | `/generation-jobs/:id` | 200 | 404 | Status + per-batch results + the questions it stored (`produced`) with their ids and stems + `rejected`/`failed`/`unparsed` counts — FR-G2. **No token/cost fields** |
 | POST | `/generation-jobs/:id/retry` | 202 | 400, 404, 409 | Retry an `interrupted`/`failed` job on the same provider+model — FR-G8 |
 
 **No cancel, pause or resume route.** MVP generation jobs expose create, list, read and retry only
