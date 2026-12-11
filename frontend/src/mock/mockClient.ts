@@ -630,8 +630,15 @@ export const mockClient: ApiClient = {
     const { activeMs, expired } = session.detail
     // Rule 3: resume from the stored `activeMs`. A seeded open session has no store; it resumes as-is.
     const resumed = expired ? { activeMs, runningSince: null as string | null } : { activeMs, runningSince: new Date().toISOString() }
+    // Rule 4 (AUD-103): past the duration the server submits the session, so the screen renders the result instead
+    // of an open clock. The store is marked submitted before it is read back.
+    if (expired) {
+      session.detail = { ...session.detail, ...resumed, status: 'submitted' }
+      const scored = await this.sessionResult(id)
+      return ok({ ...resumed, expired, result: scored.ok ? scored.data : null })
+    }
     session.detail = { ...session.detail, ...resumed }
-    return ok({ ...resumed, expired })
+    return ok({ ...resumed, expired, result: null })
   },
 
   async submitSession(id, body) {

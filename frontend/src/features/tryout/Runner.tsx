@@ -117,8 +117,15 @@ function RunnerBody({ detail, mode }: { detail: SessionDetail; mode: 'tryout' | 
    */
   const wakeSession = useCallback(async () => {
     const res = await api.wakeSession(detail.sessionId)
-    if (res.ok) setWake({ activeMs: res.data.activeMs, runningSince: res.data.runningSince, at: Date.now() })
-  }, [detail.sessionId])
+    if (!res.ok) return
+    // Rule 4 (AUD-103): the server submitted the session when the time ran out. The screen shows the result it
+    // returned; there is no submit button left to press. Answers still unsaved are lost to the deadline, by rule.
+    if (res.data.expired && res.data.result !== null) {
+      navigate(resultPath(mode, detail.sessionId))
+      return
+    }
+    setWake({ activeMs: res.data.activeMs, runningSince: res.data.runningSince, at: Date.now() })
+  }, [detail.sessionId, mode, navigate])
   useEffect(() => {
     void wakeSession()
   }, [wakeSession])

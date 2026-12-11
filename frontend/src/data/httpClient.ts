@@ -359,11 +359,18 @@ function buildClient(): ApiClient {
       })
     },
     async wakeSession(id) {
-      const res = await request<{ activeMs: number; runningSince: string | null; expired: boolean }>(
+      const res = await request<{ activeMs: number; runningSince: string | null; expired: boolean; result: Wire | null }>(
         'POST',
         `/sessions/${encodeURIComponent(id)}/resume`,
       )
-      return res.ok ? ok({ activeMs: res.data.activeMs, runningSince: res.data.runningSince, expired: res.data.expired === true }) : res
+      return res.ok
+        ? ok({
+            activeMs: res.data.activeMs,
+            runningSince: res.data.runningSince,
+            expired: res.data.expired === true,
+            result: res.data.result === null || res.data.result === undefined ? null : toScoreResult(res.data.result),
+          })
+        : res
     },
     async submitSession(id, body) {
       const res = await request<Wire>('POST', `/sessions/${encodeURIComponent(id)}/submit`, body.answers.length > 0 ? body : undefined)
