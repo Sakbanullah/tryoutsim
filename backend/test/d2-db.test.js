@@ -160,7 +160,7 @@ async function fixture(prisma, { tag, state = 'provisional' }) {
   const version = await prisma.packageVersion.create({
     data: {
       packageId: `pkg-${tag}`, version: 1, titleId: `paket ${tag}`, createdAt: new Date().toISOString(),
-      definitionJson: JSON.stringify({ kind: 'subtest', test: 'TWK', itemCount: 3 }),
+      definitionJson: JSON.stringify({ kind: 'subtest', test: 'TWK', itemCount: 3, competencyIds: [competencyId] }),
       // Pin the fixture's own config (CPNS_2026_REGULATIONS §4.2.1 order 1). Order 2 is a global "newest usable
       // config" and would let tests running in parallel, or rows left by earlier runs, win the binding.
       examConfigId: configId, examConfigVersion: cv,

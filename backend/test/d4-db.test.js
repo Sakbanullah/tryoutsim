@@ -5,6 +5,7 @@
  */
 
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 import { connect } from '../src/db/client.js';
 import { createProviderStore } from '../src/repositories/provider.js';
@@ -13,9 +14,21 @@ import { createMemorySecretStore } from '../src/secrets/secret-store.js';
 import { loadConfig } from '../src/config.js';
 import { loadRouting, saveRouting } from '../src/repositories/routing.js';
 import { AppError } from '../src/errors.js';
+import { deleteGuarded } from './fixture-cleanup.js';
 
 const KEY = 'sk-db-0123456789abcdefQRST';
 const silent = { info: () => {}, error: () => {} };
+
+/**
+ * A migrator-role connection, for fixture writes and deletes the app role is forbidden (append-only tables).
+ * @returns {Promise<{client: import('pg').Client, end: () => Promise<void>}>}
+ */
+async function migratorConnection() {
+  const { default: pg } = await import('pg');
+  const client = new pg.Client({ connectionString: process.env.DATABASE_URL });
+  await client.connect();
+  return { client, end: () => client.end() };
+}
 
 /** Connect as the app role, or `null` with the reason when not provisioned. */
 async function database() {
@@ -188,8 +201,11 @@ test('AUD-95: the AI seam stores a passing question active with its record, and 
   const store = createProviderStore({ prisma, secretStore: secrets, installId, logger: silent });
   const tag = `d4a${Date.now()}`;
   const leafId = `TIU.${tag}`;
+  // A unique non-numeric marker for this run. Duplicate identity strips every digit (V-08b, `candidateHash`), so a tag
+  // made of digits would make two runs of this test look like the same scene and the later run would be refused.
+  const marker = randomUUID().replaceAll('-', '').slice(0, 12);
   const good = {
-    stem: `Soal uji ${tag}: deret bertambah dua, berapakah suku berikutnya dari 2, 4, 6?`,
+    stem: `Soal uji ${marker}: deret bertambah dua, berapakah suku berikutnya dari 2, 4, 6?`,
     options: [{ key: 'A', text: '7' }, { key: 'B', text: '8' }, { key: 'C', text: '9' }, { key: 'D', text: '10' }, { key: 'E', text: '11' }],
     answerKey: { optionScores: { A: 0, B: 8, C: 0, D: 0, E: 0 }, maxScore: 8, unansweredScore: 0 },
     explanation: 'Deret bertambah dua setiap langkah, sehingga suku berikutnya adalah delapan.',
@@ -202,12 +218,21 @@ test('AUD-95: the AI seam stores a passing question active with its record, and 
     timeoutMs: 1000, headers: {}, extraParams: {}, key: KEY,
   });
   const previousRouting = await loadRouting(prisma);
+  // The teardown must remove the question's append-only rows too: `validation_record` and `question_version` are
+  // `ENABLE ALWAYS`, so the app role cannot delete them, and their FK (`ON DELETE RESTRICT`) would otherwise keep the
+  // question row alive. A swallowed failure is how fixture rows accumulated and how the next run's near-duplicate
+  // check started refusing a fresh candidate. Delete through the migrator, stepping over each guard like the purge does.
+  const migrator = await migratorConnection();
   t.after(async () => {
     await prisma.generationJob.deleteMany({ where: { providerId: provider.id } }).catch(() => undefined);
     await store.remove(provider.id).catch(() => undefined);
     await saveRouting(prisma, previousRouting).catch(() => undefined);
-    await prisma.question.deleteMany({ where: { competencyId: leafId } }).catch(() => undefined);
-    await prisma.competency.deleteMany({ where: { id: leafId } }).catch(() => undefined);
+    const ids = (await prisma.question.findMany({ where: { competencyId: leafId }, select: { id: true } })).map((q) => q.id);
+    await deleteGuarded(migrator.client, 'validation_record', 'validation_record_append_only', '"questionId" = ANY($1::text[])', [ids]);
+    await deleteGuarded(migrator.client, 'question_version', 'question_version_append_only', '"questionId" = ANY($1::text[])', [ids]);
+    await prisma.question.deleteMany({ where: { competencyId: leafId } });
+    await prisma.competency.deleteMany({ where: { id: leafId } });
+    await migrator.end();
     await db.close();
   });
   await prisma.provider.update({ where: { id: provider.id }, data: { testedAt: '2026-11-10T00:00:00.000Z' } });
@@ -248,4 +273,30 @@ test('AUD-95: the AI seam stores a passing question active with its record, and 
   // The refused candidate leaves no row behind (its stem was empty): only the stored question exists in this leaf.
   const [count] = await prisma.$queryRaw`SELECT count(*)::int AS "n" FROM "question" WHERE "competencyId" = ${leafId}`;
   assert.equal(count.n, 1);
+
+  // A second batch repeats the same scene with new figures only. It is stored `rejected`, not inserted: the provider
+  // varies numbers, not scenes, and the bank must not fill with the same question twice (V-08 on the candidate hash).
+  const sameScene = {
+    ...good,
+    stem: `Soal uji ${marker}: deret bertambah dua, berapakah suku berikutnya dari 3, 5, 7?`,
+    explanation: 'Deret bertambah dua setiap langkah, sehingga suku berikutnya adalah sembilan.',
+  };
+  const second = createAiServices({
+    prisma, pool: db.pool, secretStore: secrets, installId, logger: silent,
+    fetchImpl: async () => ({
+      ok: true, status: 200, headers: { get: () => null },
+      text: async () => JSON.stringify({ choices: [{ message: { content: JSON.stringify({ questions: [sameScene] }) }, finish_reason: 'stop' }] }),
+    }),
+  });
+  const again = await second.generation.createJob({ competencyIds: [leafId], count: 1 });
+  for (let attempt = 0; attempt < 200; attempt += 1) {
+    const row = await prisma.generationJob.findUnique({ where: { id: again.jobId } });
+    if (row.status === 'completed' || row.status === 'failed') break;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  const againReport = await second.generation.getReport(again.jobId);
+  assert.deepEqual({ created: againReport.created, rejected: againReport.rejected }, { created: 1, rejected: 1 },
+    'the same scene with new figures is refused as a duplicate');
+  const [after] = await prisma.$queryRaw`SELECT count(*)::int AS "n" FROM "question" WHERE "competencyId" = ${leafId}`;
+  assert.equal(after.n, 1);
 });
