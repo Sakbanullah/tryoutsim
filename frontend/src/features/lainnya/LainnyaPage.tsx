@@ -125,7 +125,7 @@ export default function LainnyaPage() {
               <IconArrowUpRight size={16} />
             </Link>
             <Link to="/lainnya/pengaturan" className="flex items-center justify-between gap-3 font-semibold text-primary-ink hover:underline">
-              Pengaturan backup
+              Pengaturan
               <IconArrowUpRight size={16} />
             </Link>
           </div>
