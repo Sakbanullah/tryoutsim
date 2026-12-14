@@ -128,15 +128,15 @@ export function availabilityOf({ definition, selection }) {
         ? 'Belum ada soal layak untuk paket ini. Tambahkan soal di Bank Soal.'
         : short
           ? `Stok soal ${short.test} kurang: tersedia ${short.eligible}, dibutuhkan ${short.required}.`
-          : selection.selected < required
-            ? `Stok soal layak kurang ${required - selection.selected} soal.`
+          : (selection?.selected ?? 0) < required
+            ? `Stok soal layak kurang ${required - (selection?.selected ?? 0)} soal.`
             : null;
 
   return {
     eligibleStock: eligible,
     requiredStock: required,
     repeatCount: selection?.repeatCount ?? 0,
-    startable: definition !== null && required > 0 && selection.selected > 0 && !short,
+    startable: definition !== null && required > 0 && (selection?.selected ?? 0) > 0 && !short,
     unavailableReason,
     shortfall,
   };
