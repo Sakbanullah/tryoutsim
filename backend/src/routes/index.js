@@ -11,7 +11,7 @@ import { conflict } from '../errors.js';
 import { nowIso } from '../db/ids.js';
 import { loadConfig } from '../config.js';
 import { connect } from '../db/client.js';
-import { contentHash } from '../domain/question-validation.js';
+import { candidateHash, contentHash } from '../domain/question-validation.js';
 import { insertQuestion, findQuestion } from '../repositories/question.js';
 import { createProviderStore, transportFor } from '../repositories/provider.js';
 import { loadRouting } from '../repositories/routing.js';
@@ -198,6 +198,9 @@ export function createAiServices({ prisma, pool, secretStore, installId, logger 
         // `pg_advisory_xact_lock` returns `void`, which the Prisma adapter cannot deserialize; cast to text so the
         // same statement works through `$queryRawUnsafe` and through a `pg` client.
         await client.query('SELECT pg_advisory_xact_lock(hashtext($1))::text', [hash]);
+        // Same scene with new numbers is the same question: lock on the number-free hash too, so two batches racing on
+        // one scene serialise and the second meets the first's row in the duplicate check.
+        await client.query('SELECT pg_advisory_xact_lock(hashtext($1))::text', [candidateHash({ stem: question.stem, options: question.options, explanation: question.explanation })]);
         // Server-owned key fields: the version its weights were authored against (SCORING_METHODOLOGY §2.2) and the
         // identity the key validator requires equal to the question id (V-06). The model supplies neither.
         const answerKey = aiAnswerKey(competency.test, /** @type {object} */ (question.answerKey), id, scoringVersion);
@@ -226,6 +229,8 @@ export function createAiServices({ prisma, pool, secretStore, installId, logger 
           // The candidate has no `question` row yet and a refused one never gets one. `persist: false` still runs the
           // whole validation (including the duplicate read); the record is written only on a pass, after the row.
           persist: false,
+          // The provider reuses a scene and swaps the figures; for duplicate identity its numbers are ignored.
+          candidateHash: true,
         });
         if (record.result !== 'pass') return null;
         await insertQuestion(client, {

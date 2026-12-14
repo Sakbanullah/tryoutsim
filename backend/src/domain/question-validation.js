@@ -73,6 +73,20 @@ export function contentHash({ stem, options, explanation }) {
 }
 
 /**
+ * contentHash for an AI candidate, over the content the prompt asks for (stem, options, explanation) WITHOUT the
+ * numbers in the stem. The provider reuses a scene and changes only the figures ("deret bertambah dua … 2, 4, 6"
+ * with a new tag), so two candidates that differ only by number are the same question: they share this hash, and the
+ * existing duplicate check (V-08, which compares this hash to the bank's) refuses the later one. Stored questions
+ * keep the exact `contentHash`; only the candidate's duplicate identity is coarse.
+ * @param {{stem: string, options: unknown, explanation: string}} content
+ * @returns {string} hex digest
+ */
+export function candidateHash({ stem, options, explanation }) {
+  const normalised = stem.replace(/[0-9]+/g, '0').replace(/\s+/g, ' ').trim();
+  return contentHash({ stem: normalised, options, explanation });
+}
+
+/**
  * Parse and shape-check the options list: exactly five, A–E in order, non-empty,
  * unique text (V-02).
  * @param {unknown} options
@@ -104,10 +118,12 @@ function optionKeys(options) {
  * @param {string} input.contentHash the hash of the stored content being validated
  * @param {number} input.contentVersion
  * @param {{exactMatch: number, nearMatches: number}} input.duplicates bank facts for V-08/V-09
+ * @param {boolean} [input.blockNearDuplicate] treat a number-stripped stem match (the provider's reused scene) as a
+ *   blocking duplicate rather than a V-09 warning; used for AI candidates whose origin repeats scenes with new figures
  * @param {string} input.validatedAt ISO-8601 UTC
  * @returns {{contentVersion: number, contentHash: string, layers: {layer: 'T', result: string, checks: {id: string, passed: boolean, message?: string}[]}[], result: 'pass' | 'fail', warnings: string[], validatorVersion: string, validatedAt: string}}
  */
-export function runTechnicalValidation({ questionId, question, contentHash: hash, contentVersion, duplicates, validatedAt }) {
+export function runTechnicalValidation({ questionId, question, contentHash: hash, contentVersion, duplicates, blockNearDuplicate = false, validatedAt }) {
   /** @type {{id: string, passed: boolean, message?: string}[]} */
   const checks = [];
   const check = (id, passed, message) => checks.push(passed ? { id, passed } : { id, passed, message });
@@ -152,10 +168,20 @@ export function runTechnicalValidation({ questionId, question, contentHash: hash
 
   check('V-08', duplicates.exactMatch === 0, 'contentHash matches an existing non-archived question.');
 
+  // An AI candidate that repeats a scene with only the figures changed is the same question (QUESTION_GENERATION §4):
+  // the number-stripped stem match blocks it instead of only warning.
+  const sceneRepeated = blockNearDuplicate === true && duplicates.nearMatches > 0;
+  check('V-08b', !sceneRepeated, 'The same scene with new figures is already in the bank.');
+
   const difficultyOk = DIFFICULTIES.includes(question.difficultyAiInitial);
   check('V-01b', difficultyOk, 'difficultyAiInitial must be easy, medium or hard.');
 
-  if (contentHash({ stem: question.stem, options: question.options, explanation: question.explanation }) !== hash) {
+  // The hash check must use the same hash function the caller produced `hash` with: an AI candidate's duplicate
+  // identity is the number-free `candidateHash`, and comparing it to the exact hash would refuse every candidate.
+  const sameHash =
+    candidateHash({ stem: question.stem, options: question.options, explanation: question.explanation }) === hash ||
+    contentHash({ stem: question.stem, options: question.options, explanation: question.explanation }) === hash;
+  if (!sameHash) {
     checks.push({ id: 'V-00', passed: false, message: 'The supplied hash does not match the content.' });
   }
 

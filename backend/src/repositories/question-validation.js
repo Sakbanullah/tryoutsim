@@ -8,7 +8,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { nowIso } from '../db/ids.js';
-import { contentHash, runTechnicalValidation } from '../domain/question-validation.js';
+import { candidateHash, contentHash, runTechnicalValidation } from '../domain/question-validation.js';
 import { duplicateFacts } from './question-bank.js';
 import { findNode } from './competency.js';
 import { insertValidation } from './question.js';
@@ -31,10 +31,17 @@ import { insertValidation } from './question.js';
  * @param {number} input.contentVersion
  * @param {boolean} [input.persist] write the record now (default `true`). `false` is for a candidate whose row does
  *   not exist yet: call `recordValidation` with the same record once the row is written, so its foreign key holds.
+ * @param {boolean} [input.candidateHash] hash the content for duplicate identity with the stem's numbers stripped
+ *   (AI candidates repeating a scene); the stored question keeps its exact `contentHash`.
  * @returns {Promise<ReturnType<typeof runTechnicalValidation>>} the record (also written to `validation_record`)
  */
 export async function validateAndRecord(tx, input) {
-  const hash = contentHash({ stem: input.stem, options: input.options, explanation: input.explanation });
+  // The duplicate identity is number-free for an AI candidate (its provider repeats scenes with new figures) and
+  // exact for an authored question; the record still carries the stored question's exact `contentHash`, so
+  // `isPassingForCurrentHash` compares the record to the row like for like.
+  const hash = input.candidateHash === true
+    ? candidateHash({ stem: input.stem, options: input.options, explanation: input.explanation })
+    : contentHash({ stem: input.stem, options: input.options, explanation: input.explanation });
   const node = await findNode(tx, input.competencyId);
   const duplicates = await duplicateFacts(tx, { questionId: input.questionId, contentHash: hash, stem: input.stem });
   const record = {
@@ -54,11 +61,15 @@ export async function validateAndRecord(tx, input) {
       contentHash: hash,
       contentVersion: input.contentVersion,
       duplicates,
+      blockNearDuplicate: input.candidateHash === true,
       validatedAt: nowIso(),
     }),
     // The run judges content only; the row it belongs to is the caller's fact, and `recordValidation` needs it.
     questionId: input.questionId,
   };
+  if (input.candidateHash === true) {
+    record.contentHash = contentHash({ stem: input.stem, options: input.options, explanation: input.explanation });
+  }
   if (input.persist !== false) await recordValidation(tx, record);
   return record;
 }
