@@ -1,5 +1,6 @@
 import type {
   AiRouting,
+  AnalyticsSnapshot,
   BootstrapResponse,
   ConfigDeletionImpact,
   DeletionImpact,
@@ -9,6 +10,7 @@ import type {
   BulkDeleteSessionsResult,
   GenerationJob,
   Material,
+  MaterialOffer,
   Notification,
   Package,
   ProviderTestResult,
@@ -23,6 +25,7 @@ import type {
   SessionQuestion,
   SessionSummary,
   SubmateriLeaf,
+  TrendSeries,
 } from '../types/contracts'
 import type { ApiClient } from './client'
 import type { Failure, Result } from './errors'
@@ -394,18 +397,18 @@ function buildClient(): ApiClient {
       return request<null>('DELETE', `/sessions/${encodeURIComponent(id)}`)
     },
 
-    // ── analytics + recommendations (no backend route yet) ─────────────────────────────────────────────────
+    // ── analytics + recommendations ─────────────────────────────────────────────────────────────────────────
     async analytics() {
-      return { ok: false, failure: notAvailable('GET /analytics') }
+      return request<AnalyticsSnapshot>('GET', '/analytics')
     },
-    async trends() {
-      return { ok: false, failure: notAvailable('GET /analytics/trends') }
+    async trends(competencyId) {
+      return request<TrendSeries>('GET', `/analytics/trends${qs({ competencyId })}`)
     },
-    async materialsOffer() {
-      return { ok: false, failure: notAvailable('GET /recommendations/materials') }
+    async materialsOffer(competencyId) {
+      return request<MaterialOffer>('GET', `/recommendations/materials${qs({ competencyId })}`)
     },
-    async drill() {
-      return { ok: false, failure: notAvailable('POST /recommendations/drill') }
+    async drill(body) {
+      return request<{ sessionId: string; packageId: string }>('POST', '/recommendations/drill', body)
     },
 
     // ── questions ──────────────────────────────────────────────────────────────────────────────────────────

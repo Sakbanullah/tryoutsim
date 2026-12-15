@@ -37,8 +37,8 @@ const { toOutcome } = await import('../src/data/errors.ts')
 
 check(httpClient && typeof httpClient.bootstrap === 'function', 'the client is constructed at import time')
 
-// A backend route the client knows is absent.
-const missing = await httpClient.analytics()
+// A backend route the client knows is absent (POST /packages has no backend route yet).
+const missing = await httpClient.createPackage()
 check(!missing.ok, 'an unavailable route is not a success')
 if (!missing.ok) {
   check(missing.failure.status === 0, 'unavailable stays a status-0 failure')
