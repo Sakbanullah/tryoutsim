@@ -29,6 +29,7 @@ import { registerTaxonomyRoutes } from './taxonomy.js';
 import { registerGenerationRoutes } from './generation.js';
 import { registerProviderRoutes } from './providers.js';
 import { registerNotificationRoutes } from './notifications.js';
+import { registerAnalyticsRoutes } from './analytics.js';
 import { registerBootstrapRoutes } from './bootstrap.js';
 import { registerPurgeRoutes } from './purge.js';
 
@@ -55,6 +56,7 @@ export function buildRouter(deps) {
   registerSessionRoutes(router, { prisma, now, nowIso: clock });
   registerQuestionRoutes(router, { pool, isJobRunning: deps.isJobRunning });
   registerMaterialRoutes(router, { pool });
+  registerAnalyticsRoutes(router, { prisma, pool, nowIso: clock });
   registerNotificationRoutes(router, { prisma });
 
   // Optional seams: a module is wired only when its collaborator exists, so a missing provider
