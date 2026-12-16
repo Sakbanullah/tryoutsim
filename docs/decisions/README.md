@@ -15,5 +15,6 @@ Architecture Decision Records. Status board: [../architecture/ARCHITECTURE_DECIS
 | [ADR-009](ADR-009-no-auth.md) | No authentication by default | Accepted |
 | [ADR-010](ADR-010-stack-react-ts-vite-tailwind.md) | React + TS + Vite + Tailwind (candidate) | Proposed |
 | [ADR-011](ADR-011-orm-selection.md) | Prisma ORM 7 over PostgreSQL 18 (single data-access layer) | Accepted |
+| [ADR-012](ADR-012-inline-svg-assets.md) | Inline SVG question assets | Accepted |
 
 Each ADR records status, context, decision, and consequences. Supersede only by a new ADR.
