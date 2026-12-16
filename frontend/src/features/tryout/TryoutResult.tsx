@@ -305,7 +305,7 @@ function QuestionReview({
   score: ScoreResult
 }) {
   const byQuestion = score.byQuestion
-  const [pages, setPages] = useState<Record<number, PageContent>>({})
+  const [pages, setPages] = useState<Record<string, PageContent>>({})
   const [page, setPage] = useState(0)
   const [filter, setFilter] = useState<'ALL' | Test>('ALL')
   const headingRef = useRef<HTMLHeadingElement>(null)
@@ -316,15 +316,18 @@ function QuestionReview({
   const pageRows = rows.slice(current * PAGE_SIZE, current * PAGE_SIZE + PAGE_SIZE)
   const ids = pageRows.map((row) => row.questionId)
   const idsKey = ids.join(',')
+  const cacheKey = idsKey || 'empty'
+  const cached = pages[cacheKey]
+  const content = cached && cached.phase === 'ready' && ids.every((id) => cached.questions[id]) ? cached : cached?.phase === 'unavailable' ? cached : undefined
 
   useEffect(() => {
-    if (!idsKey || pages[current]) return
+    if (!idsKey || content) return
     let live = true
     void api.reviewQuestions(score.sessionId, idsKey.split(',')).then((r) => {
       if (!live) return
       setPages((prev) => ({
         ...prev,
-        [current]: r.ok
+        [cacheKey]: r.ok
           ? { phase: 'ready', questions: Object.fromEntries(r.data.questions.map((q) => [q.questionId, q])) }
           : { phase: 'unavailable' },
       }))
@@ -332,8 +335,8 @@ function QuestionReview({
     return () => {
       live = false
     }
-    // `idsKey` is the stable identity of this page's request; `pages` only gates a repeat.
-  }, [current, idsKey, score.sessionId, pages])
+    // `cacheKey` is the stable identity of this exact question set; `pages` only gates a repeat.
+  }, [cacheKey, idsKey, score.sessionId, content])
 
   /** Moves to page `n` and returns the view to the review heading, not the top of the page. */
   function goTo(n: number) {
@@ -345,8 +348,6 @@ function QuestionReview({
     setFilter(next)
     setPage(0)
   }
-
-  const content = pages[current]
 
   return (
     <Panel className="p-6">
@@ -514,6 +515,7 @@ function ReviewBlock({
 
       {q ? (
         <div className="mt-2 space-y-2">
+          <p className="font-semibold">Soal:</p>
           <p className="text-reading-lg leading-relaxed">{q.stem}</p>
           {q.assets?.stemAsset ? <QuestionAssetView asset={q.assets.stemAsset} /> : q.asset ? <QuestionAssetView asset={q.asset} /> : null}
         </div>
