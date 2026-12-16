@@ -4,7 +4,7 @@ import { api } from '../../data'
 import type { QuestionScore, ReviewQuestion, ScoreResult, Test, ThresholdVerdict } from '../../types/contracts'
 import { OutcomeView } from '../../shell/OutcomeView'
 import { useApi } from '../shared/useApi'
-import { Badge, Button, Figure, Notice, Panel, PointsBar, buttonClass } from '../../ui/ui'
+import { Badge, Button, Figure, Notice, Panel, PointsBar, buttonClass, cx } from '../../ui/ui'
 import { QuestionAssetView } from '../../ui/QuestionAssetView'
 import { tierLabel } from '../shared/badges'
 import { bandFor, withheldText } from './resultStatus'
@@ -307,11 +307,14 @@ function QuestionReview({
   const byQuestion = score.byQuestion
   const [pages, setPages] = useState<Record<number, PageContent>>({})
   const [page, setPage] = useState(0)
+  const [filter, setFilter] = useState<'ALL' | Test>('ALL')
   const headingRef = useRef<HTMLHeadingElement>(null)
 
-  const pageCount = Math.max(1, Math.ceil(byQuestion.length / PAGE_SIZE))
+  const rows = filter === 'ALL' ? byQuestion : byQuestion.filter((row) => row.test === filter)
+  const pageCount = Math.max(1, Math.ceil(rows.length / PAGE_SIZE))
   const current = Math.min(page, pageCount - 1)
-  const ids = byQuestion.slice(current * PAGE_SIZE, current * PAGE_SIZE + PAGE_SIZE).map((row) => row.questionId)
+  const pageRows = rows.slice(current * PAGE_SIZE, current * PAGE_SIZE + PAGE_SIZE)
+  const ids = pageRows.map((row) => row.questionId)
   const idsKey = ids.join(',')
 
   useEffect(() => {
@@ -338,6 +341,11 @@ function QuestionReview({
     headingRef.current?.scrollIntoView({ block: 'start' })
   }
 
+  function chooseFilter(next: 'ALL' | Test) {
+    setFilter(next)
+    setPage(0)
+  }
+
   const content = pages[current]
 
   return (
@@ -351,21 +359,43 @@ function QuestionReview({
             Penjelasan soal ditampilkan setelah sesi berakhir.
           </p>
         </div>
-        <span className="text-sm text-muted">{byQuestion.length} soal</span>
+        <span className="text-sm text-muted">{rows.length} soal</span>
+      </div>
+
+      <div className="mt-3 flex flex-wrap gap-1.5" role="group" aria-label="Kategori tinjauan jawaban">
+        {(['ALL', 'TWK', 'TIU', 'TKP'] as const).map((item) => {
+          const count = item === 'ALL' ? byQuestion.length : byQuestion.filter((row) => row.test === item).length
+          return (
+            <button
+              key={item}
+              type="button"
+              onClick={() => chooseFilter(item)}
+              aria-pressed={filter === item}
+              className={cx(
+                'min-h-8 rounded-full border px-3 text-xs font-semibold transition-colors',
+                filter === item
+                  ? 'border-primary bg-primary text-white'
+                  : 'border-border-strong bg-surface text-muted hover:bg-surface-muted',
+              )}
+            >
+              {item === 'ALL' ? 'Semua' : item} · {count}
+            </button>
+          )
+        })}
       </div>
 
       <ol className="mt-4 space-y-3">
-        {ids.map((questionId, i) => (
+        {pageRows.map((row, i) => (
           <ReviewBlock
-            key={questionId}
+            key={row.questionId}
             number={current * PAGE_SIZE + i + 1}
-            row={byQuestion[current * PAGE_SIZE + i]}
+            row={row}
             content={content}
           />
         ))}
       </ol>
 
-      {byQuestion.length > PAGE_SIZE ? (
+      {rows.length > PAGE_SIZE ? (
         <nav aria-label="Halaman tinjauan jawaban" className="mt-3 flex items-start justify-end gap-2">
           <Button
             variant="secondary"
