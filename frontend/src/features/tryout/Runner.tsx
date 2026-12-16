@@ -12,7 +12,7 @@ import { difficultyLabel, testName } from '../shared/format'
 import { IconCheck, IconChevronLeft, IconChevronRight, IconFlag } from '../../ui/icons'
 
 /**
- * Ujian berlangsung (`/tryout/sesi/:id`, `/latihan/sesi/:id`) — FRONTEND_EXAM_FLOW.
+ * Ujian berlangsung (`/tryout/sesi/:id`) — FRONTEND_EXAM_FLOW.
  *
  * Rules the code enforces:
  * - The clock is server state (FRONTEND_EXAM_FLOW §6): remaining = `durationMs − activeMs` when a duration is set,
