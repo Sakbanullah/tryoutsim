@@ -15,7 +15,6 @@ import LainnyaPage from './features/lainnya/LainnyaPage'
 import QuestionList from './features/lainnya/QuestionList'
 import QuestionDetail from './features/lainnya/QuestionDetail'
 import { ConfigCreate, ConfigDetail, ConfigList } from './features/lainnya/ConfigPages'
-import ReviewSoal from './features/lainnya/ReviewSoal'
 import { PackageDetail, PackageList } from './features/lainnya/Paket'
 import Pengaturan from './features/lainnya/Pengaturan'
 import Notifikasi from './features/lainnya/Notifikasi'
@@ -41,7 +40,6 @@ export default function App() {
         <Route path="/lainnya/ujian" element={<Layout><ConfigList /></Layout>} />
         <Route path="/lainnya/ujian/baru" element={<Layout><ConfigCreate /></Layout>} />
         <Route path="/lainnya/ujian/:id" element={<Layout><ConfigDetail /></Layout>} />
-        <Route path="/lainnya/review" element={<Layout><ReviewSoal /></Layout>} />
         <Route path="/lainnya/paket" element={<Layout><PackageList /></Layout>} />
         <Route path="/lainnya/paket/:id" element={<Layout><PackageDetail /></Layout>} />
         <Route path="/lainnya/pengaturan" element={<Layout><Pengaturan /></Layout>} />
