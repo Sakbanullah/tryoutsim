@@ -78,10 +78,6 @@ export default function LainnyaPage() {
             </div>
           </dl>
           <div className="mt-5 space-y-2.5 border-t border-border-strong/60 pt-4 text-sm">
-            <Link to="/lainnya/notifikasi" className="flex items-center justify-between gap-3 font-semibold text-primary-ink hover:underline">
-              Pusat pemberitahuan
-              <IconArrowUpRight size={16} />
-            </Link>
             <Link to="/lainnya/pengaturan" className="flex items-center justify-between gap-3 font-semibold text-primary-ink hover:underline">
               Pengaturan
               <IconArrowUpRight size={16} />

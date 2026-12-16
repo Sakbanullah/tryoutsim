@@ -15,7 +15,6 @@ import LainnyaPage from './features/lainnya/LainnyaPage'
 import QuestionList from './features/lainnya/QuestionList'
 import QuestionDetail from './features/lainnya/QuestionDetail'
 import Pengaturan from './features/lainnya/Pengaturan'
-import Notifikasi from './features/lainnya/Notifikasi'
 
 /**
  * The learner routes and every Kelola screen of FRONTEND_PAGE_SPECIFICATIONS §10–§19, plus one
@@ -36,7 +35,6 @@ export default function App() {
         <Route path="/lainnya/soal" element={<Layout><QuestionList /></Layout>} />
         <Route path="/lainnya/soal/:id" element={<Layout><QuestionDetail /></Layout>} />
         <Route path="/lainnya/pengaturan" element={<Layout><Pengaturan /></Layout>} />
-        <Route path="/lainnya/notifikasi" element={<Layout><Notifikasi /></Layout>} />
         <Route path="*" element={<Layout><NotFound /></Layout>} />
       </Routes>
       <DevPanel />
