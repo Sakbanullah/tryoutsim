@@ -7,7 +7,7 @@ import { useApi } from '../shared/useApi'
 import { Badge, Button, Figure, Notice, Panel, PointsBar, buttonClass } from '../../ui/ui'
 import { tierLabel } from '../shared/badges'
 import { bandFor, withheldText } from './resultStatus'
-import { readLastConfigId, writeLastResultPointer } from '../shared/format'
+import { writeLastResultPointer } from '../shared/format'
 import { useFlash } from '../../state/shell'
 import { PageHeader } from '../../ui/page'
 import { IconAlert, IconCheck, IconCross, IconDash, IconDot, IconRefresh, IconTable } from '../../ui/icons'
@@ -47,7 +47,7 @@ export default function TryoutResult({ mode }: { mode: 'tryout' | 'practice' }) 
 
   if (result.state.phase === 'done' && result.state.outcome.kind === 'blocked') {
     const o = result.state.outcome
-    return <BlockedResult code={o.code} changed={o.changed} retryScore={retryScore} configId={readLastConfigId() ?? ''} />
+    return <BlockedResult code={o.code} changed={o.changed} retryScore={retryScore} />
   }
 
   return (
@@ -156,16 +156,15 @@ function TotalBar({ earned, possible }: { earned: number; possible: number }) {
   return <div className="h-full rounded-full bg-ink-panel-fill" style={{ width: `${width}%` }} />
 }
 
-/** A submitted session the server could not score. Answers are safe; the reason is stated once. */export function BlockedResult({
+/** A submitted session the server could not score. Answers are safe; the reason is stated once. */
+export function BlockedResult({
   code,
   changed,
   retryScore,
-  configId,
 }: {
   code: string
   changed: Array<{ field: string; approved: unknown; current: unknown }>
   retryScore: () => Promise<void>
-  configId: string
 }) {
   const reason =
     {
@@ -195,9 +194,6 @@ function TotalBar({ earned, possible }: { earned: number; possible: number }) {
         </Panel>
       ) : null}
       <div className="flex flex-wrap items-center gap-2">
-        <Link to={`/lainnya/ujian/${configId}`} className={buttonClass('secondary')}>
-          Buka Konfigurasi ujian
-        </Link>
         <Button onClick={() => void retryScore()}>Nilai ulang sesi</Button>
       </div>
     </div>

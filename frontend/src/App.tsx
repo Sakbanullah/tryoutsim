@@ -14,7 +14,6 @@ import TryoutResult from './features/tryout/TryoutResult'
 import LainnyaPage from './features/lainnya/LainnyaPage'
 import QuestionList from './features/lainnya/QuestionList'
 import QuestionDetail from './features/lainnya/QuestionDetail'
-import { ConfigCreate, ConfigDetail, ConfigList } from './features/lainnya/ConfigPages'
 import Pengaturan from './features/lainnya/Pengaturan'
 import Notifikasi from './features/lainnya/Notifikasi'
 
@@ -36,9 +35,6 @@ export default function App() {
         <Route path="/lainnya" element={<Layout><LainnyaPage /></Layout>} />
         <Route path="/lainnya/soal" element={<Layout><QuestionList /></Layout>} />
         <Route path="/lainnya/soal/:id" element={<Layout><QuestionDetail /></Layout>} />
-        <Route path="/lainnya/ujian" element={<Layout><ConfigList /></Layout>} />
-        <Route path="/lainnya/ujian/baru" element={<Layout><ConfigCreate /></Layout>} />
-        <Route path="/lainnya/ujian/:id" element={<Layout><ConfigDetail /></Layout>} />
         <Route path="/lainnya/pengaturan" element={<Layout><Pengaturan /></Layout>} />
         <Route path="/lainnya/notifikasi" element={<Layout><Notifikasi /></Layout>} />
         <Route path="*" element={<Layout><NotFound /></Layout>} />
