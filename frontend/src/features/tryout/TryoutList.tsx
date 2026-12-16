@@ -1,17 +1,14 @@
-import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api } from '../../data'
-import type { Package, SessionSummary } from '../../types/contracts'
+import type { Package } from '../../types/contracts'
 import { OutcomeView } from '../../shell/OutcomeView'
-import { toLoad, useApi } from '../shared/useApi'
+import { useApi } from '../shared/useApi'
 import type { Load } from '../shared/useApi'
-import { actionMessage, useAction } from '../shared/useAction'
-import { ArrowLink, Badge, Button, Dialog, EmptyState, Notice, Panel } from '../../ui/ui'
+import { ArrowLink, Badge, Button, EmptyState, Notice, Panel } from '../../ui/ui'
 import { PageHeader } from '../../ui/page'
-import { IconArrowUpRight, IconInfo, IconShield, IconTrash } from '../../ui/icons'
+import { IconArrowUpRight, IconInfo, IconShield } from '../../ui/icons'
 import { readLastResultPointer } from '../shared/format'
 import { availabilityText, definitionTitle, repeatStatement, unavailableReason } from '../shared/package'
-import { SelectionBar, RowCheckbox, useSelection } from '../shared/selection'
 
 /**
  * Tryout pilih (`/tryout`) — one card per package from `GET /packages?mode=tryout`
@@ -21,7 +18,6 @@ import { SelectionBar, RowCheckbox, useSelection } from '../shared/selection'
  */
 export default function TryoutList() {
   const packages = useApi<Package[]>(() => api.packages('tryout'), [])
-  const [removed, setRemoved] = useState<string[]>([])
   // GAP-F1 is closed by `GET /sessions`; the pointer stays as the one-click shortcut to the last result.
   const last = readLastResultPointer()
 
@@ -44,8 +40,6 @@ export default function TryoutList() {
         <TryoutPackages
           state={packages.state}
           retry={packages.retry}
-          removed={removed}
-          onRemoved={setRemoved}
         />
 
         <aside className="space-y-4 xl:sticky xl:top-6">
@@ -87,25 +81,19 @@ export default function TryoutList() {
 }
 
 /**
- * The tryout packages with their selection bar. A component of its own: the selection hook must sit above the
- * `OutcomeView` render prop. A package removed by the bulk call is dropped from the list in place.
+ * The tryout packages, read-only. The learner picks a package; retirement and other management
+ * actions live in Kelola and are not offered here (AUD-96).
  */
 function TryoutPackages({
   state,
   retry,
-  removed,
-  onRemoved,
 }: {
   state: Load<Package[]>
   retry: () => void
-  removed: string[]
-  onRemoved: (ids: string[]) => void
 }) {
-  const remove = useAction()
   const rows = state.phase === 'done' && state.outcome.kind === 'ok'
-    ? state.outcome.data.filter((p) => !removed.includes(p.id))
+    ? state.outcome.data
     : []
-  const selection = useSelection(rows.map((p) => p.id))
 
   return (
     <OutcomeView state={state} retry={retry}>
@@ -118,39 +106,10 @@ function TryoutPackages({
           </EmptyState>
         ) : (
           <div className="space-y-4">
-            <Panel className="overflow-hidden">
-              <SelectionBar
-                selection={selection}
-                noun="paket"
-                eligibleCount={rows.length}
-                busy={remove.busy}
-                onDelete={async (ids) => {
-                  const done = await remove.run(() => api.bulkDeletePackages(ids))
-                  if (!done) return null
-                  onRemoved(ids)
-                  selection.clear()
-                  return { deleted: done.deletedCount, failed: ids.length - done.deletedCount }
-                }}
-              />
-              {remove.failure ? (
-                <div className="border-t border-border p-3">
-                  <Notice tone="danger">{actionMessage(remove.failure)}</Notice>
-                </div>
-              ) : null}
-            </Panel>
             <ul className="grid gap-4 md:grid-cols-2">
               {rows.map((p) => (
-                <li key={p.id} className="flex items-start gap-3">
-                  <span className="mt-5 flex h-6 w-6 shrink-0 items-center justify-center">
-                    <RowCheckbox
-                      checked={selection.has(p.id)}
-                      onChange={() => selection.toggle(p.id)}
-                      label={`Pilih paket ${p.titleId}`}
-                    />
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <PackageCard pkg={p} onDeleted={retry} />
-                  </div>
+                <li key={p.id} className="min-w-0">
+                  <PackageCard pkg={p} />
                 </li>
               ))}
             </ul>
@@ -162,39 +121,13 @@ function TryoutPackages({
 }
 
 /**
- * One package card: title, version, subtest, item count, availability and the repeat statement, plus the delete
- * action. Deleting retires the package on the server (PACKAGE_SPECIFICATION §5), so the list is re-read and the
- * card leaves it; its sessions and results stay in Riwayat.
+ * One package card: title, version, subtest, item count, availability and the repeat statement.
+ * A startable card links to its detail; every other state says why it cannot start.
  */
-function PackageCard({ pkg, onDeleted }: { pkg: Package; onDeleted: () => void }) {
+function PackageCard({ pkg }: { pkg: Package }) {
   const startable = pkg.availability.startable
   const { definition } = pkg
   const repeat = repeatStatement(pkg)
-  const [confirming, setConfirming] = useState(false)
-  // Null means "not read yet". A failed read is its own state, never an empty list: the dialog must not claim
-  // "no sessions" when it simply could not ask (AGENTS.md: no fallback that hides a failure).
-  const [sessions, setSessions] = useState<Load<SessionSummary[]> | null>(null)
-  const action = useAction()
-
-  /** Read the package's sessions for the dialog; a failure keeps its outcome so the dialog can offer a retry. */
-  const readSessions = useCallback(() => {
-    setSessions({ phase: 'loading' })
-    void api.sessions().then((res) => setSessions(toLoad(res.ok ? { ok: true, data: res.data.filter((s) => s.packageId === pkg.id) } : res)))
-  }, [pkg.id])
-
-  // The sessions are read when the dialog opens, so the warning names the real count, and read again only on retry.
-  useEffect(() => {
-    if (confirming && sessions === null) readSessions()
-  }, [confirming, sessions, readSessions])
-
-  /** Retire this package. A non-null result means it left the list. */
-  async function remove() {
-    const done = await action.run(() => api.retirePackage(pkg.id))
-    if (done) {
-      setConfirming(false)
-      onDeleted()
-    }
-  }
 
   const body = (
     <Panel
@@ -206,19 +139,7 @@ function PackageCard({ pkg, onDeleted }: { pkg: Package; onDeleted: () => void }
     >
       <div className="flex flex-wrap items-start justify-between gap-2">
         <h2 className="font-display text-xl">{pkg.titleId}</h2>
-        <div className="flex items-center gap-1">
-          <Badge tone={startable ? 'success' : 'warning'}>{availabilityText(pkg)}</Badge>
-          <Button
-            variant="quiet"
-            size="sm"
-            className="relative z-10"
-            aria-label={`Hapus paket ${pkg.titleId}`}
-            title="Hapus paket"
-            onClick={() => setConfirming(true)}
-          >
-            <IconTrash size={16} />
-          </Button>
-        </div>
+        <Badge tone={startable ? 'success' : 'warning'}>{availabilityText(pkg)}</Badge>
       </div>
       <div className="mt-2 flex flex-wrap items-center gap-1.5">
         <Badge tone="neutral">v{pkg.version}</Badge>
@@ -247,45 +168,6 @@ function PackageCard({ pkg, onDeleted }: { pkg: Package; onDeleted: () => void }
         </div>
       )}
 
-      <Dialog
-        open={confirming}
-        title="Hapus paket tryout?"
-        onClose={() => {
-          if (!action.busy) setConfirming(false)
-        }}
-        footer={
-          <>
-            <Button variant="quiet" onClick={() => setConfirming(false)} disabled={action.busy}>
-              Batal
-            </Button>
-            <Button variant="danger" onClick={() => void remove()} disabled={action.busy}>
-              {action.busy ? 'Menghapus…' : 'Hapus paket'}
-            </Button>
-          </>
-        }
-      >
-        <p>Paket ini akan dihapus dari daftar tryout. Tindakan ini tidak dapat dibatalkan.</p>
-        {sessions?.phase === 'done' && sessions.outcome.kind === 'ok' && sessions.outcome.data.length > 0 ? (
-          <Notice tone="lavender" className="mt-3">
-            Paket ini punya <span className="tabular-nums font-semibold">{sessions.outcome.data.length}</span> sesi
-            {sessions.outcome.data.some((s) => s.status === 'scored') ? ', termasuk sesi yang sudah dinilai,' : ''} yang
-            tetap tersimpan dan bisa dibuka di Riwayat.
-          </Notice>
-        ) : null}
-        {sessions?.phase === 'done' && sessions.outcome.kind !== 'ok' ? (
-          <Notice tone="warning" className="mt-3" title="Jumlah sesi tidak dapat dibaca">
-            Sesinya tetap tersimpan dan bisa dibuka di Riwayat.{' '}
-            <button type="button" className="font-semibold underline" onClick={readSessions} disabled={action.busy}>
-              Coba lagi
-            </button>
-          </Notice>
-        ) : null}
-        {action.failure ? (
-          <Notice tone="danger" className="mt-3">
-            {actionMessage(action.failure)}
-          </Notice>
-        ) : null}
-      </Dialog>
     </Panel>
   )
 
