@@ -20,6 +20,8 @@ their ground-truth content traces to
 4. **JSON contract in the template.** The template names the exact output schema and the fallback when
    `json_object` mode is unsupported (emit JSON fenced in a code block). Schema is validated by
    [AI_VALIDATION.md](./AI_VALIDATION.md) and then [QUESTION_SPECIFICATION.md](../examination/QUESTION_SPECIFICATION.md) §5.
+   Inline SVG illustration fields, when used, follow [QUESTION_SVG_ASSET_SPECIFICATION.md](../examination/QUESTION_SVG_ASSET_SPECIFICATION.md);
+   that document owns the SVG shape and V-14 security rule.
 5. **No secrets.** Templates never contain provider keys or URLs.
 
 ## 2. Template inventory
