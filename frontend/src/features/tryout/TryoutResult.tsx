@@ -10,7 +10,7 @@ import { bandFor, withheldText } from './resultStatus'
 import { readLastConfigId, writeLastResultPointer } from '../shared/format'
 import { useFlash } from '../../state/shell'
 import { PageHeader } from '../../ui/page'
-import { IconAlert, IconChart, IconCheck, IconCross, IconDash, IconDot, IconRefresh, IconTable } from '../../ui/icons'
+import { IconAlert, IconCheck, IconCross, IconDash, IconDot, IconRefresh, IconTable } from '../../ui/icons'
 
 /**
  * Hasil (`/tryout/sesi/:sessionId/hasil`) — renders `ScoreResult` verbatim.
@@ -94,10 +94,6 @@ function ResultBody({
             {score.total.answeredCount} soal dijawab dari {score.byQuestion.length} soal.
           </p>
           <div className="mt-5 flex flex-wrap gap-2">
-            <Link to="/progres" className={buttonClass('onInkSecondary', 'md')}>
-              <IconChart size={17} />
-              Lihat perkembangan
-            </Link>
             <Link to="/tryout" className={buttonClass('onInkQuiet', 'md')}>
               <IconRefresh size={16} />
               Coba lagi

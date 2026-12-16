@@ -11,8 +11,6 @@ import TryoutDetail from './features/tryout/TryoutDetail'
 import Runner from './features/tryout/Runner'
 import SubmitConfirm from './features/tryout/SubmitConfirm'
 import TryoutResult from './features/tryout/TryoutResult'
-import ProgresPage from './features/progres/ProgresPage'
-import CompetencyDetail from './features/progres/CompetencyDetail'
 import LainnyaPage from './features/lainnya/LainnyaPage'
 import QuestionList from './features/lainnya/QuestionList'
 import QuestionDetail from './features/lainnya/QuestionDetail'
@@ -40,8 +38,6 @@ export default function App() {
         <Route path="/tryout/sesi/:sessionId" element={<Layout hideDock><Runner mode="tryout" /></Layout>} />
         <Route path="/tryout/sesi/:sessionId/konfirmasi" element={<Layout hideDock><SubmitConfirm /></Layout>} />
         <Route path="/tryout/sesi/:sessionId/hasil" element={<Layout><TryoutResult mode="tryout" /></Layout>} />
-        <Route path="/progres" element={<Layout><ProgresPage /></Layout>} />
-        <Route path="/progres/kompetensi/:id" element={<Layout><CompetencyDetail /></Layout>} />
         <Route path="/lainnya" element={<Layout><LainnyaPage /></Layout>} />
         <Route path="/lainnya/soal" element={<Layout><QuestionList /></Layout>} />
         <Route path="/lainnya/soal/:id" element={<Layout><QuestionDetail /></Layout>} />

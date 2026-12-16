@@ -1,8 +1,8 @@
 import { NavLink } from 'react-router-dom'
-import { IconChart, IconExam, IconHome, IconMenu } from '../ui/icons'
+import { IconExam, IconHome, IconMenu } from '../ui/icons'
 
 /**
- * Main dock for the tryout-only scope (AUD-96): Beranda, Tryout, Progres and Lainnya.
+ * Main dock for the tryout-only scope (AUD-96): Beranda, Tryout and Lainnya.
  *
  * Desktop-first: a centered floating bar with icon + label per item, active item tinted. Phones get
  * the same items stacked icon-over-label, pinned to the bottom edge with a safe-area inset.
@@ -12,7 +12,6 @@ import { IconChart, IconExam, IconHome, IconMenu } from '../ui/icons'
 const ITEMS = [
   { to: '/', label: 'Beranda', icon: IconHome, match: (p: string) => p === '/' },
   { to: '/tryout', label: 'Tryout', icon: IconExam, match: (p: string) => p.startsWith('/tryout') },
-  { to: '/progres', label: 'Progres', icon: IconChart, match: (p: string) => p.startsWith('/progres') },
   { to: '/lainnya', label: 'Lainnya', icon: IconMenu, match: (p: string) => p.startsWith('/lainnya') },
 ]
 

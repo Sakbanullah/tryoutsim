@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react'
-import { Link } from 'react-router-dom'
 import { api } from '../data'
 import type { BootstrapResponse } from '../types/contracts'
 import { useApi } from '../features/shared/useApi'
@@ -143,9 +142,6 @@ function DevDialog({ onClose }: { onClose: () => void }) {
                 className="mt-1 block min-h-10 w-full rounded-[10px] border border-border-strong bg-surface px-3 text-md tabular-nums focus:border-primary focus:shadow-control-focus focus:outline-none"
               />
             </label>
-            <Link to="/progres" onClick={onClose} className={buttonClass('secondary', 'sm')}>
-              Lihat state pemuatan di Progres
-            </Link>
           </div>
         )}
 

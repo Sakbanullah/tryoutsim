@@ -1,14 +1,13 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api } from '../../data'
-import type { AnalyticsSnapshot, BootstrapResponse, ScoreResult } from '../../types/contracts'
+import type { BootstrapResponse, ScoreResult } from '../../types/contracts'
 import { OutcomeView } from '../../shell/OutcomeView'
-import { useApi, type Load } from '../shared/useApi'
-import { ActionLink, ArrowLink, Badge, EmptyState, Figure, MetricBar, Mascot, Panel, Steps, buttonClass } from '../../ui/ui'
-import { MetricText } from '../shared/badges'
+import { useApi } from '../shared/useApi'
+import { ActionLink, ArrowLink, Badge, Figure, Mascot, Panel, Steps, buttonClass } from '../../ui/ui'
 import { PageHeader } from '../../ui/page'
-import { IconArrowUpRight, IconChart, IconExam, IconSpark, IconTarget } from '../../ui/icons'
-import { formatDate, markSeen, readLastResultPointer, readSeen, testName, uidOf } from '../shared/format'
+import { IconArrowUpRight, IconExam, IconSpark } from '../../ui/icons'
+import { formatDate, markSeen, readLastResultPointer, readSeen, uidOf } from '../shared/format'
 
 /**
  * Beranda (`/`) — what to do next, and where a returning learner stands (PAGE_SPECIFICATIONS §1).
@@ -19,7 +18,6 @@ import { formatDate, markSeen, readLastResultPointer, readSeen, testName, uidOf 
  */
 export default function BerandaPage() {
   const shell = useApi<BootstrapResponse>(() => api.bootstrap(), [])
-  const analytics = useApi<AnalyticsSnapshot>(() => api.analytics(), [])
   const [last, setLast] = useState<ScoreResult | null>(null)
   const pointer = readLastResultPointer()
   const seen = readSeen()
@@ -39,8 +37,6 @@ export default function BerandaPage() {
       live = false
     }
   }, [pointer?.sessionId])
-
-  const snapshot = okData(analytics.state)
 
   return (
     <div className="animate-rise space-y-6">
@@ -63,14 +59,9 @@ export default function BerandaPage() {
           <ActionRow bankActive={shell.state.phase === 'done' && shell.state.outcome.kind === 'ok' ? shell.state.outcome.data.questionBankSummary.active : null} />
         </div>
         <div className="flex flex-col gap-5">
-          {snapshot ? <NextStep snapshot={snapshot} /> : <NextStepLoading />}
           {last ? <LastSession last={last} /> : <NoSessions />}
         </div>
       </div>
-
-      {shell.state.phase === 'done' && shell.state.outcome.kind === 'ok' ? (
-        <Standing snapshot={snapshot} analytics={analytics.state} />
-      ) : null}
 
       {!seen && last === null ? (
         <Panel className="p-6 lg:p-7">
@@ -96,11 +87,6 @@ export default function BerandaPage() {
       ) : null}
     </div>
   )
-}
-
-/** The analytics snapshot, or null while loading / on failure — the screen renders the gaps as empty states. */
-function okData(state: Load<AnalyticsSnapshot>): AnalyticsSnapshot | null {
-  return state.phase === 'done' && state.outcome.kind === 'ok' ? state.outcome.data : null
 }
 
 /**
@@ -211,73 +197,6 @@ function ActionTile({
   )
 }
 
-/**
- * The per-test rail: accuracy for TWK/TIU, point attainment for TKP, exactly as the analytics
- * returned them. A non-reportable sample says so instead of drawing a 0%.
- */
-function Standing({
-  snapshot,
-  analytics,
-}: {
-  snapshot: AnalyticsSnapshot | null
-  analytics: Load<AnalyticsSnapshot>
-}) {
-  const tests = ['TWK', 'TIU', 'TKP'] as const
-  return (
-    <Panel className="p-6 lg:p-7">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h2 className="text-xl">Perkembangan</h2>
-          <p className="mt-0.5 text-base text-muted">
-            Akurasi TWK dan TIU, pencapaian poin TKP. Angka mengikuti data yang sudah dinilai.
-          </p>
-        </div>
-        <ArrowLink to="/progres">Buka Progres</ArrowLink>
-      </div>
-
-      {snapshot ? (
-        <ul className="mt-5 grid gap-4 md:grid-cols-3">
-          {tests.map((t) => {
-            const m = snapshot.perTest[t]
-            return (
-              <li key={t} className="rounded-[16px] border border-border bg-surface-muted/60 p-4">
-                <div className="flex items-baseline justify-between gap-2">
-                  <span className="font-display text-md font-semibold">{t}</span>
-                  <Badge tone="neutral">{m.metric === 'attainment' ? 'Poin' : 'Akurasi'}</Badge>
-                </div>
-                <p className="mt-0.5 text-sm text-muted">{testName(t)}</p>
-                <div className="mt-3">
-                  <MetricText metric={m} />
-                </div>
-                <div className="mt-2">
-                  <MetricBar metric={m} />
-                </div>
-                <p className="mt-2 text-sm text-muted">
-                  {m.sessionCount} sesi · {m.answeredCount} soal terjawab
-                </p>
-              </li>
-            )
-          })}
-        </ul>
-      ) : analytics.phase === 'loading' ? (
-        <div className="mt-5 grid gap-4 md:grid-cols-3">
-          {tests.map((t) => (
-            <div key={t} className="h-[132px] animate-pulse rounded-[16px] bg-surface-muted" />
-          ))}
-        </div>
-      ) : (
-        <EmptyState
-          title="Angka belum ada"
-          className="mt-5"
-          action={<ActionLink to="/tryout">Kerjakan tryout pertama</ActionLink>}
-        >
-          Perkembangan muncul setelah satu sesi dinilai. Belum ada yang hilang.
-        </EmptyState>
-      )}
-    </Panel>
-  )
-}
-
 /** Last scored session — the only history the frontend may reopen (GAP-F1). */
 function LastSession({ last }: { last: ScoreResult }) {
   const when = uidOf(last.sessionId)
@@ -306,64 +225,6 @@ function NoSessions() {
         Belum ada sesi yang dikerjakan. Setelah tryout pertama selesai, hasilnya bisa dibuka
         dari sini.
       </p>
-    </Panel>
-  )
-}
-
-/** The next useful action. No ranking and no threshold verdict is computed here (BR-X2). */
-function NextStep({ snapshot }: { snapshot: AnalyticsSnapshot }) {
-  const weakestMeasured = Object.entries(snapshot.perCompetency).find(
-    ([, m]) => m.state === 'reportable' && m.percent !== null && m.percent < 75,
-  )
-
-  return (
-    <Panel tone="sunny" className="flex flex-1 flex-col p-5">
-      <p className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-[0.06em] text-sunny-ink">
-        <IconTarget size={14} />
-        Langkah berikutnya
-      </p>
-      {weakestMeasured ? (
-        <>
-          <p className="mt-2 font-display text-lg font-semibold leading-snug text-sunny-ink">
-            Latih lagi bidang yang persentasenya masih di bawah 75%.
-          </p>
-          <div className="mt-auto pt-4">
-            <Link
-              to={`/progres/kompetensi/${weakestMeasured[0]}`}
-              className="inline-flex items-center gap-1.5 text-base font-semibold text-sunny-ink underline underline-offset-4"
-            >
-              Buka rincian bidangnya
-              <IconChart size={16} />
-            </Link>
-          </div>
-        </>
-      ) : (
-        <>
-          <p className="mt-2 font-display text-lg font-semibold leading-snug text-sunny-ink">
-            Angka yang ada belum cukup untuk menyebut satu bidang. Tambah satu sesi lagi.
-          </p>
-          <div className="mt-auto pt-4">
-            <Link
-              to="/tryout"
-              className="inline-flex items-center gap-1.5 text-base font-semibold text-sunny-ink underline underline-offset-4"
-            >
-              Kerjakan tryout lagi
-              <IconExam size={16} />
-            </Link>
-          </div>
-        </>
-      )}
-    </Panel>
-  )
-}
-
-/** While the snapshot loads, the next-step card holds its space instead of shifting the page. */
-function NextStepLoading() {
-  return (
-    <Panel tone="sunny" className="min-h-[180px] animate-pulse p-5">
-      <p className="text-xs font-semibold uppercase tracking-[0.06em] text-sunny-ink">Langkah berikutnya</p>
-      <div className="mt-3 h-4 w-3/4 rounded-full bg-[#00000014]" />
-      <div className="mt-2 h-4 w-1/2 rounded-full bg-[#00000014]" />
     </Panel>
   )
 }
