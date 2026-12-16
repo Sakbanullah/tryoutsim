@@ -1,8 +1,8 @@
 # Proposal — Aset Figural dengan SVG Inline
 
-Status: **PROPOSAL — menunggu keputusan Product Owner** · Disusun 2026-12-14.
-Dokumen ini **belum mengubah** dokumen kanonik mana pun. Bila disetujui, aturannya dipindahkan ke
-dokumen kanonik yang disebut di §6, dan entri audit di §8 diterapkan ke [AUDIT.md](../AUDIT.md).
+Status: **APPROVED — 2026-12-16; canonical rules moved to [QUESTION_SVG_ASSET_SPECIFICATION.md](../examination/QUESTION_SVG_ASSET_SPECIFICATION.md)** · Disusun 2026-12-14.
+Dokumen ini adalah catatan keputusan historis. Aturan kanoniknya berada di dokumen yang disebut di atas;
+entri auditnya adalah AUD-107 di [AUDIT.md](../AUDIT.md).
 
 Konteks yang mendasari proposal ini:
 
@@ -161,26 +161,19 @@ Aturan yang diusulkan:
 
 ---
 
-## 7. Open Product Owner decisions
+## 7. Product Owner decisions — answered 2026-12-16
 
-- **D-1 — Storage.** Apakah aset disimpan inline (`asset.markup` di `assetJson` + snapshot + hash
-  diperluas) atau tetap memakai rujukan file? Rekomendasi: inline. Tanpa keputusan ini, proposal tidak
-  dapat diterapkan.
-- **D-2 — Kewajiban aset.** Apakah setiap soal `TIU.FIGURAL.*` wajib membawa `asset`, atau soal figural
-  tekstual (mis. deret huruf) tetap sah?
-- **D-3 — AI-generated SVG di MVP.** Apakah provider boleh menghasilkan SVG pada MVP, atau hanya
-  authoring manual (dengan AI hanya diminta soal tekstual) sampai kualitas gambarnya dinilai?
-- **D-4 — 33 soal figural lama.** Apakah 33 soal figural tekstual yang sudah ada di bank saat proposal ini
-  disusun (angka dari sesi kerja, bukan dari seed repo) diretrofit dengan aset, atau dibiarkan apa adanya?
-  Rekomendasi: dibiarkan — mereka sah dan tidak dirugikan; retrofitting adalah pekerjaan konten, bukan
-  migrasi teknis.
-- **D-5 — Batas ukuran.** 16 KiB per markup: disetujui, atau nilai lain?
-- **D-6 — Cakupan hash.** Setuju bahwa rumus hash diperluas hanya untuk baris beraset (baris lama tidak
-  dihitung ulang), dengan konsekuensi menambah aset = versi konten baru?
+- **D-1 — Storage.** **Approved: inline SVG** (`asset.markup` in `assetJson` + snapshot + hash extended).
+- **D-2 — Kewajiban aset.** **Approved: tidak wajib.** Soal figural tekstual tetap sah.
+- **D-3 — AI-generated SVG di MVP.** **Approved: AI boleh menghasilkan SVG**, tetapi UI generasi AI tetap tersembunyi sampai keputusan terpisah.
+- **D-4 — 33 soal figural lama.** **Approved: tidak diretrofit.** Data lama dibiarkan apa adanya.
+- **D-5 — Batas ukuran.** **Approved: 16 KiB** per markup.
+- **D-6 — Cakupan hash.** **Approved:** rumus hash diperluas hanya untuk baris beraset; baris lama tidak dihitung ulang. Menambah/mengubah aset = versi konten baru.
+- **Tambahan PO:** SVG didukung pada **stem soal dan opsi jawaban**; frontend wajib memakai **DOMPurify**.
 
 ---
 
-## 8. Entri AUDIT.md — draf (belum diterapkan)
+## 8. Entri AUDIT.md — diterapkan sebagai AUD-107
 
 Format mengikuti register [AUDIT.md](../AUDIT.md) (kolom: id · severity · category · documents · finding ·
 decision/status · status).
