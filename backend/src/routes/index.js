@@ -12,7 +12,8 @@ import { nowIso } from '../db/ids.js';
 import { loadConfig } from '../config.js';
 import { connect } from '../db/client.js';
 import { candidateHash, contentHash } from '../domain/question-validation.js';
-import { insertQuestion, findQuestion } from '../repositories/question.js';
+import { assetBundleFrom } from '../domain/svg-asset.js';
+import { insertQuestion, findQuestion, serializeAssets } from '../repositories/question.js';
 import { createProviderStore, transportFor } from '../repositories/provider.js';
 import { loadRouting } from '../repositories/routing.js';
 import { createGenerationService } from '../repositories/generation-job.js';
@@ -185,9 +186,16 @@ export function createAiServices({ prisma, pool, secretStore, installId, logger 
           throw new TypeError(`insertDraft received no competencyId (got ${typeof competencyId}).`);
         }
         const id = `q-${randomUUID()}`;
-        const hash = contentHash({
-          stem: question.stem, options: question.options, explanation: question.explanation,
+        const assets = assetBundleFrom({
+          stemAsset: question.assets?.stemAsset ?? question.stemAsset ?? question.stem?.asset,
+          optionAssets: question.assets?.optionAssets ?? question.optionAssets,
+          options: question.options,
         });
+        const hashArgs = {
+          stem: question.stem, options: question.options, explanation: question.explanation,
+          stemAsset: assets?.stemAsset, optionAssets: assets?.optionAssets,
+        };
+        const hash = contentHash(hashArgs);
         // The model returns the question content only: `test` is the competency's (the prompt's `test` slot) and the
         // key carries the scoring version its weights were authored against (SCORING_METHODOLOGY §2.2), which the
         // client never supplies. Reading them here keeps the question scorable.
@@ -202,7 +210,7 @@ export function createAiServices({ prisma, pool, secretStore, installId, logger 
         await client.query('SELECT pg_advisory_xact_lock(hashtext($1))::text', [hash]);
         // Same scene with new numbers is the same question: lock on the number-free hash too, so two batches racing on
         // one scene serialise and the second meets the first's row in the duplicate check.
-        await client.query('SELECT pg_advisory_xact_lock(hashtext($1))::text', [candidateHash({ stem: question.stem, options: question.options, explanation: question.explanation })]);
+        await client.query('SELECT pg_advisory_xact_lock(hashtext($1))::text', [candidateHash(hashArgs)]);
         // Server-owned key fields: the version its weights were authored against (SCORING_METHODOLOGY §2.2) and the
         // identity the key validator requires equal to the question id (V-06). The model supplies neither.
         const answerKey = aiAnswerKey(competency.test, /** @type {object} */ (question.answerKey), id, scoringVersion);
@@ -225,6 +233,7 @@ export function createAiServices({ prisma, pool, secretStore, installId, logger 
           options: question.options,
           answerKey,
           explanation: question.explanation,
+          assets,
           difficultyAiInitial: question.difficultyAiInitial ?? 'medium',
           provenance,
           contentVersion: 1,
@@ -244,6 +253,7 @@ export function createAiServices({ prisma, pool, secretStore, installId, logger 
           optionsJson: question.options,
           answerKey,
           explanation: question.explanation,
+          assetJson: serializeAssets(assets),
           difficultyAiInitial: question.difficultyAiInitial ?? 'medium',
           lifecycle: 'active',
           provenanceJson: JSON.stringify(provenance),

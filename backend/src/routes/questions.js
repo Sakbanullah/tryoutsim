@@ -12,14 +12,15 @@ import { conflict, notFound, validationError } from '../errors.js';
 import { asObject, boundedText, FieldErrors } from '../http/validation.js';
 import { isActivatable, isEligible, isLegalTransition } from '../domain/question-lifecycle.js';
 import { contentHash } from '../domain/question-validation.js';
+import { assetBundleFrom, validateSvgAsset } from '../domain/svg-asset.js';
 import { LOCAL_USER, duplicateClusters, listQuestions, parseListFilters } from '../repositories/question-bank.js';
 import { validateAndRecord } from '../repositories/question-validation.js';
 import { createPurgeService } from '../repositories/purge.js';
 import { parseBody } from '../domain/validate.js';
 import {
   appendContentVersion, assertId, findQuestion, findReport, insertQuestion,
-  insertReport, insertReview, latestValidation, openReports, openSessionHoldsKey, requireQuestion,
-  resolveReport, sessionsUsing, toQuestion, updateState, versionHistory,
+  insertReport, insertReview, latestValidation, openReports, openSessionHoldsKey, parseAssetJson,
+  requireQuestion, resolveReport, sessionsUsing, serializeAssets, toQuestion, updateState, versionHistory,
 } from '../repositories/question.js';
 import { findNode } from '../repositories/competency.js';
 
@@ -28,7 +29,7 @@ const SEVERITIES = Object.freeze(['critical', 'non_critical']);
 const CATEGORIES = Object.freeze(['wrong_key', 'ambiguous', 'typo', 'explanation_unclear', 'other']);
 const RESOLUTIONS = Object.freeze(['repaired', 'withdrawn', 'rejected']);
 /** The content fields an edit may carry (API_SPECIFICATION §7.1a). */
-const EDITABLE_CONTENT = Object.freeze(['stem', 'stimulus', 'options', 'explanation', 'answerKey']);
+const EDITABLE_CONTENT = Object.freeze(['stem', 'stimulus', 'options', 'explanation', 'answerKey', 'assets']);
 
 /**
  * Run `work(client)` inside one transaction.
@@ -51,6 +52,42 @@ async function inTransaction(pool, work) {
 }
 
 /**
+ * Validate optional inline SVG fields on a create/edit body. Structural V-14 is repeated in the
+ * shared validation run; this edge check names the offending wire path in the 400.
+ * @param {{assets?: unknown, options?: unknown}} input
+ * @param {import('../http/validation.js').FieldErrors} errors
+ */
+function validateAssetInput(input, errors) {
+  const assets = input.assets;
+  if (assets !== undefined && (assets === null || typeof assets !== 'object' || Array.isArray(assets))) {
+    errors.add('assets', 'assets must be an object.', 'type');
+    return;
+  }
+  const bundle = /** @type {{stemAsset?: unknown, optionAssets?: unknown} | undefined} */ (assets);
+  if (bundle?.stemAsset !== undefined) {
+    const result = validateSvgAsset(bundle.stemAsset);
+    if (!result.ok) errors.add('assets.stemAsset', `Invalid SVG asset: ${result.reason}.`, 'V-14');
+  }
+  if (bundle?.optionAssets !== undefined) {
+    if (!Array.isArray(bundle.optionAssets)) errors.add('assets.optionAssets', 'optionAssets must be an array.', 'type');
+    else bundle.optionAssets.forEach((asset, index) => {
+      if (asset === null || asset === undefined) return;
+      const result = validateSvgAsset(asset);
+      if (!result.ok) errors.add(`assets.optionAssets[${index}]`, `Invalid SVG asset: ${result.reason}.`, 'V-14');
+    });
+  }
+  if (Array.isArray(input.options)) {
+    input.options.forEach((option, index) => {
+      if (option === null || typeof option !== 'object') return;
+      const asset = /** @type {{asset?: unknown}} */ (option).asset;
+      if (asset === undefined || asset === null) return;
+      const result = validateSvgAsset(asset);
+      if (!result.ok) errors.add(`options[${index}].asset`, `Invalid SVG asset: ${result.reason}.`, 'V-14');
+    });
+  }
+}
+
+/**
  * Parse and validate a manual-create body (§6 `POST /questions`, FR-Q6).
  * @param {unknown} body
  * @returns {{test: string, competencyId: string, stimulus: string | null, stem: string,
@@ -61,7 +98,7 @@ export function parseCreateBody(body) {
   const input = asObject(body);
   const errors = new FieldErrors();
   const allowed = ['test', 'competencyId', 'stimulus', 'stem', 'options', 'answerKey',
-    'explanation', 'difficultyAiInitial'];
+    'explanation', 'difficultyAiInitial', 'assets'];
   for (const key of Object.keys(input)) {
     if (!allowed.includes(key)) errors.add(key, `${key} is not accepted.`, 'unknown_field');
   }
@@ -80,8 +117,14 @@ export function parseCreateBody(body) {
   if (!Array.isArray(input.options) || input.options.length < 4 || input.options.length > 5) {
     errors.add('options', 'options must hold 4 or 5 entries.', 'length');
   }
+  validateAssetInput(input, errors);
   errors.throwIfAny();
   const options = /** @type {{key: string, text: string}[]} */ (input.options);
+  const assets = assetBundleFrom({
+    stemAsset: /** @type {{stemAsset?: unknown} | undefined} */ (input.assets)?.stemAsset,
+    optionAssets: /** @type {{optionAssets?: unknown[]} | undefined} */ (input.assets)?.optionAssets,
+    options,
+  });
   return {
     test: /** @type {string} */ (input.test),
     competencyId: /** @type {string} */ (input.competencyId),
@@ -91,6 +134,7 @@ export function parseCreateBody(body) {
     answerKey: /** @type {object} */ (input.answerKey),
     explanation: /** @type {string} */ (explanation),
     difficultyAiInitial: /** @type {string} */ (input.difficultyAiInitial),
+    assets,
   };
 }
 
@@ -181,7 +225,14 @@ export function registerQuestionRoutes(router, { pool, isJobRunning = () => fals
     // Server-owned key fields: the version its weights were authored against, and the identity the key validator
     // requires to equal the question id (V-06). The client supplies neither.
     const answerKey = { ...input.answerKey, questionId: id, scoringVersion };
-    const hash = contentHash({ stem: input.stem, options: input.options, explanation: input.explanation });
+    const hashArgs = {
+      stem: input.stem,
+      options: input.options,
+      explanation: input.explanation,
+      stemAsset: input.assets?.stemAsset,
+      optionAssets: input.assets?.optionAssets,
+    };
+    const hash = contentHash(hashArgs);
 
     await inTransaction(pool, async (tx) => {
       const node = await findNode(tx, input.competencyId);
@@ -200,6 +251,7 @@ export function registerQuestionRoutes(router, { pool, isJobRunning = () => fals
         optionsJson: input.options,
         answerKey,
         explanation: input.explanation,
+        assetJson: serializeAssets(input.assets),
         difficultyAiInitial: input.difficultyAiInitial,
         lifecycle: 'active',
         provenanceJson: JSON.stringify(provenance),
@@ -213,7 +265,7 @@ export function registerQuestionRoutes(router, { pool, isJobRunning = () => fals
       const record = await validateAndRecord(tx, {
         questionId: id, test: input.test, competencyId: input.competencyId, stem: input.stem,
         stimulus: input.stimulus, options: input.options, answerKey, explanation: input.explanation,
-        difficultyAiInitial: input.difficultyAiInitial, provenance, contentVersion: 1,
+        assets: input.assets, difficultyAiInitial: input.difficultyAiInitial, provenance, contentVersion: 1,
       });
       // V-08 is part of the run; the other failed checks reject the creation by the same rule.
       if (record.result !== 'pass') {
@@ -246,6 +298,7 @@ export function registerQuestionRoutes(router, { pool, isJobRunning = () => fals
     if (Object.keys(input).every((key) => key === 'expectedVersion')) {
       errors.add('content', 'At least one content field is required.', 'required');
     }
+    validateAssetInput(input, errors);
     errors.throwIfAny();
 
     const id = assertId(params.id);
@@ -263,19 +316,25 @@ export function registerQuestionRoutes(router, { pool, isJobRunning = () => fals
         throw conflict('question', 'illegal_transition', 'An archived question cannot be edited.');
       }
 
+      const assetsFromInput = assetBundleFrom({
+        stemAsset: /** @type {{stemAsset?: unknown} | undefined} */ (input.assets)?.stemAsset,
+        optionAssets: /** @type {{optionAssets?: unknown[]} | undefined} */ (input.assets)?.optionAssets,
+        options: input.options,
+      });
       const next = {
         stem: typeof input.stem === 'string' ? input.stem : row.stem,
         stimulus: typeof input.stimulus === 'string' ? input.stimulus : row.stimulus,
         options: input.options ?? JSON.parse(row.optionsJson),
         explanation: typeof input.explanation === 'string' ? input.explanation : row.explanation,
         answerKey: input.answerKey ?? JSON.parse(row.answerKeyJson),
+        assets: assetsFromInput ?? parseAssetJson(row.assetJson),
       };
       const hash = contentHash(next);
       const nextVersion = row.contentVersion + 1;
       const record = await validateAndRecord(tx, {
         questionId: id, test: row.test, competencyId: row.competencyId, stem: next.stem, stimulus: next.stimulus,
         options: next.options, answerKey: next.answerKey, explanation: next.explanation,
-        difficultyAiInitial: row.difficultyAiInitial, provenance: JSON.parse(row.provenanceJson),
+        assets: next.assets, difficultyAiInitial: row.difficultyAiInitial, provenance: JSON.parse(row.provenanceJson),
         contentVersion: nextVersion,
       });
       const passed = record.result === 'pass';
@@ -291,6 +350,7 @@ export function registerQuestionRoutes(router, { pool, isJobRunning = () => fals
         optionsJson: JSON.stringify(next.options),
         answerKeyJson: JSON.stringify(next.answerKey),
         explanation: next.explanation,
+        assetJson: serializeAssets(next.assets),
         // A passing edit stays usable; a failing one leaves the pool (QUESTION_SPECIFICATION §6.4).
         lifecycle: passed ? 'active' : 'quarantined',
         provenanceJson: row.provenanceJson,

@@ -13,6 +13,7 @@ import { parseMaterialBody } from '../src/routes/materials.js';
 import { isActivatable, isEligible } from '../src/domain/question-lifecycle.js';
 import { validateMaterial, failedChecks } from '../src/domain/material-lifecycle.js';
 import { validateAnswerKey } from '../src/domain/scoring-key.js';
+import { assetBundleFrom } from '../src/domain/svg-asset.js';
 
 /** Assert a parser threw `VALIDATION_FAILED` naming `path`. */
 const rejects = (fn, path) => {
@@ -52,6 +53,29 @@ test('question create: server-owned fields cannot be supplied', () => {
   for (const field of ['lifecycle', 'dynamicEligible', 'contentHash', 'provenance']) {
     rejects(() => parseCreateBody({ ...VALID_QUESTION, [field]: 'x' }), field);
   }
+});
+
+test('question create: valid stem and option SVG assets are accepted; unsafe markup is refused', () => {
+  const markup = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10"/></svg>';
+  const asset = { kind: 'svg', markup, alt: 'A square' };
+  const parsed = parseCreateBody({
+    ...VALID_QUESTION,
+    assets: { stemAsset: asset },
+    options: VALID_QUESTION.options.map((option, index) => index === 0 ? { ...option, asset } : option),
+  });
+  assert.deepEqual(parsed.assets.stemAsset, asset);
+  assert.deepEqual(parsed.assets.optionAssets[0], asset);
+
+  rejects(() => parseCreateBody({
+    ...VALID_QUESTION,
+    assets: { stemAsset: { ...asset, markup: markup.replace('<rect', '<script/> <rect') } },
+  }), 'assets.stemAsset');
+});
+
+test('asset bundle: option assets are taken from options when no explicit bundle is sent', () => {
+  const asset = { kind: 'svg', markup: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"><circle r="1"/></svg>', alt: 'A dot' };
+  const bundle = assetBundleFrom({ options: [{ key: 'A', text: 'A', asset }, { key: 'B', text: 'B' }] });
+  assert.deepEqual(bundle, { optionAssets: [asset, null] });
 });
 
 test('question create: all failures come back in one response', () => {

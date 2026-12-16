@@ -36,6 +36,27 @@ const FORBIDDEN_SUBSTRINGS = [
 ];
 
 /**
+ * Build the canonical asset bundle from a stem asset and option-level assets.
+ * Option assets are stored in the bundle, not duplicated into the wire option text objects.
+ *
+ * @param {{stemAsset?: unknown, optionAssets?: unknown[], options?: unknown}} input
+ * @returns {{stemAsset?: object, optionAssets?: (object|null)[]} | undefined}
+ */
+export function assetBundleFrom({ stemAsset, optionAssets, options }) {
+  const bundle = {};
+  if (stemAsset !== undefined && stemAsset !== null) bundle.stemAsset = stemAsset;
+  let resolvedOptionAssets = optionAssets;
+  if (resolvedOptionAssets === undefined && Array.isArray(options)) {
+    resolvedOptionAssets = options.map((option) =>
+      option !== null && typeof option === 'object' ? /** @type {{asset?: unknown}} */ (option).asset ?? null : null);
+  }
+  if (Array.isArray(resolvedOptionAssets) && resolvedOptionAssets.some((asset) => asset !== undefined && asset !== null)) {
+    bundle.optionAssets = resolvedOptionAssets.map((asset) => asset ?? null);
+  }
+  return Object.keys(bundle).length === 0 ? undefined : bundle;
+}
+
+/**
  * Validate one inline SVG asset.
  *
  * @param {{kind?: unknown, markup?: unknown, alt?: unknown} | null | undefined} asset

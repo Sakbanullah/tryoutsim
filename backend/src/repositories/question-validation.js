@@ -26,6 +26,7 @@ import { insertValidation } from './question.js';
  * @param {unknown} input.options
  * @param {unknown} input.answerKey
  * @param {string} input.explanation
+ * @param {{stemAsset?: object, optionAssets?: (object|null)[]}} [input.assets]
  * @param {string} input.difficultyAiInitial
  * @param {{kind: string}} input.provenance
  * @param {number} input.contentVersion
@@ -39,9 +40,16 @@ export async function validateAndRecord(tx, input) {
   // The duplicate identity is number-free for an AI candidate (its provider repeats scenes with new figures) and
   // exact for an authored question; the record still carries the stored question's exact `contentHash`, so
   // `isPassingForCurrentHash` compares the record to the row like for like.
+  const hashArgs = {
+    stem: input.stem,
+    options: input.options,
+    explanation: input.explanation,
+    stemAsset: input.assets?.stemAsset,
+    optionAssets: input.assets?.optionAssets,
+  };
   const hash = input.candidateHash === true
-    ? candidateHash({ stem: input.stem, options: input.options, explanation: input.explanation })
-    : contentHash({ stem: input.stem, options: input.options, explanation: input.explanation });
+    ? candidateHash(hashArgs)
+    : contentHash(hashArgs);
   const node = await findNode(tx, input.competencyId);
   const duplicates = await duplicateFacts(tx, { questionId: input.questionId, contentHash: hash, stem: input.stem });
   const record = {
@@ -55,6 +63,8 @@ export async function validateAndRecord(tx, input) {
         options: input.options,
         answerKey: input.answerKey,
         explanation: input.explanation,
+        stemAsset: input.assets?.stemAsset,
+        optionAssets: input.assets?.optionAssets,
         provenance: input.provenance,
         difficultyAiInitial: input.difficultyAiInitial,
       },
@@ -68,7 +78,7 @@ export async function validateAndRecord(tx, input) {
     questionId: input.questionId,
   };
   if (input.candidateHash === true) {
-    record.contentHash = contentHash({ stem: input.stem, options: input.options, explanation: input.explanation });
+    record.contentHash = contentHash(hashArgs);
   }
   if (input.persist !== false) await recordValidation(tx, record);
   return record;
