@@ -167,6 +167,14 @@ Implementation constraint for this scope: `AGENTS.md` non-negotiables still hold
 
 ---
 
+## SVG illustration contract decision (2026-12-16)
+
+| ID | Sev | Category | Docs affected | Description | Resolution | Status |
+|---|---|---|---|---|---|---|
+| AUD-107 | high | Product decision | `QUESTION_SPECIFICATION.md`, `PROMPT_SPECIFICATION.md`, `API_SPECIFICATION.md`, `DATABASE_SCHEMA.md`, `FRONTEND_DATA_CONTRACTS.md`, `MVP_SCOPE.md`, `FIGURAL_SVG_ASSET_PROPOSAL.md` | The Product Owner approved the inline-SVG illustration contract and all recommendations D-1…D-6: store SVG inline; SVG is not mandatory for every figural question; AI may generate SVG although the AI generation UI stays hidden; no retrofitting of old figural questions; 16 KiB markup limit; asset-aware hash only for questions that have an asset. The PO also decided that both question stems and answer options may carry SVG illustrations, and that frontend rendering will use DOMPurify. | Record the decision here first. Canonical contract documents must be updated in reviewed, separate commits before source implementation. No code, migration, prompt version, or UI behaviour changes are authorised by this entry alone. | approved — documentation pending |
+
+---
+
 ## Open findings
 
 | ID | Sev | Category | Docs affected | Description | Owner | Status |
