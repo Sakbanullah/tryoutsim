@@ -104,6 +104,7 @@ function RunnerBody({ detail, mode }: { detail: SessionDetail; mode: 'tryout' | 
   const navigate = useNavigate()
   const { reportAutosave, setFlash } = useShell()
   const [index, setIndex] = useState(0)
+  const [mapPage, setMapPage] = useState(0)
   const [answers, setAnswers] = useState<Record<string, string | null>>(() => readSheet(detail.sessionId))
   const [flags, setFlags] = useState<Set<string>>(new Set())
   const [unsaved, setUnsaved] = useState<Set<string>>(new Set())
@@ -133,6 +134,16 @@ function RunnerBody({ detail, mode }: { detail: SessionDetail; mode: 'tryout' | 
   const questions = detail.questions
   const current = questions[index]
   const answeredCount = questions.filter((q) => answers[q.questionId]).length
+  const MAP_PAGE_SIZE = 24
+  const mapPageCount = Math.max(1, Math.ceil(questions.length / MAP_PAGE_SIZE))
+  const activeMapPage = Math.min(mapPage, mapPageCount - 1)
+  const mapStart = activeMapPage * MAP_PAGE_SIZE
+  const visibleQuestions = questions.slice(mapStart, mapStart + MAP_PAGE_SIZE)
+
+  useEffect(() => {
+    const nextPage = Math.floor(index / MAP_PAGE_SIZE)
+    setMapPage((page) => (page === nextPage ? page : nextPage))
+  }, [index])
 
   // A failed save keeps its id here so submit can refuse; the shell's retry re-sends those saves.
   const failed = useRef(new Map<string, string | null>())
@@ -410,7 +421,8 @@ function RunnerBody({ detail, mode }: { detail: SessionDetail; mode: 'tryout' | 
             </div>
 
             <ol className="mt-4 grid grid-cols-6 gap-2">
-              {questions.map((q, i) => {
+              {visibleQuestions.map((q, visibleIndex) => {
+                const i = mapStart + visibleIndex
                 const done = Boolean(answers[q.questionId])
                 const isMarked = flags.has(q.questionId)
                 return (
@@ -440,6 +452,36 @@ function RunnerBody({ detail, mode }: { detail: SessionDetail; mode: 'tryout' | 
                 )
               })}
             </ol>
+
+            {mapPageCount > 1 ? (
+              <div className="mt-3 grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 border-t border-border pt-3">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => setMapPage((page) => Math.max(0, page - 1))}
+                  disabled={activeMapPage === 0}
+                  aria-label="Halaman daftar soal sebelumnya"
+                  className="w-full justify-center px-2"
+                >
+                  <IconChevronLeft size={16} />
+                  <span className="hidden sm:inline">Sebelumnya</span>
+                </Button>
+                <span className="whitespace-nowrap text-sm tabular-nums text-muted">
+                  {activeMapPage + 1} / {mapPageCount}
+                </span>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => setMapPage((page) => Math.min(mapPageCount - 1, page + 1))}
+                  disabled={activeMapPage === mapPageCount - 1}
+                  aria-label="Halaman daftar soal berikutnya"
+                  className="w-full justify-center px-2"
+                >
+                  <span className="hidden sm:inline">Berikutnya</span>
+                  <IconChevronRight size={16} />
+                </Button>
+              </div>
+            ) : null}
 
             <ul className="mt-4 space-y-1.5 border-t border-border pt-3 text-sm text-muted">
               <li className="flex items-center gap-2">
