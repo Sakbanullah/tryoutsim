@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { api } from '../../data'
-import type { QuestionScore, ReviewQuestion, ScoreResult, SessionDetail, Test, ThresholdVerdict } from '../../types/contracts'
+import type { QuestionScore, ReviewQuestion, ScoreResult, Test, ThresholdVerdict } from '../../types/contracts'
 import { OutcomeView } from '../../shell/OutcomeView'
 import { useApi } from '../shared/useApi'
 import { Badge, Button, Figure, Notice, Panel, PointsBar, buttonClass } from '../../ui/ui'
@@ -24,8 +24,6 @@ export default function TryoutResult({ mode }: { mode: 'tryout' | 'practice' }) 
   const { sessionId = '' } = useParams()
   const result = useApi<ScoreResult>(() => api.sessionResult(sessionId), [sessionId])
   const flash = useFlash()
-  /** Only learnt from a refused E78 page — used solely to decide whether a Latihan link is valid. */
-  const [session, setSession] = useState<SessionDetail | null>(null)
   const saved = useRef(false)
 
   /** Used only from the blocked state: after approving the config, score the frozen session. */
@@ -40,17 +38,10 @@ export default function TryoutResult({ mode }: { mode: 'tryout' | 'practice' }) 
     }
   }
 
-  /** Called once after a page's E78 request is refused; the roster is read only to validate a Latihan link. */
-  function onRefused() {
-    void api.session(sessionId).then((r) => {
-      if (r.ok) setSession(r.data)
-    })
-  }
-
   useEffect(() => {
     if (result.state.phase === 'done' && result.state.outcome.kind === 'ok' && !saved.current) {
       saved.current = true
-      writeLastResultPointer({ sessionId, mode, at: new Date().toISOString() })
+      writeLastResultPointer({ sessionId, mode: 'tryout', at: new Date().toISOString() })
     }
   }, [result.state, sessionId, mode])
 
@@ -61,27 +52,21 @@ export default function TryoutResult({ mode }: { mode: 'tryout' | 'practice' }) 
 
   return (
     <OutcomeView state={result.state} retry={result.retry}>
-      {(score) => <ResultBody score={score} mode={mode} session={session} onRefused={onRefused} />}
+      {(score) => <ResultBody score={score} />}
     </OutcomeView>
   )
 }
 
 function ResultBody({
   score,
-  mode,
-  session,
-  onRefused,
 }: {
   score: ScoreResult
-  mode: 'tryout' | 'practice'
-  session: SessionDetail | null
-  onRefused: () => void
 }) {
   const tests: Test[] = ['TWK', 'TIU', 'TKP']
   return (
     <div className="animate-rise space-y-6">
       <PageHeader
-        eyebrow={mode === 'tryout' ? 'Hasil tryout' : 'Ringkasan latihan'}
+        eyebrow="Hasil tryout"
         title="Hasil sesi"
         lead="Angka di bawah ini disalin apa adanya dari hasil penilaian sesi."
         actions={
@@ -113,7 +98,7 @@ function ResultBody({
               <IconChart size={17} />
               Lihat perkembangan
             </Link>
-            <Link to={mode === 'tryout' ? '/tryout' : '/latihan'} className={buttonClass('onInkQuiet', 'md')}>
+            <Link to="/tryout" className={buttonClass('onInkQuiet', 'md')}>
               <IconRefresh size={16} />
               Coba lagi
             </Link>
@@ -161,7 +146,7 @@ function ResultBody({
         </div>
       </div>
 
-      <QuestionReview score={score} mode={mode} session={session} onRefused={onRefused} />
+      <QuestionReview score={score} />
     </div>
   )
 }
@@ -323,19 +308,11 @@ type PageContent =
  */
 function QuestionReview({
   score,
-  mode,
-  session,
-  onRefused,
 }: {
   score: ScoreResult
-  mode: 'tryout' | 'practice'
-  session: SessionDetail | null
-  onRefused: () => void
 }) {
   const byQuestion = score.byQuestion
   const [pages, setPages] = useState<Record<number, PageContent>>({})
-  /** Ids from the latest E78 refusal, if it named them — never assumed to be the same roster. */
-  const refusedRoster = useRef<string[] | null>(null)
   const [page, setPage] = useState(0)
   const headingRef = useRef<HTMLHeadingElement>(null)
 
@@ -355,18 +332,12 @@ function QuestionReview({
           ? { phase: 'ready', questions: Object.fromEntries(r.data.questions.map((q) => [q.questionId, q])) }
           : { phase: 'unavailable' },
       }))
-      if (!r.ok) {
-        // The roster is learnt only when the server refused the ids (E78-T3); ids are never derived.
-        refusedRoster.current =
-          r.failure.status === 400 && r.failure.code === 'VALIDATION_FAILED' ? idsKey.split(',') : null
-        onRefused()
-      }
     })
     return () => {
       live = false
     }
     // `idsKey` is the stable identity of this page's request; `pages` only gates a repeat.
-  }, [current, idsKey, score.sessionId, pages, onRefused])
+  }, [current, idsKey, score.sessionId, pages])
 
   /** Moves to page `n` and returns the view to the review heading, not the top of the page. */
   function goTo(n: number) {
@@ -375,8 +346,6 @@ function QuestionReview({
   }
 
   const content = pages[current]
-  // A refusal is what makes a Latihan link resolvable: the parent reads the roster, which re-renders this block.
-  const linkFor = (competencyId: string) => session ? latihanTarget(session, refusedRoster.current, competencyId) : null
 
   return (
     <Panel className="p-6">
@@ -386,9 +355,7 @@ function QuestionReview({
             Tinjau jawaban
           </h2>
           <p className="mt-0.5 text-base text-muted">
-            {mode === 'tryout'
-              ? 'Penjelasan soal ditampilkan setelah sesi berakhir.'
-              : 'Penjelasan ditampilkan untuk latihan bila tersedia.'}
+            Penjelasan soal ditampilkan setelah sesi berakhir.
           </p>
         </div>
         <span className="text-sm text-muted">{byQuestion.length} soal</span>
@@ -401,7 +368,6 @@ function QuestionReview({
             number={current * PAGE_SIZE + i + 1}
             row={byQuestion[current * PAGE_SIZE + i]}
             content={content}
-            latihanLink={linkFor(byQuestion[current * PAGE_SIZE + i].competencyId)}
           />
         ))}
       </ol>
@@ -498,13 +464,10 @@ function ReviewBlock({
   row,
   number,
   content,
-  latihanLink,
 }: {
   row: QuestionScore
   number: number
   content: PageContent | undefined
-  /** A resolved Latihan search URL, or `null` — the notice renders no link when it is `null` (T-02). */
-  latihanLink: string | null
 }) {
   const q = content?.phase === 'ready' ? content.questions[row.questionId] : undefined
   const options = q?.options ?? []
@@ -578,14 +541,6 @@ function ReviewBlock({
       ) : content?.phase === 'ready' || content?.phase === 'unavailable' ? (
         <div className="mt-3 border-t border-border pt-3 text-muted">
           <p>Pembahasan untuk soal ini belum tersedia.</p>
-          {latihanLink ? (
-            <Link
-              to={latihanLink}
-              className="mt-1 inline-flex items-center gap-1 font-medium text-primary-ink underline-offset-4 hover:underline"
-            >
-              Latihan soal sejenis
-            </Link>
-          ) : null}
         </div>
       ) : null}
     </li>
@@ -659,16 +614,3 @@ function TkpOptionsTable({ q, selected }: { q: ReviewQuestion; selected: string 
   )
 }
 
-/**
- * The Latihan screen for one competency — **only** when the relation resolves without guessing: the
- * ids came from a refused E78 page (so they are the server's roster), the server's roster contains
- * every one of them, and that roster carries this competency. Otherwise `null` and the notice renders
- * no link (FRONTEND_RESULTS_ANALYTICS §2.2.3.1, T-02).
- */
-function latihanTarget(session: SessionDetail | null, refusedRoster: string[] | null, competencyId: string): string | null {
-  if (!refusedRoster || !session) return null
-  const ids = new Set(session.questions.map((q) => q.questionId))
-  if (!refusedRoster.every((id) => ids.has(id))) return null
-  if (!session.questions.some((q) => q.competencyId === competencyId)) return null
-  return `/latihan?kompetensi=${encodeURIComponent(competencyId)}`
-}

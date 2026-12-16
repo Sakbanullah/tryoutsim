@@ -40,7 +40,7 @@ export default function Runner({ mode }: { mode: 'tryout' | 'practice' }) {
         detail.status !== 'open' ? (
           <Notice tone="info" title="Sesi ini sudah ditutup">
             Jawaban tidak bisa diubah lagi.{' '}
-            <Link className="font-semibold underline" to={resultPath(mode, sessionId)}>
+            <Link className="font-semibold underline" to={resultPath('tryout', sessionId)}>
               Lihat hasil
             </Link>
           </Notice>
@@ -69,8 +69,7 @@ function SessionClock({ detail, wake }: { detail: SessionDetail; wake: Wake | nu
   return <>{clockDisplay(detail, wake, now).text}</>
 }
 
-export const resultPath = (mode: 'tryout' | 'practice', sessionId: string) =>
-  mode === 'tryout' ? `/tryout/sesi/${sessionId}/hasil` : `/latihan/sesi/${sessionId}/hasil`
+export const resultPath = (_mode: 'tryout' | 'practice', sessionId: string) => `/tryout/sesi/${sessionId}/hasil`
 
 export const confirmPath = (sessionId: string) => `/tryout/sesi/${sessionId}/konfirmasi`
 
@@ -121,7 +120,7 @@ function RunnerBody({ detail, mode }: { detail: SessionDetail; mode: 'tryout' | 
     // Rule 4 (AUD-103): the server submitted the session when the time ran out. The screen shows the result it
     // returned; there is no submit button left to press. Answers still unsaved are lost to the deadline, by rule.
     if (res.data.expired && res.data.result !== null) {
-      navigate(resultPath(mode, detail.sessionId))
+      navigate(resultPath('tryout', detail.sessionId))
       return
     }
     setWake({ activeMs: res.data.activeMs, runningSince: res.data.runningSince, at: Date.now() })
@@ -215,8 +214,7 @@ function RunnerBody({ detail, mode }: { detail: SessionDetail; mode: 'tryout' | 
       setFlash({ kind: 'error', text: 'Belum tersimpan. Coba lagi sebelum mengirim.' })
       return
     }
-    // Tryout asks for confirmation first; practice goes straight to its summary, which submits itself.
-    navigate(mode === 'tryout' ? confirmPath(detail.sessionId) : resultPath('practice', detail.sessionId))
+    navigate(confirmPath(detail.sessionId))
   }
 
   // Keyboard: → next, ← previous, A–E/1–5 select, M toggles mark.
@@ -272,7 +270,7 @@ function RunnerBody({ detail, mode }: { detail: SessionDetail; mode: 'tryout' | 
       <div className="sticky top-0 z-20 -mx-4 mb-5 border-b border-border bg-canvas/95 px-4 py-2.5 backdrop-blur md:-mx-8 md:px-8">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex min-w-0 items-center gap-2.5">
-            <span className="font-display text-md font-semibold">{mode === 'tryout' ? 'Tryout' : 'Latihan'}</span>
+            <span className="font-display text-md font-semibold">Tryout</span>
             <span aria-hidden className="h-4 w-px bg-border-strong" />
             <Badge tone="accent">{current.test}</Badge>
             <span className="tabular-nums text-base text-muted">
@@ -308,7 +306,7 @@ function RunnerBody({ detail, mode }: { detail: SessionDetail; mode: 'tryout' | 
             <button
               type="button"
               className="font-semibold underline"
-              onClick={() => navigate(mode === 'tryout' ? '/tryout' : '/latihan')}
+              onClick={() => navigate('/tryout')}
             >
               Ya, keluar
             </button>

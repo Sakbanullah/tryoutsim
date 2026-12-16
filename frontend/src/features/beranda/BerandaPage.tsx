@@ -7,14 +7,7 @@ import { useApi, type Load } from '../shared/useApi'
 import { ActionLink, ArrowLink, Badge, EmptyState, Figure, MetricBar, Mascot, Panel, Steps, buttonClass } from '../../ui/ui'
 import { MetricText } from '../shared/badges'
 import { PageHeader } from '../../ui/page'
-import {
-  IconArrowUpRight,
-  IconChart,
-  IconDrill,
-  IconExam,
-  IconSpark,
-  IconTarget,
-} from '../../ui/icons'
+import { IconArrowUpRight, IconChart, IconExam, IconSpark, IconTarget } from '../../ui/icons'
 import { formatDate, markSeen, readLastResultPointer, readSeen, testName, uidOf } from '../shared/format'
 
 /**
@@ -53,8 +46,8 @@ export default function BerandaPage() {
     <div className="animate-rise space-y-6">
       <PageHeader
         eyebrow="Beranda"
-        title="Latihan SKD, satu langkah tiap hari"
-        lead="Mulai dari satu tryout, lihat hasilnya, lalu latih bagian yang masih perlu diperkuat."
+        title="Tryout SKD, satu langkah tiap hari"
+        lead="Pilih tryout, kerjakan sesinya, lalu lihat hasil dan pembahasannya."
         actions={
           <ActionLink to="/tryout" size="lg">
             Mulai tryout
@@ -171,21 +164,15 @@ function ConfigChip({ label, value }: { label: string; value: string }) {
   )
 }
 
-/** The two everyday entries, same weight, so neither reads as decoration. */
+/** The primary learner entry: a full tryout, with active stock shown when known. */
 function ActionRow({ bankActive }: { bankActive: number | null }) {
   return (
-    <div className="grid gap-4 sm:grid-cols-2">
+    <div className="grid gap-4">
       <ActionTile
         to="/tryout"
         icon={<IconExam size={22} />}
         title="Tryout penuh"
         body="Kerjakan satu sesi lengkap dan lihat hasil per bidang."
-      />
-      <ActionTile
-        to="/latihan"
-        icon={<IconDrill size={22} />}
-        title="Latihan singkat"
-        body="Beberapa soal untuk menjaga kebiasaan belajar harian."
         foot={bankActive !== null ? `${bankActive} soal aktif` : undefined}
       />
     </div>
@@ -316,7 +303,7 @@ function NoSessions() {
     <Panel className="p-5">
       <h2 className="text-lg">Sesi terakhir</h2>
       <p className="mt-2 text-base leading-relaxed text-muted">
-        Belum ada sesi yang dikerjakan. Setelah tryout atau latihan pertama selesai, hasilnya bisa dibuka
+        Belum ada sesi yang dikerjakan. Setelah tryout pertama selesai, hasilnya bisa dibuka
         dari sini.
       </p>
     </Panel>

@@ -1,18 +1,17 @@
 import { NavLink } from 'react-router-dom'
-import { IconChart, IconDrill, IconExam, IconHome, IconMenu } from '../ui/icons'
+import { IconChart, IconExam, IconHome, IconMenu } from '../ui/icons'
 
 /**
- * Five-item bottom dock (FRONTEND_INFORMATION_ARCHITECTURE §2, DESIGN_SYSTEM §7).
+ * Main dock for the tryout-only scope (AUD-96): Beranda, Tryout, Progres and Lainnya.
  *
  * Desktop-first: a centered floating bar with icon + label per item, active item tinted. Phones get
- * the same five items stacked icon-over-label, pinned to the bottom edge with a safe-area inset.
+ * the same items stacked icon-over-label, pinned to the bottom edge with a safe-area inset.
  * Never an icon-only dock, never a sidebar (U-F9).
  */
 
 const ITEMS = [
   { to: '/', label: 'Beranda', icon: IconHome, match: (p: string) => p === '/' },
   { to: '/tryout', label: 'Tryout', icon: IconExam, match: (p: string) => p.startsWith('/tryout') },
-  { to: '/latihan', label: 'Latihan', icon: IconDrill, match: (p: string) => p.startsWith('/latihan') },
   { to: '/progres', label: 'Progres', icon: IconChart, match: (p: string) => p.startsWith('/progres') },
   { to: '/lainnya', label: 'Lainnya', icon: IconMenu, match: (p: string) => p.startsWith('/lainnya') },
 ]
