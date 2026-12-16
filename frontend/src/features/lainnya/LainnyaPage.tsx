@@ -16,13 +16,6 @@ const ITEMS = [
     meta: 'Soal & tinjauan',
   },
   {
-    to: '/lainnya/materi',
-    title: 'Materi',
-    body: 'Bahan bacaan dengan sumber, disetujui per versi.',
-    icon: IconBook,
-    meta: 'Bacaan & sumber',
-  },
-  {
     to: '/lainnya/review',
     title: 'Review soal',
     body: 'Batch yang menunggu sampel dan soal yang dilaporkan.',
