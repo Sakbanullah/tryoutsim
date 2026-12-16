@@ -81,6 +81,19 @@ const reader = (frozen, latest) => () => ({
   latest,
 });
 
+test('block: frozen stem and option SVG assets are returned from the snapshot', () => {
+  const stemAsset = { kind: 'svg', markup: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"></svg>', alt: 'stem' };
+  const optionAsset = { kind: 'svg', markup: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2 2"></svg>', alt: 'option' };
+  const frozen = {
+    ...snapshotEntry(2),
+    assets: { stemAsset, optionAssets: [optionAsset, null] },
+  };
+  const [block] = buildReviewResponse('s1', ['q1'], reader(frozen, null)).questions;
+  assert.deepEqual(block.assets.stemAsset, stemAsset);
+  assert.deepEqual(block.options[0].asset, optionAsset);
+  assert.equal(block.options[1].asset, undefined);
+});
+
 test('BUG-011: equal frozen and latest versions expose the same number (explanation may render)', () => {
   const latest = { contentVersion: 2, explanation: 'e', answerKeyJson: '{"optionScores":{}}', lifecycle: 'live' };
   const [block] = buildReviewResponse('s1', ['q1'], reader(snapshotEntry(2), latest)).questions;

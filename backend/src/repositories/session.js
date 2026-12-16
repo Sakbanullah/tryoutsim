@@ -19,6 +19,7 @@ import { activeNow, assessWrite, isExpired, pause, resume } from '../domain/sess
 import { assertOpen, assertSubmittable } from '../domain/session-state.js';
 import { assertSubmitted as assertReviewable, buildReviewResponse, parseReviewIds } from './session-questions.js';
 import { addStoredVerdict, loadScoreResult, writeScoreResult } from './score-result.js';
+import { parseAssetJson } from './question.js';
 
 /** Hard ceiling on a roster's size, so a malformed definition cannot ask for an unbounded selection. */
 const MAX_ROSTER = 500;
@@ -52,8 +53,8 @@ async function eligibleQuestions(prisma, definition) {
   const competencies = definition.competencyIds ?? null;
   return prisma.$queryRaw`
     SELECT q."id" AS "questionId", q."test", q."competencyId", q."optionsJson", q."answerKeyJson",
-           q."contentVersion" AS "version", q."contentHash", q."stem", q."difficultyAiInitial",
-           q."provenanceJson"
+           q."contentVersion" AS "version", q."contentHash", q."stem", q."assetJson",
+           q."difficultyAiInitial", q."provenanceJson"
     FROM "question" q
     WHERE q."lifecycle" = 'active' AND q."dynamicEligible" = 1
       AND q."test" = ANY(${tests}::text[])
@@ -138,6 +139,7 @@ function buildSnapshot({ roster, config, basisRefs, thresholdsRow, approvalRows,
   const questions = roster.map((q) => {
     const key = parseJson(q.answerKeyJson);
     const options = parseOptions(q.optionsJson);
+    const assets = parseAssetJson(q.assetJson);
     return {
       questionId: q.questionId,
       questionVersion: q.version,
@@ -148,6 +150,7 @@ function buildSnapshot({ roster, config, basisRefs, thresholdsRow, approvalRows,
       options,
       // The runner renders what was frozen with the session, never the live bank (§7).
       stem: q.stem,
+      ...(assets === undefined ? {} : { assets }),
       difficulty: q.difficultyAiInitial,
       provenanceKind: parseJson(q.provenanceJson)?.kind ?? null,
       maxScore: key?.maxScore ?? null,
@@ -463,8 +466,13 @@ export async function loadRunner(prisma, sessionId, nowMs, nowIso = new Date(now
         questionId: q.questionId,
         test: q.test,
         competencyId: q.competencyId,
-        options: q.options ?? [],
+        options: (q.options ?? []).map((option, index) => ({
+          ...option,
+          ...(q.assets?.optionAssets?.[index] ? { asset: q.assets.optionAssets[index] } : {}),
+        })),
         stem: q.stem,
+        ...(q.assets?.stemAsset ? { assets: { stemAsset: q.assets.stemAsset } } : {}),
+        assets: q.assets,
         difficulty: q.difficulty,
         provenanceKind: q.provenanceKind,
         selected: saved?.selectedOption ?? null,

@@ -89,8 +89,12 @@ export function buildReviewBlock({ questionId, frozen, frozenKey, scored, latest
   return {
     questionId,
     test: frozen.test,
+    ...(frozen.assets === undefined ? {} : { assets: frozen.assets }),
     ...(frozen.asset === undefined ? {} : { asset: frozen.asset }),
-    options: frozen.options,
+    options: (frozen.options ?? []).map((option, index) => ({
+      ...option,
+      ...(frozen.assets?.optionAssets?.[index] ? { asset: frozen.assets.optionAssets[index] } : {}),
+    })),
     keyedOption: keyedOption(frozenKey, frozen.test, maxScore),
     optionScores: frozenKey.optionScores,
     earned: scored.earned,
