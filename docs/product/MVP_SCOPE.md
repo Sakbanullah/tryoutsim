@@ -35,7 +35,7 @@ contracts over PostgreSQL 18 ([API_SPECIFICATION.md](../backend/API_SPECIFICATIO
 |---|---|---|
 | Multi-device sync of a live database | Single local user (O-6); cross-device **restore** exists instead | never for MVP — the PostgreSQL choice ([ADR-002](../decisions/ADR-002-sqlite.md)) makes this *possible* later, but it is not in scope |
 | Shareable results / PDF export | single user | user requests |
-| Image generation for figural items | cost + scope; placeholder assets first | post-MVP |
+| Image generation for figural items | cost + scope; inline SVG is text and is covered by [QUESTION_SVG_ASSET_SPECIFICATION.md](../examination/QUESTION_SVG_ASSET_SPECIFICATION.md) | inline SVG is in scope by AUD-107; external image generation remains post-MVP; AI generation UI stays hidden until separately reopened |
 | Spaced-repetition beyond due-date plan | complexity | validated need |
 | Login / accounts / roles / PIN | no-auth default (ADR-009) | a documented threat justifies it |
 | Automated frontend tests | manual verification (ADR-007) | user reopens |
