@@ -8,6 +8,16 @@ This roadmap is a dependency chain, not a date plan. It records the gate the mas
 
 ---
 
+## Inline SVG asset documentation — approved 2026-12-16, implementation gated
+
+- [x] PO decision D-1…D-6 and additions recorded (AUD-107).
+- [x] Canonical contract written (`QUESTION_SVG_ASSET_SPECIFICATION.md`) and ADR-012 accepted.
+- [ ] **STOP: implementation requires a new explicit approval.** Do not change source, schema,
+      migration, prompt version, tests, or UI until that approval is given. AI generation UI remains
+      hidden under AUD-96.
+
+---
+
 ## Gate 0 — Planning (approved 2026-11-08)
 
 - [x] Discovery, discovery report
