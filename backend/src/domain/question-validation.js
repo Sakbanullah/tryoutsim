@@ -12,9 +12,10 @@
 
 import { createHash } from 'node:crypto';
 import { OPTION_KEYS, validateAnswerKey } from './scoring-key.js';
+import { validateQuestionAssets } from './svg-asset.js';
 
 /** Version of the rules in this file; stored on every record it produces. */
-export const VALIDATOR_VERSION = 'question/2';
+export const VALIDATOR_VERSION = 'question/3';
 
 /**
  * Documented checks this module does not run, with the reason. They are omitted from
@@ -62,28 +63,35 @@ export function prohibitedClaims(text) {
 }
 
 /**
- * contentHash — sha256 over stem + options + explanation (QUESTION_SPECIFICATION §1). The key is
- * excluded; `optionJustifications` therefore never affects it (§1.2 "Versioning").
+ * contentHash — sha256 over stem + options + explanation. For an asset-bearing question the
+ * canonical stem/option assets are appended (AUD-107). Asset-less questions keep the historical
+ * hash formula, so no old row is rewritten. The key is always excluded.
  *
- * @param {{stem: string, options: unknown, explanation: string}} content
+ * @param {{stem: string, options: unknown, explanation: string,
+ *   stemAsset?: unknown, optionAssets?: unknown[]}} content
  * @returns {string} hex digest
  */
-export function contentHash({ stem, options, explanation }) {
-  return createHash('sha256').update(JSON.stringify([stem, options, explanation])).digest('hex');
+export function contentHash({ stem, options, explanation, stemAsset, optionAssets }) {
+  const hasAsset = (stemAsset !== undefined && stemAsset !== null) ||
+    Array.isArray(optionAssets) && optionAssets.some((asset) => asset !== undefined && asset !== null);
+  if (!hasAsset) {
+    return createHash('sha256').update(JSON.stringify([stem, options, explanation])).digest('hex');
+  }
+  return createHash('sha256')
+    .update(JSON.stringify([stem, options, explanation, stemAsset ?? null, optionAssets ?? []]))
+    .digest('hex');
 }
 
 /**
- * contentHash for an AI candidate, over the content the prompt asks for (stem, options, explanation) WITHOUT the
- * numbers in the stem. The provider reuses a scene and changes only the figures ("deret bertambah dua … 2, 4, 6"
- * with a new tag), so two candidates that differ only by number are the same question: they share this hash, and the
- * existing duplicate check (V-08, which compares this hash to the bank's) refuses the later one. Stored questions
- * keep the exact `contentHash`; only the candidate's duplicate identity is coarse.
- * @param {{stem: string, options: unknown, explanation: string}} content
+ * contentHash for an AI candidate, over the content the prompt asks for (stem, options, explanation)
+ * WITHOUT the numbers in the stem and with the same asset extension as `contentHash`.
+ * @param {{stem: string, options: unknown, explanation: string,
+ *   stemAsset?: unknown, optionAssets?: unknown[]}} content
  * @returns {string} hex digest
  */
-export function candidateHash({ stem, options, explanation }) {
+export function candidateHash({ stem, options, explanation, stemAsset, optionAssets }) {
   const normalised = stem.replace(/[0-9]+/g, '0').replace(/\s+/g, ' ').trim();
-  return contentHash({ stem: normalised, options, explanation });
+  return contentHash({ stem: normalised, options, explanation, stemAsset, optionAssets });
 }
 
 /**
@@ -160,8 +168,18 @@ export function runTechnicalValidation({ questionId, question, contentHash: hash
     ...prohibitedClaims(question.stem),
     ...prohibitedClaims(question.explanation),
     ...(typeof question.stimulus === 'string' ? prohibitedClaims(question.stimulus) : []),
+    ...(question.stemAsset?.markup ? prohibitedClaims(question.stemAsset.markup) : []),
+    ...(Array.isArray(question.optionAssets)
+      ? question.optionAssets.flatMap((asset) => asset?.markup ? prohibitedClaims(asset.markup) : [])
+      : []),
   ];
   check('V-12', claims.length === 0, claims.length === 0 ? undefined : 'The content makes an official claim.');
+
+  const assetCheck = validateQuestionAssets({
+    stemAsset: question.stemAsset,
+    optionAssets: question.optionAssets,
+  });
+  check('V-14', assetCheck.ok, assetCheck.ok ? undefined : `Invalid SVG asset: ${assetCheck.reason}.`);
 
   check('V-13', keyResult.ok && keyV13(question.test, keyResult.ok ? keyResult.key : null),
     'Option justifications do not match the key.');
@@ -178,9 +196,16 @@ export function runTechnicalValidation({ questionId, question, contentHash: hash
 
   // The hash check must use the same hash function the caller produced `hash` with: an AI candidate's duplicate
   // identity is the number-free `candidateHash`, and comparing it to the exact hash would refuse every candidate.
+  const hashArgs = {
+    stem: question.stem,
+    options: question.options,
+    explanation: question.explanation,
+    stemAsset: question.stemAsset,
+    optionAssets: question.optionAssets,
+  };
   const sameHash =
-    candidateHash({ stem: question.stem, options: question.options, explanation: question.explanation }) === hash ||
-    contentHash({ stem: question.stem, options: question.options, explanation: question.explanation }) === hash;
+    candidateHash(hashArgs) === hash ||
+    contentHash(hashArgs) === hash;
   if (!sameHash) {
     checks.push({ id: 'V-00', passed: false, message: 'The supplied hash does not match the content.' });
   }
