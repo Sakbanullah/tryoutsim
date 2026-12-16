@@ -119,7 +119,14 @@ async function main() {
     }));
   }
 
-  const router = buildRouter({ pool, prisma, providerStore: ai.providerStore, generation: ai.generation });
+  const router = buildRouter({
+    pool,
+    prisma,
+    providerStore: ai.providerStore,
+    generation: ai.generation,
+    purge: true,
+    isJobRunning: ai.isJobRunning,
+  });
   const server = createHttpServer({ router });
   await new Promise((resolve, reject) => {
     server.once('error', reject);
