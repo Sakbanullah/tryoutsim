@@ -13,9 +13,26 @@ import { translateDbError } from '../db/errors.js';
 /** Columns the detail and list views read; `answerKeyJson` is the owner-only field. */
 const QUESTION_COLUMNS = `
   id, test, "competencyId", stimulus, stem, "optionsJson", "answerKeyJson", explanation,
-  "difficultyAiInitial", "empiricalDifficultyJson", lifecycle, "dynamicEligible",
+  "assetJson", "difficultyAiInitial", "empiricalDifficultyJson", lifecycle, "dynamicEligible",
   "answerKeyValidatedAt", "quarantinedReason", "provenanceJson", "contentHash",
   "taxonomyVersion", "contentVersion"`;
+
+/** Parse the nullable canonical asset bundle column; old rows have no assets. */
+export function parseAssetJson(value) {
+  if (value === null || value === undefined) return undefined;
+  const parsed = typeof value === 'object' ? value : JSON.parse(value);
+  if (parsed === null || typeof parsed !== 'object') return undefined;
+  const assets = {};
+  if (parsed.stemAsset !== undefined && parsed.stemAsset !== null) assets.stemAsset = parsed.stemAsset;
+  if (Array.isArray(parsed.optionAssets)) assets.optionAssets = parsed.optionAssets;
+  return Object.keys(assets).length === 0 ? undefined : assets;
+}
+
+/** Serialise an asset bundle for storage; no assets becomes SQL NULL. */
+export function serializeAssets(assets) {
+  const normalised = parseAssetJson(assets ?? null);
+  return normalised === undefined ? null : JSON.stringify(normalised);
+}
 
 /**
  * Map a `question` row to the contract's field names, parsing the JSON text columns.
@@ -32,6 +49,7 @@ export function toQuestion(row) {
     options: JSON.parse(row.optionsJson),
     answerKey: JSON.parse(row.answerKeyJson),
     explanation: row.explanation,
+    assets: parseAssetJson(row.assetJson),
     difficulty: {
       aiInitial: row.difficultyAiInitial,
       empirical: row.empiricalDifficultyJson === null ? null : JSON.parse(row.empiricalDifficultyJson),
@@ -98,19 +116,20 @@ export async function insertQuestion(tx, q) {
   try {
     await tx.query(
       `INSERT INTO "question" (id, test, "competencyId", stimulus, stem, "optionsJson", "answerKeyJson",
-         explanation, "difficultyAiInitial", lifecycle, "dynamicEligible", "provenanceJson",
+         explanation, "assetJson", "difficultyAiInitial", lifecycle, "dynamicEligible", "provenanceJson",
          "contentHash", "taxonomyVersion", "contentVersion")
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$14,$11,$12,$13,1)`,
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$15,$12,$13,$14,1)`,
       [q.id, q.test, q.competencyId, q.stimulus, q.stem, optionsJson, answerKeyJson, q.explanation,
-        q.difficultyAiInitial, q.lifecycle, q.provenanceJson, q.contentHash, q.taxonomyVersion,
+        q.assetJson ?? null, q.difficultyAiInitial, q.lifecycle, q.provenanceJson, q.contentHash,
+        q.taxonomyVersion,
         // Eligible only when the row is stored active, i.e. it passed validation (AUD-95 §3.3).
         q.lifecycle === 'active' ? 1 : 0],
     );
     await tx.query(
       `INSERT INTO "question_version" ("questionId", "contentVersion", "contentHash", stem,
-         "optionsJson", "answerKeyJson", explanation, "createdAt")
-       VALUES ($1,1,$2,$3,$4,$5,$6,$7)`,
-      [q.id, q.contentHash, q.stem, optionsJson, answerKeyJson, q.explanation, q.createdAt],
+         "optionsJson", "answerKeyJson", explanation, "assetJson", "createdAt")
+       VALUES ($1,1,$2,$3,$4,$5,$6,$7,$8)`,
+      [q.id, q.contentHash, q.stem, optionsJson, answerKeyJson, q.explanation, q.assetJson ?? null, q.createdAt],
     );
   } catch (error) {
     translateDbError(error, { resource: 'question', id: q.id });
@@ -132,19 +151,19 @@ export async function appendContentVersion(tx, id, content, nextVersion) {
   try {
     await tx.query(
       `INSERT INTO "question_version" ("questionId", "contentVersion", "contentHash", stem,
-         "optionsJson", "answerKeyJson", explanation, "createdAt")
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+         "optionsJson", "answerKeyJson", explanation, "assetJson", "createdAt")
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
       [id, nextVersion, content.contentHash, content.stem, content.optionsJson, content.answerKeyJson,
-        content.explanation, content.createdAt],
+        content.explanation, content.assetJson ?? null, content.createdAt],
     );
     // A new hash invalidates the key validation: it was an act on the previous content.
     await tx.query(
       `UPDATE "question" SET stem=$2, "optionsJson"=$3, "answerKeyJson"=$4, explanation=$5,
-         "contentHash"=$6, "contentVersion"=$7, lifecycle=$8, "provenanceJson"=$9,
+         "assetJson"=$10, "contentHash"=$6, "contentVersion"=$7, lifecycle=$8, "provenanceJson"=$9,
          "answerKeyValidatedAt"=NULL, "quarantinedReason"=CASE WHEN $8 = 'quarantined' THEN "quarantinedReason" ELSE NULL END
        WHERE id=$1`,
       [id, content.stem, content.optionsJson, content.answerKeyJson, content.explanation, content.contentHash,
-        nextVersion, content.lifecycle, content.provenanceJson],
+        nextVersion, content.lifecycle, content.provenanceJson, content.assetJson ?? null],
     );
   } catch (error) {
     translateDbError(error, { resource: 'question', id });

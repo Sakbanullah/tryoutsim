@@ -100,6 +100,7 @@ model Question {
   optionsJson           String
   answerKeyJson         String
   explanation           String
+  assetJson             String?
   difficultyAiInitial   String
   empiricalDifficultyJson String?
   lifecycle             String
@@ -129,6 +130,7 @@ model QuestionVersion {
   optionsJson   String
   answerKeyJson String
   explanation   String
+  assetJson     String?
   createdAt     String
 
   question Question @relation(fields: [questionId], references: [id], onDelete: Restrict)
