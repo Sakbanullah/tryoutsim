@@ -6,7 +6,7 @@ import { OutcomeView } from '../../shell/OutcomeView'
 import { toLoad, useApi } from '../shared/useApi'
 import type { Load } from '../shared/useApi'
 import { actionMessage, useAction } from '../shared/useAction'
-import { ArrowLink, Badge, Button, Dialog, EmptyState, Notice, Panel, buttonClass } from '../../ui/ui'
+import { ArrowLink, Badge, Button, Dialog, EmptyState, Notice, Panel } from '../../ui/ui'
 import { PageHeader } from '../../ui/page'
 import { IconArrowUpRight, IconInfo, IconShield, IconTrash } from '../../ui/icons'
 import { readLastResultPointer } from '../shared/format'
@@ -113,11 +113,6 @@ function TryoutPackages({
         rows.length === 0 ? (
           <EmptyState
             title="Belum ada paket tryout"
-            action={
-              <Link to="/lainnya/generasi" className={buttonClass('primary')}>
-                Buat soal dengan AI
-              </Link>
-            }
           >
             Paket tryout tersedia setelah kumpulan soal memiliki soal aktif.
           </EmptyState>
@@ -249,11 +244,6 @@ function PackageCard({ pkg, onDeleted }: { pkg: Package; onDeleted: () => void }
           <Button disabled reason={unavailableReason(pkg)}>
             Mulai
           </Button>
-          {pkg.availability.eligibleStock === 0 ? (
-            <Link to="/lainnya/generasi" className={buttonClass('secondary', 'sm')}>
-              Tambah soal
-            </Link>
-          ) : null}
         </div>
       )}
 

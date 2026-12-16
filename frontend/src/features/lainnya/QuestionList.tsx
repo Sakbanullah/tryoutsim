@@ -12,7 +12,7 @@ import { labelOf } from '../shared/taxonomy'
 import { testName } from '../shared/format'
 import { BackLink } from '../../shell/Layout'
 import { PageHeader } from '../../ui/page'
-import { IconSearch, IconSparkle } from '../../ui/icons'
+import { IconSearch } from '../../ui/icons'
 import { SelectionBar, RowCheckbox, useSelection } from '../shared/selection'
 
 /**
@@ -85,12 +85,6 @@ export default function QuestionList() {
         eyebrow="Kelola"
         title="Kumpulan soal"
         lead="Hanya soal aktif yang dipakai dalam sesi. Soal lain tetap tersimpan dan bisa ditinjau di sini."
-        actions={
-          <Link to="/lainnya/generasi" className={buttonClass('secondary')}>
-            <IconSparkle size={17} />
-            Buat soal dengan AI
-          </Link>
-        }
       />
 
       <div className="grid gap-5 lg:grid-cols-[260px_minmax(0,1fr)] lg:items-start">
@@ -214,19 +208,11 @@ function QuestionTable({
           <EmptyState
             title={removed.length > 0 && !filtered ? 'Bank soal kosong' : 'Tidak ada soal yang cocok'}
             action={
-              removed.length > 0 && !filtered ? (
-                <Link to="/lainnya/generasi" className={buttonClass('primary')}>
-                  Buat soal dengan AI
-                </Link>
-              ) : filtered ? (
+              filtered ? (
                 <button type="button" onClick={onReset} className={buttonClass('secondary')}>
                   Hapus saringan
                 </button>
-              ) : (
-                <Link to="/lainnya/generasi" className={buttonClass('primary')}>
-                  Buat soal dengan AI
-                </Link>
-              )
+              ) : null
             }
           >
             {removed.length > 0 && !filtered

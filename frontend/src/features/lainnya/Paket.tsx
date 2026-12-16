@@ -10,7 +10,7 @@ import { formatDate } from '../shared/format'
 import { actionMessage, useAction } from '../shared/useAction'
 import { SelectionBar, RowCheckbox, useSelection } from '../shared/selection'
 import { labelOf } from '../shared/taxonomy'
-import { Badge, Button, EmptyState, Notice, Panel, buttonClass } from '../../ui/ui'
+import { Badge, Button, EmptyState, Notice, Panel } from '../../ui/ui'
 import { Block, PageHeader } from '../../ui/page'
 import { IconChevronRight, IconLock, IconLayers } from '../../ui/icons'
 
@@ -79,11 +79,6 @@ function PackageSections({
         rows.length === 0 ? (
           <EmptyState
             title="Belum ada paket"
-            action={
-              <Link to="/lainnya/generasi" className={buttonClass('primary')}>
-                Buat soal dengan AI
-              </Link>
-            }
           >
             Paket muncul di sini setelah kumpulan soal cukup; data operasional yang sudah dihapus tidak muncul lagi.
           </EmptyState>

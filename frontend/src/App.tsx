@@ -14,8 +14,6 @@ import TryoutResult from './features/tryout/TryoutResult'
 import LainnyaPage from './features/lainnya/LainnyaPage'
 import QuestionList from './features/lainnya/QuestionList'
 import QuestionDetail from './features/lainnya/QuestionDetail'
-import { GenerationProgress, GenerationSetup } from './features/lainnya/Generation'
-import AiSettings from './features/lainnya/AiSettings'
 import { ConfigCreate, ConfigDetail, ConfigList } from './features/lainnya/ConfigPages'
 import ReviewSoal from './features/lainnya/ReviewSoal'
 import { MaterialDetail, MaterialList } from './features/lainnya/Materi'
@@ -41,9 +39,6 @@ export default function App() {
         <Route path="/lainnya" element={<Layout><LainnyaPage /></Layout>} />
         <Route path="/lainnya/soal" element={<Layout><QuestionList /></Layout>} />
         <Route path="/lainnya/soal/:id" element={<Layout><QuestionDetail /></Layout>} />
-        <Route path="/lainnya/generasi" element={<Layout><GenerationSetup /></Layout>} />
-        <Route path="/lainnya/generasi/:jobId" element={<Layout><GenerationProgress /></Layout>} />
-        <Route path="/lainnya/ai" element={<Layout><AiSettings /></Layout>} />
         <Route path="/lainnya/ujian" element={<Layout><ConfigList /></Layout>} />
         <Route path="/lainnya/ujian/baru" element={<Layout><ConfigCreate /></Layout>} />
         <Route path="/lainnya/ujian/:id" element={<Layout><ConfigDetail /></Layout>} />

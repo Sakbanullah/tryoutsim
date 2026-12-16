@@ -4,7 +4,7 @@ import { api } from '../../data'
 import type { BootstrapResponse, ScoreResult } from '../../types/contracts'
 import { OutcomeView } from '../../shell/OutcomeView'
 import { useApi } from '../shared/useApi'
-import { ActionLink, ArrowLink, Badge, Figure, Mascot, Panel, Steps, buttonClass } from '../../ui/ui'
+import { ActionLink, ArrowLink, Badge, Figure, Mascot, Panel, Steps } from '../../ui/ui'
 import { PageHeader } from '../../ui/page'
 import { IconArrowUpRight, IconExam, IconSpark } from '../../ui/icons'
 import { formatDate, markSeen, readLastResultPointer, readSeen, uidOf } from '../shared/format'
@@ -96,7 +96,6 @@ export default function BerandaPage() {
 function StartPanel({ boot }: { boot: BootstrapResponse }) {
   // Bootstrap carries no config list (decision B3): the start is gated by the bank's own active stock.
   const ready = boot.questionBankSummary.active > 0
-  const bankEmpty = !ready
   // No config in the payload (B3), so the year and version chips have no value to show — the bank count stands alone.
 
   return (
@@ -110,7 +109,7 @@ function StartPanel({ boot }: { boot: BootstrapResponse }) {
         <p className="mt-2 max-w-[48ch] text-md leading-relaxed text-muted">
           {ready
             ? 'Setiap tryout memakai aturan tahun dan jalur tertentu. Baca petunjuknya, lalu mulai saat siap.'
-            : 'Kumpulan soal belum memiliki soal yang bisa dipakai. Tambahkan soal dengan AI atau tulis sendiri.'}
+            : 'Kumpulan soal belum memiliki soal yang bisa dipakai. Tryout belum bisa dimulai.'}
         </p>
 
         {ready ? (
@@ -124,15 +123,6 @@ function StartPanel({ boot }: { boot: BootstrapResponse }) {
             <ActionLink to="/tryout" size="lg">
               Pilih tryout
             </ActionLink>
-          ) : bankEmpty ? (
-            <>
-              <Link to="/lainnya/generasi" className={buttonClass('secondary')}>
-                Buat soal dengan AI
-              </Link>
-              <Link to="/lainnya/soal" className={buttonClass('quiet')}>
-                Kumpulan soal
-              </Link>
-            </>
           ) : null}
         </div>
       </div>

@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom'
 import { Panel } from '../../ui/ui'
 import { PageHeader } from '../../ui/page'
-import { IconArrowUpRight, IconBook, IconExam, IconLayers, IconPlug, IconSearch, IconSparkle } from '../../ui/icons'
+import { IconArrowUpRight, IconBook, IconExam, IconLayers, IconSearch } from '../../ui/icons'
 
 /**
  * Lainnya (`/lainnya`) — PAGE_SPECIFICATIONS §10. The Kelola group plus Tentang; no account section,
@@ -14,13 +14,6 @@ const ITEMS = [
     body: 'Tinjau status, cek validasi, dan ubah siklus hidup soal.',
     icon: IconBook,
     meta: 'Soal & tinjauan',
-  },
-  {
-    to: '/lainnya/generasi',
-    title: 'Buat soal dengan AI',
-    body: 'Minta soal baru untuk satu kompetensi.',
-    icon: IconSparkle,
-    meta: 'Pembuatan soal',
   },
   {
     to: '/lainnya/materi',
@@ -42,13 +35,6 @@ const ITEMS = [
     body: 'Susunan soal tryout dan latihan, beserta versinya.',
     icon: IconLayers,
     meta: 'Susunan soal',
-  },
-  {
-    to: '/lainnya/ai',
-    title: 'Pengaturan AI',
-    body: 'Penyedia model, model per tugas, dan uji koneksi.',
-    icon: IconPlug,
-    meta: 'Koneksi AI',
   },
   {
     to: '/lainnya/ujian',

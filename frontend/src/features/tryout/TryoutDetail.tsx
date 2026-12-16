@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Link, useParams } from 'react-router-dom'
+import { useParams } from 'react-router-dom'
 import { api } from '../../data'
 import type { Package, Test } from '../../types/contracts'
 import { OutcomeView } from '../../shell/OutcomeView'
@@ -172,14 +172,6 @@ function DetailBody({ pkg }: { pkg: Package }) {
               >
                 {busy ? 'Menyiapkan sesi…' : 'Mulai'}
               </Button>
-              {!pkg.availability.startable && pkg.availability.eligibleStock === 0 ? (
-                <Link
-                  to="/lainnya/generasi"
-                  className="inline-flex items-center gap-1 text-base font-semibold text-primary-ink underline-offset-4 hover:underline"
-                >
-                  Tambah soal dengan AI
-                </Link>
-              ) : null}
             </div>
             <dl className="mt-5 space-y-2 border-t border-border pt-4 text-sm">
               <div className="flex justify-between gap-3">
