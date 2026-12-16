@@ -19,7 +19,7 @@ import { loadRouting } from '../repositories/routing.js';
 import { createGenerationService } from '../repositories/generation-job.js';
 import { createPurgeService, liveJobProbe } from '../repositories/purge.js';
 import { recordValidation, validateAndRecord } from '../repositories/question-validation.js';
-import { QUESTION_PROMPT } from '../prompts/question.v1.js';
+import { QUESTION_PROMPT } from '../prompts/question.v2.js';
 import { registerHealthRoutes } from './health.js';
 import { registerExamConfigRoutes } from './exam-configs.js';
 import { registerPackageRoutes } from './packages.js';

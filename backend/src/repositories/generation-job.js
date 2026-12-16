@@ -28,7 +28,7 @@ import {
 import { failureCategoryForError } from '../domain/provider-errors.js';
 import { isPairTested, resolveGlobalRoute } from '../domain/routing.js';
 import { scrub } from '../domain/scrub.js';
-import { QUESTION_PROMPT, buildQuestionMessages } from '../prompts/question.v1.js';
+import { QUESTION_PROMPT, buildQuestionMessages } from '../prompts/question.v2.js';
 import { raise } from './notification.js';
 
 /** How much of a provider body is kept (scrubbed) for inspection. */
