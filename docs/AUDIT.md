@@ -157,6 +157,16 @@ matrix: [audit/SYSTEM_REVISION_REPORT.md](audit/SYSTEM_REVISION_REPORT.md) §1. 
 
 ---
 
+## Tryout-only scope decision (2026-11-16)
+
+| ID | Sev | Category | Docs affected | Description | Resolution | Status |
+|---|---|---|---|---|---|---|
+| AUD-96 | high | Scope | `PRD.md` §6/§8, `FRONTEND_INFORMATION_ARCHITECTURE.md` §2/§4, `README.md`, `DEVELOPMENT_ROADMAP.md` | Product Owner chose to focus TryoutSim on the exam loop only: pick a package, run a session, submit, review the result. The full learning loop (Latihan, Progres, recommendations, AI generation, materials, question review, package/config authoring, notifications, backup/restore, long history analysis, subtest tryouts) is no longer in the active implementation scope. | This register records the decision first. The canonical documents that own navigation, scope and the learning loop must be updated in a separate, reviewed change before source files are hidden. Existing tables, routes and source may remain in place while screens are hidden; nothing is deleted silently. | open — documentation update pending |
+
+Implementation constraint for this scope: `AGENTS.md` non-negotiables still hold. In particular snapshot-first scoring, score/verdict separation, render-never-recompute, CPNS-only scope and regulatory honesty are unchanged. Hiding a screen is not permission to weaken a scoring or evidence rule.
+
+---
+
 ## Open findings
 
 | ID | Sev | Category | Docs affected | Description | Owner | Status |
