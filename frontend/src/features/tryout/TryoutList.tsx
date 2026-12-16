@@ -92,7 +92,7 @@ function TryoutPackages({
   retry: () => void
 }) {
   const rows = state.phase === 'done' && state.outcome.kind === 'ok'
-    ? state.outcome.data
+    ? state.outcome.data.filter((p) => p.definition.kind === 'full_simulation')
     : []
 
   return (
@@ -100,9 +100,9 @@ function TryoutPackages({
       {() =>
         rows.length === 0 ? (
           <EmptyState
-            title="Belum ada paket tryout"
+            title="Belum ada tryout lengkap"
           >
-            Paket tryout tersedia setelah kumpulan soal memiliki soal aktif.
+            Paket Simulasi SKD Lengkap belum tersedia. Paket subtest tidak ditampilkan dalam fokus tryout ini.
           </EmptyState>
         ) : (
           <div className="space-y-4">
