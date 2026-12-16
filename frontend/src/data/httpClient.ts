@@ -141,6 +141,8 @@ function toSessionQuestion(raw: Wire): SessionQuestion {
     competencyId: raw.competencyId,
     difficulty,
     stem: raw.stem,
+    ...(raw.asset ? { asset: raw.asset } : {}),
+    ...(raw.assets ? { assets: raw.assets } : {}),
     options: raw.options,
     provenanceKind: raw.provenanceKind,
     selected: raw.selected ?? null,

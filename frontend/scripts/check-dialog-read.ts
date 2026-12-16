@@ -1,7 +1,7 @@
 /**
- * Regression check for BUG-010: a read the delete dialog runs must be able to say "failed" — a failure is never
- * collapsed into an empty list. The check reads `TryoutList.tsx` itself, so the behaviour cannot silently regress back
- * to `res.ok ? … : []`. `node --experimental-strip-types scripts/check-dialog-read.ts`.
+ * Regression check for the tryout-only scope (AUD-96): package management, including the delete
+ * dialog and its deletion-impact read, is not present in the learner package picker.
+ * `node --experimental-strip-types scripts/check-dialog-read.ts`.
  */
 import { readFileSync } from 'node:fs'
 
@@ -11,9 +11,7 @@ const check = (cond: unknown, message: string): asserts cond => {
 
 const source = readFileSync(new URL('../src/features/tryout/TryoutList.tsx', import.meta.url), 'utf8')
 
-check(!/setSessions\([^)]*:\s*\[\]/.test(source), 'a failed session read is not turned into an empty list')
-check(source.includes('toLoad('), 'the read goes through the shared Result → Load mapper')
-check(/outcome\.kind !== 'ok'/.test(source), 'the dialog has a branch for a failed read')
-check(source.includes('Jumlah sesi tidak dapat dibaca'), 'a failed read says it could not be read')
-check(/onClick=\{readSessions\}/.test(source), 'a failed read offers a retry')
-check(/outcome\.kind === 'ok' && sessions\.outcome\.data\.length > 0/.test(source), 'the count notice renders only from a successful read')
+check(!source.includes('readSessions'), 'the learner picker does not read sessions for a delete dialog')
+check(!source.includes('Jumlah sesi tidak dapat dibaca'), 'the deletion-impact notice is not in the learner picker')
+check(!source.includes('retirePackage'), 'the learner picker does not retire packages')
+check(!source.includes('bulkDeletePackages'), 'the learner picker has no bulk delete action')

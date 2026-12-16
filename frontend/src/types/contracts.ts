@@ -64,6 +64,18 @@ export type QuestionScore = {
   correct: boolean | null
 }
 
+/** Inline SVG illustration — QUESTION_SVG_ASSET_SPECIFICATION §2. */
+export type SvgInlineAsset = { kind: 'svg'; markup: string; alt: string }
+
+/** Historical file/table asset. New generated illustrations use `SvgInlineAsset`. */
+export type LegacyQuestionAsset = { ref: string; kind: 'image' | 'table'; alt: string }
+
+/** Asset bundle frozen with a question. Option assets are indexed in option order. */
+export type QuestionAssets = {
+  stemAsset?: SvgInlineAsset
+  optionAssets?: Array<SvgInlineAsset | null>
+}
+
 /**
  * One reviewed question — `GET /sessions/:id/questions?ids=…` (API_SPECIFICATION §7.7, E78).
  * Status and points are read from `ScoreResult.byQuestion`; this type supplies the block's content.
@@ -74,8 +86,9 @@ export type ReviewQuestion = {
   questionId: string
   test: Test
   stem: string
-  asset?: { ref: string; kind: 'image' | 'table'; alt: string }
-  options: Array<{ key: 'A' | 'B' | 'C' | 'D' | 'E'; text: string }>
+  asset?: LegacyQuestionAsset
+  assets?: QuestionAssets
+  options: Array<{ key: 'A' | 'B' | 'C' | 'D' | 'E'; text: string; asset?: SvgInlineAsset }>
   keyedOption: string | null
   optionScores: Record<string, number>
   earned: number
@@ -347,8 +360,9 @@ export type Question = {
   stem: string
   /** Optional shared context (table, passage) that frames the stem; the backend sends `null` when there is none. */
   stimulus?: string | null
-  asset?: { ref: string; kind: 'image' | 'table'; alt: string }
-  options: Array<{ key: 'A' | 'B' | 'C' | 'D' | 'E'; text: string }>
+  asset?: LegacyQuestionAsset
+  assets?: QuestionAssets
+  options: Array<{ key: 'A' | 'B' | 'C' | 'D' | 'E'; text: string; asset?: SvgInlineAsset }>
   answerKey: AnswerKey
   explanation: string
   sourceRefs?: string[]
@@ -417,8 +431,9 @@ export type SessionQuestion = {
   competencyId: string
   difficulty: 'easy' | 'medium' | 'hard'
   stem: string
-  asset?: { ref: string; kind: 'image' | 'table'; alt: string }
-  options: Array<{ key: 'A' | 'B' | 'C' | 'D' | 'E'; text: string }>
+  asset?: LegacyQuestionAsset
+  assets?: QuestionAssets
+  options: Array<{ key: 'A' | 'B' | 'C' | 'D' | 'E'; text: string; asset?: SvgInlineAsset }>
   provenanceKind: Provenance['kind']
   sourceYear?: number
   /** The saved answer and its flag, as stored (`GET /sessions/:id`, repositories/session `loadRunner`). */

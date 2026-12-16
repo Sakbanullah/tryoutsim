@@ -7,6 +7,7 @@ import { clockDisplay } from './sessionClock'
 import { useApi } from '../shared/useApi'
 import { useShell } from '../../state/shell'
 import { Badge, Button, Notice, Panel, cx } from '../../ui/ui'
+import { QuestionAssetView } from '../../ui/QuestionAssetView'
 
 import { difficultyLabel, testName } from '../shared/format'
 import { IconCheck, IconChevronLeft, IconChevronRight, IconFlag } from '../../ui/icons'
@@ -347,6 +348,7 @@ function RunnerBody({ detail, mode }: { detail: SessionDetail; mode: 'tryout' | 
             >
               {current.stem}
             </h1>
+            {current.assets?.stemAsset ? <QuestionAssetView asset={current.assets.stemAsset} /> : current.asset ? <QuestionAssetView asset={current.asset} /> : null}
             <div className="mt-2 flex flex-wrap items-center gap-2">
               {/* The author-assigned difficulty frozen with the session (QUESTION_SPECIFICATION §1.1). */}
               <Badge tone="neutral">{difficultyLabel(current.difficulty)}</Badge>
@@ -372,9 +374,6 @@ function RunnerBody({ detail, mode }: { detail: SessionDetail; mode: 'tryout' | 
                 ))}
               </div>
             </fieldset>
-            {current.asset ? (
-              <p className="mt-3 text-sm text-muted">Soal ini memiliki gambar: {current.asset.alt}</p>
-            ) : null}
           </article>
 
           <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
@@ -503,7 +502,10 @@ function OptionRow({
       >
         {option.key}
       </span>
-      <span className="flex-1 pt-1 text-reading-lg leading-relaxed">{option.text}</span>
+      <span className="flex-1 pt-1">
+        <span className="block text-reading-lg leading-relaxed">{option.text}</span>
+        {option.asset ? <QuestionAssetView asset={option.asset} /> : null}
+      </span>
       {checked ? (
         <span className="mt-1 inline-flex items-center gap-1 text-sm font-semibold text-primary-ink">
           <IconCheck size={15} />

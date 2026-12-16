@@ -1,4 +1,4 @@
-import type { AnswerKey, Question, Test } from '../types/contracts'
+import type { AnswerKey, Question, QuestionAssets, Test } from '../types/contracts'
 
 /**
  * `MOCK DATA — NOT FROM API`
@@ -24,6 +24,7 @@ type Spec = {
   justifications?: [string, string, string, string, string]
   provenance: 'ai_generated' | 'ai_generated_human_reviewed' | 'human_authored'
   sourceRefs?: string[]
+  assets?: QuestionAssets
 }
 
 const SPECS: Spec[] = [
@@ -174,6 +175,13 @@ const SPECS: Spec[] = [
     explanation:
       'Selisih antarsuku bertambah dua setiap langkah: 3, 5, 7, 9, maka selisih berikutnya 11 dan suku berikutnya 27 + 11 = 38.',
     provenance: 'ai_generated',
+    assets: {
+      stemAsset: {
+        kind: 'svg',
+        markup: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 260 60"><rect x="2" y="8" width="44" height="40" rx="6" fill="none" stroke="currentColor" stroke-width="2"/><text x="24" y="34" text-anchor="middle" font-size="18">3</text><rect x="56" y="8" width="44" height="40" rx="6" fill="none" stroke="currentColor" stroke-width="2"/><text x="78" y="34" text-anchor="middle" font-size="18">6</text><rect x="110" y="8" width="44" height="40" rx="6" fill="none" stroke="currentColor" stroke-width="2"/><text x="132" y="34" text-anchor="middle" font-size="18">11</text><rect x="164" y="8" width="44" height="40" rx="6" fill="none" stroke="currentColor" stroke-width="2"/><text x="186" y="34" text-anchor="middle" font-size="18">27</text><text x="228" y="34" text-anchor="middle" font-size="20">?</text></svg>',
+        alt: 'Deret kotak berisi 3, 6, 11, 27, dan tanda tanya',
+      },
+    },
   },
   {
     id: 'q-tiu-05',
@@ -384,6 +392,7 @@ export const QUESTIONS: Question[] = SPECS.map((spec) => {
     competencyId: spec.competencyId,
     difficulty: spec.difficulty,
     stem: spec.stem,
+    assets: spec.assets,
     options,
     answerKey: keyFor(spec),
     explanation: spec.explanation,

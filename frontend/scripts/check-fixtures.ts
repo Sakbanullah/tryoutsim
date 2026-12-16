@@ -9,6 +9,22 @@ import type { Question, ThresholdEvaluation } from '../src/types/contracts.ts'
 
 const roster: Question[] = QUESTIONS.filter((q) => q.lifecycle === 'active')
 
+/** AUD-107: at least one fixture keeps text-only compatibility, and one carries an inline SVG. */
+const svgQuestions = roster.filter((q) => q.assets?.stemAsset?.kind === 'svg' || q.options.some((o) => o.asset?.kind === 'svg'))
+if (svgQuestions.length === 0) throw new Error('SVG fixture missing: add one inline SVG question.')
+if (svgQuestions.length === roster.length) throw new Error('Text-only fixture missing: not every question may carry SVG.')
+for (const q of svgQuestions) {
+  const assets = [
+    ...(q.assets?.stemAsset ? [q.assets.stemAsset] : []),
+    ...q.options.flatMap((o) => (o.asset ? [o.asset] : [])),
+  ]
+  for (const asset of assets) {
+    if (!asset.markup.trim().startsWith('<svg') || asset.alt.trim().length === 0) {
+      throw new Error(`Invalid SVG fixture on ${q.id}.`)
+    }
+  }
+}
+
 function covers(...tests: ('TWK' | 'TIU' | 'TKP')[]): ThresholdEvaluation {
   return {
     mode: 'per_subtest_and_total',

@@ -5,12 +5,13 @@ import type { QuestionScore, ReviewQuestion, ScoreResult, Test, ThresholdVerdict
 import { OutcomeView } from '../../shell/OutcomeView'
 import { useApi } from '../shared/useApi'
 import { Badge, Button, Figure, Notice, Panel, PointsBar, buttonClass } from '../../ui/ui'
+import { QuestionAssetView } from '../../ui/QuestionAssetView'
 import { tierLabel } from '../shared/badges'
 import { bandFor, withheldText } from './resultStatus'
 import { writeLastResultPointer } from '../shared/format'
 import { useFlash } from '../../state/shell'
 import { PageHeader } from '../../ui/page'
-import { IconAlert, IconCheck, IconCross, IconDash, IconDot, IconRefresh, IconTable } from '../../ui/icons'
+import { IconAlert, IconCheck, IconCross, IconDash, IconDot, IconRefresh } from '../../ui/icons'
 
 /**
  * Hasil (`/tryout/sesi/:sessionId/hasil`) — renders `ScoreResult` verbatim.
@@ -484,7 +485,7 @@ function ReviewBlock({
       {q ? (
         <div className="mt-2 space-y-2">
           <p className="text-reading-lg leading-relaxed">{q.stem}</p>
-          {q.asset ? <AssetView asset={q.asset} /> : null}
+          {q.assets?.stemAsset ? <QuestionAssetView asset={q.assets.stemAsset} /> : q.asset ? <QuestionAssetView asset={q.asset} /> : null}
         </div>
       ) : (
         <p className="mt-2 text-sm text-muted">
@@ -523,6 +524,18 @@ function ReviewBlock({
         </div>
       </dl>
 
+      {row.test !== 'TKP' && q && q.options.some((o) => o.asset) ? (
+        <div className="mt-3 space-y-2 border-t border-border pt-3">
+          <p className="font-semibold">Pilihan bergambar:</p>
+          {q.options.filter((o) => o.asset).map((o) => (
+            <div key={o.key} className="rounded-[12px] bg-surface-muted p-3">
+              <p className="font-semibold">{o.key}. {o.text}</p>
+              {o.asset ? <QuestionAssetView asset={o.asset} /> : null}
+            </div>
+          ))}
+        </div>
+      ) : null}
+
       {row.test === 'TKP' && q ? <TkpOptionsTable q={q} selected={row.selected} /> : null}
 
       {explanationOk && q ? (
@@ -536,19 +549,6 @@ function ReviewBlock({
         </div>
       ) : null}
     </li>
-  )
-}
-
-/** A question's asset, labelled by its alt text (§2.2 part 2). */
-function AssetView({ asset }: { asset: NonNullable<ReviewQuestion['asset']> }) {
-  if (asset.kind === 'image') {
-    return <img src={asset.ref} alt={asset.alt} className="max-h-80 rounded-[12px] border border-border" />
-  }
-  return (
-    <p className="flex items-center gap-1.5 text-sm text-muted">
-      <IconTable size={16} />
-      {asset.alt}
-    </p>
   )
 }
 
@@ -593,6 +593,7 @@ function TkpOptionsTable({ q, selected }: { q: ReviewQuestion; selected: string 
                 </td>
                 <td className="px-3 py-2 align-top">
                   <span className="block text-reading">{o.text}</span>
+                  {o.asset ? <QuestionAssetView asset={o.asset} /> : null}
                   {isChosen ? <span className="mt-0.5 block text-sm font-semibold text-lavender-ink">Dipilih</span> : null}
                   {reasons ? <span className="mt-1 block text-sm text-muted">{reasons[o.key]}</span> : null}
                 </td>
