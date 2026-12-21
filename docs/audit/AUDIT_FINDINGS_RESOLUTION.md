@@ -65,7 +65,7 @@ Also recorded here because the audit's context section stated otherwise:
 | ANA-1 | MEDIUM | RESOLVED | `byCompetency` was leaf-only at scoring but the dashboard needs domain rows; no doc said who rolls up. | `ANALYTICS_ENGINE.md` §2.2 | Analytics emits **every** taxonomy node (leaf + ancestor) in `perCompetency`, formed only by summing leaf buckets then applying the test formula. The frontend never aggregates. | ANALYTICS §2.2 paragraph + §6 `perCompetency` comment | none |
 | ANA-3 | MEDIUM | RESOLVED | `MetricValue.value` was a 0–1 ratio in analytics and an integer percent in API/frontend. | `ANALYTICS_ENGINE.md` §6; `API_SPECIFICATION.md` §1, §6.1; `FRONTEND_DATA_CONTRACTS.md` §3 | One `MetricValue { percent: int \| null, numerator, denominator, answeredCount, sessionCount, state, sampleNote? }`. `percent` is half-up-rounded **once, in the backend**; the ratio never leaves the engine. | ANALYTICS §6 type + rounding paragraph; API §6.1 | none |
 | ANA-4 | MEDIUM | RESOLVED | `state` (`reportable`/`insufficient_data`/`zero_correct`/`zero_attainment`) was computed but not carried on the wire, so FR-A4's distinction could not reach a badge. | `ANALYTICS_ENGINE.md` §6; `API_SPECIFICATION.md` §6.1; `FRONTEND_DATA_CONTRACTS.md` §3, §4 | `state` is required on every `MetricValue`; `percent` is `null` iff `insufficient_data`; the UI maps states to badges and never infers them. | FRONTEND_DATA_CONTRACTS §4 | none |
-| ANA-5 | LOW | RESOLVED (doc) · owner wording pending | PRD FR-A1 and MVP_SCOPE say "mean response time"; ANALYTICS computes a median. | `ANALYTICS_ENGINE.md` §2.3; `API_SPECIFICATION.md` §1 | The statistic is the **median** and is stated as such in analytics and on the wire; the PRD wording is marked as the text to update. A mean over 110 items is dominated by one pause. | ANALYTICS §2.3 | The PRD text itself is unchanged — a product-owner wording edit (see §10 U-4) |
+| ANA-5 | LOW | RESOLVED | PRD FR-A1 and MVP_SCOPE said "mean response time"; ANALYTICS computes a median. | `ANALYTICS_ENGINE.md` §2.3; `API_SPECIFICATION.md` §1; `PRD.md` FR-A1; `MVP_SCOPE.md` §1 | The statistic is the **median** and is stated as such in analytics, on the wire and in the PRD; a mean over 110 items is dominated by one pause. | ANALYTICS §2.3 | PRD FR-A1 wording updated to "median response time" on 2026-12-21 (U-4) |
 | FL-6 | MEDIUM | RESOLVED | Ranking needs `sessionCount`; the analytics output type did not carry it. | `ANALYTICS_ENGINE.md` §3.3, §6; `RECOMMENDATION_ENGINE.md` §1; `RECOMMENDATION_SERVICE.md` §1; `API_SPECIFICATION.md` §6.1 | `sessionCount` is **required** on every cell, with a stated meaning (sessions whose roster contains ≥1 question of that competency; ancestors = union of leaves). Recommendation tie-break "lower `sessionCount` first" is now computable from the snapshot alone. | ANALYTICS §6 justification paragraph | none |
 | FL-7 | MEDIUM | RESOLVED | Duplicate of ANA-3/ANA-4. | as above | Closed with ANA-3/ANA-4; no separate fix. | — | none |
 
@@ -158,7 +158,7 @@ contracts, then checked each hit by hand:
 | three-state lifecycle (`draft`/`active`/`archived`) | none | clean |
 | `APPROVAL_MISSING` | API §4, ERROR_HANDLING §4, FRONTEND §2/§5, FRONTEND_STATE §5, FRONTEND_MOCK §2, VALIDATION §3, ERD notes, API_ENDPOINTS legend | consistent |
 | `MetricValue.value` (ratio) | none | clean |
-| "mean response time" | ANALYTICS §2.3 (as a correction note), AUDIT history | clean |
+| "median response time" | none | clean |
 | `130` minutes | regulations only, always scoped to KELIMA | clean |
 | `durationMinutes` | DATABASE_SCHEMA, ERD — both `NULL` = no claim | clean |
 | `AUD-id TBD` | none | clean |
@@ -206,7 +206,7 @@ None of these are resolvable from the existing approved requirements or primary 
 | U-1 | DB-1 — do materials enter the MVP? | FR-L3 asks for them; there is no material bank, no provenance path, and the weakness basis is itself unestablished | DATABASE_SCHEMA §2 `material`; API_ENDPOINTS §7; RECOMMENDATION_ENGINE §4 | No material table; explicit `{ status: 'no_material' }` |
 | U-2 | UNV-09 — which duration (100 base / 130 exemption) a 2026 general-candidate drill uses | Neither value is established for CPNS 2026; the two belong to different groups even in 2024 | regulations §7 UNV-05/UNV-09 | `durationMinutes = NULL` — no claim |
 | U-3 | UNV-10 — which NAB clause a session is scored against | The app has no `formasi`; 321/2024 publishes several clauses by category | regulations §7 UNV-10; SCORING §5.5 | `mode: 'none'` — no verdict |
-| U-4 | ANA-5 — change PRD FR-A1 from "mean" to "median" | A product wording change this record cannot make on its own | ANALYTICS §2.3; API §1 | Median, stated as such |
+| ~~U-4~~ | ~~ANA-5 — change PRD FR-A1 from "mean" to "median"~~ — **resolved 2026-12-21** | Applied to PRD FR-A1, MVP_SCOPE §1, ANALYTICS §2.3 and API §1 | ANALYTICS §2.3; API §1 | Median, stated in all four |
 | U-5 | FL-10 — are US additions for FR-A3, FR-C5, FR-E1, FR-Q3/Q4 wanted? | These FRs are covered by page specs; a story is a product-writing decision | USER_STORIES.md | Covered by page specs + feature matrix |
 | U-6 | Whether a `ThresholdSet` change alone must also bump `configVersion` (strict reading of `AGENTS.md`) | The requirement does not say | §8 above; regulations §4.3 | Any `ThresholdSet` change invalidates the approval (equivalent in effect) |
 
@@ -259,7 +259,7 @@ points at its owner but still has its own status.
 
 | # | ID | Sev | Area | Primary disposition | Status |
 |---|---|---|---|---|---|
-| 25 | ANA-5 | LOW | Analytics | §1 ANA-5 | RESOLVED (doc) · U-4 open |
+| 25 | ANA-5 | LOW | Analytics | §1 ANA-5 | RESOLVED |
 | 26 | QS-1 | LOW | Question model | §3 QS-1 | RESOLVED |
 | 27 | SC-1 | LOW | Scoring | §3 SC-1 | RESOLVED |
 | 28 | SC-2 | LOW | Scoring | §3 SC-2 | RESOLVED |
@@ -294,7 +294,7 @@ Zero `OPEN` findings at any severity. The two `PARTIALLY RESOLVED` findings are 
 whose *values* await evidence: REG-1 (which duration applies — UNV-09) and DB-1 (whether materials
 enter the MVP). Each ships with a documented default that asserts nothing unproven, so neither
 leaves a contradiction. The six owner decisions U-1…U-6 are judgement calls on already-documented
-behaviour, not open defects.
+behaviour, not open defects; U-4 was applied on 2026-12-21.
 
 **Severity labelling check.** The audit's §11 register places DB-1 and DB-2 under **MEDIUM (11
 rows)**; the same report's finding headings call them **HIGH** (lines 268, 281). Because "MEDIUM
@@ -313,4 +313,4 @@ labels move.
 - The independent audit report — preserved verbatim as history.
 - Prior findings (AUD-01…AUD-28, AUD-50…AUD-53) and their resolutions in `docs/AUDIT.md`.
 - Any source file, dependency, provider/model configuration, or Git history.
-- The PRD's requirement text (see U-4).
+- The PRD's requirement text (U-4, applied 2026-12-21 after this report).

@@ -14,7 +14,7 @@ All feature areas of [PRD.md](./PRD.md) §9, at the depth described there:
 | Beranda | Latest result, submateri metrics (reportable only), top-3 weaknesses, recent history (no config badge), learner pending actions, two start entry points |
 | Tryout | Package start (full simulation + three subtests), config bound server-side, accumulated-active-time countdown, navigate/flag, autosave + resume, submit-with-blanks confirmation, result with explanations only after end |
 | Latihan | Submateri picker with stock, untimed default, feedback after every answer, per-option TKP weights, deliberate repeats stated first |
-| Progres | Per-test/submateri accuracy and attainment, mean + per-submateri response time, trend (≥3 comparable sessions), consistency, coverage, both difficulty fields, history deletion |
+| Progres | Per-test/submateri accuracy and attainment, median + per-submateri response time, trend (≥3 comparable sessions), consistency, coverage, both difficulty fields, history deletion |
 | Generation | N questions for a competency set, background job, progress, technical validation, provenance, failure taxonomy, restart handling. **No cancel, pause or resume** |
 | Personalised | Deterministic weakness set, numeric evidence, approved material offer, targeted drill, AI ordering/explanation only. A **standalone study-plan feature is out of scope** (§2) |
 | Question bank | Text search + filters (no saved filters), full validation + version history, lifecycle, report/triage, quarantine, repair, manual one-by-one creation |

@@ -182,7 +182,7 @@ from the loop is out of MVP scope.
   ([PACKAGE_SPECIFICATION.md](./PACKAGE_SPECIFICATION.md) §4.4).
 
 ### 9.4 Progress (Progres)
-- FR-A1 Per-test, per-submateri accuracy (TWK/TIU) and attainment (TKP), and mean response time, each with
+- FR-A1 Per-test, per-submateri accuracy (TWK/TIU) and attainment (TKP), and median response time, each with
   its answer count.
 - FR-A2 Trend per submateri, reported only where ≥ 3 comparable sessions exist; below that, the panel says
   how many more sessions are needed.

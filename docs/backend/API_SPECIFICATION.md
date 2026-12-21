@@ -17,9 +17,7 @@ No endpoint listed here is implemented yet — this is a contract, not code.
 - **IDs** are strings, opaque, stable per resource. No client-side parsing of IDs into
   sub-parts (AUD-06).
 - **Timestamps** ISO-8601 UTC (`2026-11-07T14:30:00Z`).
-- **Durations** milliseconds as integers; response time is reported as a **median** (FR-A1 says
-  "mean"; median is what [ANALYTICS_ENGINE.md](./ANALYTICS_ENGINE.md) §2.3 computes and what this
-  contract carries — the PRD wording is the one to fix, tracked in `docs/audit/AUDIT_FINDINGS_RESOLUTION.md` ANA-5).
+- **Durations** milliseconds as integers; response time is reported as a **median** (FR-A1).
 - **Integers only** for anything scoring-related: counts, scores, percentages are integers
   (`55`, not `55.0`, not `0.55`).
 - **Percentages** are integer 0–100, always accompanied by the raw counts they derive from

@@ -63,7 +63,7 @@ an ancestor's `answeredCount` is the sum of its leaves' — never a re-count of 
 This roll-up is deterministic and uses no per-question data beyond the buckets, so it is the same
 code path whether the set is one session or several.
 
-### 2.3 Mean response time (FR-A1) — reported as a median
+### 2.3 Response time (FR-A1) — reported as a median
 
 Median seconds per answer, derived from the answer log, not from `ScoreResult`:
 
@@ -75,10 +75,9 @@ responseTime = median(elapsed_i over all answered questions of the scope)
 - Only `selected !== null` answers count.
 - Scope is per test / per competency / per session, same as the buckets.
 - Reported as a median with the answer count, never alone.
-- The PRD (FR-A1, MVP_SCOPE §1) says "mean response time". The **statistic is the median**, because
-  a single long pause (a phone call, a distraction) would otherwise dominate a 110-item average. The
-  PRD wording is the one to update; this file owns the statistic, the frontend renders it, and
-  [API_SPECIFICATION.md](./API_SPECIFICATION.md) §1 carries it. The meaning of "MRT" is unchanged.
+- The statistic is the **median**, because a single long pause (a phone call, a distraction) would
+  otherwise dominate a 110-item average. PRD FR-A1, this file and
+  [API_SPECIFICATION.md](./API_SPECIFICATION.md) §1 all state the median; the frontend renders it.
 
 ---
 

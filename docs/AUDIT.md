@@ -69,9 +69,9 @@ a guess: DB-1 (materials) returns an explicit absence envelope and has no table 
 owner decision U-1; REG-1 ships `durationMinutes = NULL`, not 100 or 130 — owner decision U-2. No
 high finding is closed by silence.
 
-Six owner decisions remain open and are listed in the resolution report §10 (material MVP scope;
-duration clause; NAB clause; PRD "mean"→"median" wording; optional extra user stories; whether a
-thresholds-only change must bump `configVersion`).
+Five owner decisions remain open and are listed in the resolution report §10 (material MVP scope;
+duration clause; NAB clause; optional extra user stories; whether a thresholds-only change must bump
+`configVersion`). The PRD response-time wording (U-4) was applied on 2026-12-21.
 
 Prior findings and history below are unchanged.
 
