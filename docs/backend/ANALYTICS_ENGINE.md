@@ -249,11 +249,18 @@ type AnalyticsSnapshot = {
   perTest: Record<Test, MetricValue & { metric: 'accuracy' | 'attainment' }>;
   perCompetency: Record<string, MetricValue & { metric: 'accuracy' | 'attainment' }>; // leaves + ancestors, §2.2
   difficulty: Record<Test, Record<Difficulty, MetricValue>>;         // by aiInitial (§4.1)
+  // Omitted from the shipped response by PO decision 2026-12-15 (AUD-104): the frontend does not
+  // carry these fields, and `empiricalDifficulty` would need new columns plus a migration. The
+  // formulas below stay canonical for a future widening; today they are not part of the wire contract.
+  /*
   empiricalDifficulty: Record<Test, Record<Difficulty, MetricValue>>; // by empirical; empty cells are insufficient_data
+  */
   responseTime: { medianSeconds: number; answeredCount: number };
+  /*
   coverage: Record<string, Coverage>;                                // per competency id, §4.2
   trends: TrendSeries[];                                             // per competency, §5
   consistency: Record<string, Consistency>;                          // per competency, §4.3
+  */
   // Inputs the recommendation ranking needs (RECOMMENDATION_ENGINE.md §2), so it never
   // re-aggregates: the user's own mean per test, and its comparison basis.
   testMean: Record<Test, MetricValue['percent']>;   // integer 0..100, or null when no cell is reportable
@@ -312,9 +319,9 @@ there is no cached aggregate to invalidate and no half-deleted state to reconcil
 Derived analytics and recommendations must **exclude deleted history**. That is guaranteed by
 construction, not by a filter the UI applies: the engine never sees the removed rows.
 
-The two fields that **are** written back are per-question and are recomputed from surviving answers only:
-`difficulty.empirical` and the question's `sampling` counters are not analytics aggregates over sessions
-and carry no session identity. A question whose answers were all deleted loses empirical data and returns
+The field that **is** written back is per-question and is recomputed from surviving answers only:
+`difficulty.empirical` is not an analytics aggregate over sessions
+and carries no session identity. A question whose answers were all deleted loses empirical data and returns
 to `empirical = null` (insufficient data), which is the honest state.
 
 ### 7.4 What deletion does and what it leaves

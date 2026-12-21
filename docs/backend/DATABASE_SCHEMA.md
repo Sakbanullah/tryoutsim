@@ -109,12 +109,14 @@ values are exactly the `ProvisionalApproval` shape in
 | `explanation` | TEXT | |
 | `difficultyAiInitial` | TEXT | `easy` \| `medium` \| `hard` — set at authoring, never rewritten by analytics. Keyed as `difficulty.aiInitial` in the question contract ([QUESTION_SPECIFICATION](../examination/QUESTION_SPECIFICATION.md) §1.1) and in [ANALYTICS_ENGINE](./ANALYTICS_ENGINE.md) §4.1 |
 | `empiricalDifficultyJson` | TEXT (nullable) | `{ band, basis, sampleCount, computedAt }`; NULL until the question's own sample is reportable ([ANALYTICS_ENGINE](./ANALYTICS_ENGINE.md) §4.1). Contract key: `difficulty.empirical`. Two distinct fields, never merged |
-| `lifecycle` | TEXT | `draft` \| `ai_validated` \| `human_reviewed` \| `active` \| `quarantined` \| `rejected` \| `archived` — all seven states of [QUESTION_SPECIFICATION](../examination/QUESTION_SPECIFICATION.md) §3, nothing collapsed |
-| `dynamicEligible` | INT (0/1) | the quality gate is satisfied (§6.3 there); `active` alone is not selectable |
-| `answerKeyValidatedAt` | TEXT (nullable) | activation prerequisite (§3); NULL blocks `active` |
+| `lifecycle` | TEXT | `draft` \| `ai_validated` \| `human_reviewed` \| `active` \| `quarantined` \| `rejected` \| `archived` — the seven states of [QUESTION_SPECIFICATION](../examination/QUESTION_SPECIFICATION.md) §3; the first four are legacy-only or terminal legacy and new rows are written `active` |
+| `dynamicEligible` | INT (0/1) | 1 iff `active` and the latest `validation_record` passes for the current `contentVersion`/`contentHash` (§3.3 there); `active` alone is not selectable |
+| `answerKeyValidatedAt` | TEXT (nullable) | **no longer a gate** — key validity is decided by V-06/V-13 on every write; the column is kept for historical rows and is never written by the current code |
 | `quarantinedReason` | TEXT (nullable) | required iff `lifecycle = 'quarantined'` |
-| `provenanceJson` | TEXT | `Provenance` (origin, model/provider, prompt/version, generationId, **batchId**, generatedAt, sampling) |
-| `contentHash` | TEXT | for dedup/dup-cluster (V-08/09) |
+| `provenanceJson` | TEXT | `Provenance` (origin, model/provider — **reported metadata**, prompt/version, generationId, **batchId**, generatedAt). No `sampling`. Never rendered in the UI |
+| `contentHash` | TEXT | for dedup/dup-cluster (V-08/09). **No unique index**; creation serialises on a transaction-scoped advisory lock (AUD-97) |
+
+**A failed content edit still writes a version.** `question_version` and `validation_record` are append-only, so the failed content is stored as version *n+1* with a `result='fail'` record, while `question.lifecycle='quarantined'` and `dynamicEligible=0`. A new question that fails validation writes nothing at all.
 | `taxonomyVersion` | TEXT | |
 | `contentVersion` | INT | bumps on ANY edit; sessions freeze it (§7.1) |
 
@@ -175,12 +177,12 @@ notification; the final decision remains the user's
 | `decision` | TEXT | `accepted` \| `edited` \| `rejected` \| `reported` \| `repaired` \| `withdrawn` |
 | `activity` | TEXT | `content` \| `batch_decision` \| `sample_review` \| `report_triage` \| `repair` |
 | `editsJson` | TEXT (nullable) | `[{ field, beforeHash, afterHash }]` |
-| `answerKeyValidatedBy`, `answerKeyValidatedAt` | TEXT (nullable) | key validation is separate from content review (§4) |
+| `answerKeyValidatedBy`, `answerKeyValidatedAt` | TEXT (nullable) | key validation is recorded with the content; `question.answerKeyValidatedAt` is **not** a gate (see the `question` table above) |
 | `notes` | TEXT (nullable) | |
 
-These two tables are what make FR-Q2 ("all validation checks and review history") renderable and
-what make the "no path from `draft` to `active` skips the user" guarantee **verifiable after the
-fact** rather than merely intended (DB-2). Both are append-only: nothing is updated or deleted, and
+These two tables make FR-Q2 ("the validation result and review history") renderable and make the
+"every path to `active` ran a passing validation" guarantee **verifiable after the fact** rather than
+merely intended (DB-2). Both are append-only: nothing is updated or deleted, and
 `question.lifecycle` is a cache of the latest state derivable from them.
 
 ### `competency`

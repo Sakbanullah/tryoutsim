@@ -15,9 +15,9 @@ All feature areas of [PRD.md](./PRD.md) §9, at the depth described there:
 | Tryout | Package start (full simulation + three subtests), config bound server-side, accumulated-active-time countdown, navigate/flag, autosave + resume, submit-with-blanks confirmation, result with explanations only after end |
 | Latihan | Submateri picker with stock, untimed default, feedback after every answer, per-option TKP weights, deliberate repeats stated first |
 | Progres | Per-test/submateri accuracy and attainment, mean + per-submateri response time, trend (≥3 comparable sessions), consistency, coverage, both difficulty fields, history deletion |
-| Generation | N questions for a competency set, background job, progress, layered validation (T→Q→K→S), review, provenance, failure taxonomy, restart handling. **No cancel, pause or resume** |
+| Generation | N questions for a competency set, background job, progress, technical validation, provenance, failure taxonomy, restart handling. **No cancel, pause or resume** |
 | Personalised | Deterministic weakness set, numeric evidence, approved material offer, targeted drill, AI ordering/explanation only. A **standalone study-plan feature is out of scope** (§2) |
-| Question bank | Text search + filters (no saved filters), full validation + sampling + version history, lifecycle, report/triage, quarantine, repair, manual one-by-one creation |
+| Question bank | Text search + filters (no saved filters), full validation + version history, lifecycle, report/triage, quarantine, repair, manual one-by-one creation |
 | Materi | Manual or AI-drafted, version history, taxonomy-bound or free note, source requirements, approval gate |
 | AI config | Provider CRUD with presets, connection test, model list + manual Model ID, global default + per-feature overrides, capability flags (auto + manual), write-only key, no fallback, no token/cost |
 | Exam config | List, basis + `Belum Terverifikasi` notice, user-supplied threshold approval, invalidation withholds verdict only |
@@ -65,8 +65,7 @@ labelled **Belum Terverifikasi**, and no screen claims an official pass/fail ver
 
 ## 4. Sizing / batching default
 
-Question-generation batch size is chosen so review sits ≤ 60 s per question
-([PRD.md](./PRD.md) §13 success metrics). **Sampling quota is an unresolved product parameter**: the
-workflow (validate → sample → approve) is in scope, the number is not yet approved and no replacement
-value is assumed ([QUESTION_SPECIFICATION.md](../examination/QUESTION_SPECIFICATION.md) §6.2). Batch size
-is a product constant, not a rule.
+Question-generation batch size is chosen so one request fits the model's context window
+([QUESTION_GENERATION.md](../ai/QUESTION_GENERATION.md) §1). There is no review, approval or sampling
+step to size a batch against ([AUDIT.md](../AUDIT.md) AUD-95). Batch size is a product constant, not a
+rule.

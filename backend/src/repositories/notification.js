@@ -16,7 +16,6 @@ export const EVENT_TYPES = Object.freeze({
   generation_completed: { severity: 'info', titleKey: 'notif.generation_completed', route: '/lainnya/generasi/:id' },
   generation_failed: { severity: 'error', titleKey: 'notif.generation_failed', route: '/lainnya/generasi/:id' },
   generation_interrupted: { severity: 'warning', titleKey: 'notif.generation_interrupted', route: '/lainnya/generasi/:id' },
-  batch_awaiting_sampling: { severity: 'action', titleKey: 'notif.batch_awaiting_sampling', route: '/lainnya/review' },
 });
 
 /** Filters accepted by `GET /notifications` (API_ENDPOINTS §9). */
@@ -24,7 +23,6 @@ const NOTIFICATION_TYPES = Object.freeze([
   'generation_completed',
   'generation_failed',
   'generation_interrupted',
-  'batch_awaiting_sampling',
   'validation_completed',
   'backup_succeeded',
   'backup_failed',

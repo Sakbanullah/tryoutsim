@@ -1,12 +1,11 @@
 # Question Generation
 
-Canonical source for the **generation pipeline**: how a request becomes draft questions in the Bank
-Soal, and how a batch reaches the point where it is usable. Referenced by
-[QUESTION_SPECIFICATION.md](../examination/QUESTION_SPECIFICATION.md) §6 and
+Canonical source for the **generation pipeline**: how a request becomes questions in the Bank Soal.
+Referenced by [QUESTION_SPECIFICATION.md](../examination/QUESTION_SPECIFICATION.md) §6 and
 [PRD.md](../product/PRD.md) §9.5 (FR-G1…FR-G8).
 
 The prompt text is canonical in [PROMPT_SPECIFICATION.md](./PROMPT_SPECIFICATION.md); the provider
-interface in [AI_PROVIDER_ARCHITECTURE.md](./AI_PROVIDER_ARCHITECTURE.md); the validation layers in
+interface in [AI_PROVIDER_ARCHITECTURE.md](./AI_PROVIDER_ARCHITECTURE.md); the validation rules in
 [AI_VALIDATION.md](./AI_VALIDATION.md). This file owns the pipeline and its failure taxonomy; the
 backend execution lives in [GENERATION_JOBS.md](../backend/GENERATION_JOBS.md).
 
@@ -14,82 +13,80 @@ backend execution lives in [GENERATION_JOBS.md](../backend/GENERATION_JOBS.md).
 
 ## 1. Pipeline
 
+AI is **one way to put a question in the bank**, not a separate management system (Product Owner
+2026-11-14). A question that passes the technical checks is stored `active` immediately — no draft, no
+review, no approval, no sampling.
+
 ```mermaid
 flowchart LR
-  R[Request: competencies, difficulty, count, config] --> J[Create job (backend background)]
+  R[Request: competencies, difficulty, count] --> J[Create job (backend background)]
   J --> B[Batch questions]
   B --> P[Provider chat]
-  P --> T[T: parse + shape + V-01..V-13]
-  T -->|fail| Q1[quarantined, reason stored]
-  T -->|ok| Q[Q: AI quality rating]
-  Q -->|off_target| Q1
-  Q -->|ok| K[K: consistency check]
-  K -->|fail| Q1
-  K -->|ok| POOL[batch sampling pool, dynamicEligible=false]
-  POOL --> S[S: user samples the batch]
-  S -->|clean| LIVE[dynamicEligible=true]
-  S -->|findings, scoped| FIX[only the named questions quarantined for repair]
-  FIX --> RE[re-validate T→Q→K, then re-sample]
-  RE --> LIVE
+  P --> C{Answer parses as a question list?}
+  C -->|no| F[batch failed · schema_violation]
+  C -->|yes| V[per question, independently: validation §5]
+  V -->|pass| LIVE[inserted active · dynamicEligible=1]
+  V -->|fail| REJ[rejected · no question row · failing checks reported]
 ```
 
-1. **Request** names `competencyIds` (leaves), `difficulty`, `count`, `configId`.
-2. **Job** records `providerId`, `modelId`, `promptTemplateId`, `promptVersion`, `generationId`.
-3. **Batching** splits `count` into batches sized so review stays ≤ 60 s/question
-   ([PRD.md](../product/PRD.md) §12) and so a prompt fits the model's `maxContextTokens`
+1. **Request** names `competencyIds` (leaves), `difficulty`, `count`.
+2. **Job** records `providerId`, `modelId` (the global model), `promptTemplateId`, `promptVersion`,
+   `generationId`.
+3. **Batching** splits `count` into batches sized so a prompt fits the model's `maxContextTokens`
    ([AI_PROVIDER_ARCHITECTURE.md](./AI_PROVIDER_ARCHITECTURE.md) §6); a batch is the unit of retry and
    of failure.
-4. **Every produced question arrives as `draft`** with a complete `provenance` block — never `active`
-   (US-B2). Regenerating creates a **new** question whose `generationId` differs; it never mutates the
-   old one in place.
-5. **The pipeline runs without the browser.** The user may navigate away or close the browser; the job
-   continues on the backend and the outcome reaches the user through the in-app notification centre
+4. **Every valid question is stored `active`** with a complete `provenance` block. Regenerating creates
+   a **new** question whose `generationId` differs; it never mutates the old one in place.
+5. **The pipeline runs without the browser.** The user may navigate away or close it; the job continues
+   on the backend and the outcome reaches the user through the notification centre
    ([GENERATION_JOBS.md](../backend/GENERATION_JOBS.md) §1,
    [NOTIFICATION_SPECIFICATION.md](../backend/NOTIFICATION_SPECIFICATION.md) §2).
 
 ## 2. Provenance on arrival
 
-Each draft pins: provider, model, prompt template + version, generation id, **batch id**, timestamp. This
-is the `provenance` block of [QUESTION_SPECIFICATION.md](../examination/QUESTION_SPECIFICATION.md) §2; the
-"never official" badge and prohibited-strings rules in §2.1 are enforced here on arrival.
+Each stored question pins: provider, model, prompt template + version, generation id, **batch id**,
+timestamp. This is the `provenance` block of
+[QUESTION_SPECIFICATION.md](../examination/QUESTION_SPECIFICATION.md) §2, stored for traceability only —
+it is never shown in the UI and never filters the bank. The provider/model values are **reported
+metadata** from the configured call, not proof of the model that answered. The official-claim
+prohibition (§2.1, V-12) runs on every question.
 
-## 3. Validation on arrival — automated, every question
+## 3. Validation on arrival
 
-Layer **T** (parse, shape, V-01…V-13) runs on **every** generated question, then **Q** and **K**
-([AI_VALIDATION.md](./AI_VALIDATION.md)). Layer definitions and the quarantine rule are canonical in
-[QUESTION_SPECIFICATION.md](../examination/QUESTION_SPECIFICATION.md) §5.
+The validation run of [QUESTION_SPECIFICATION.md](../examination/QUESTION_SPECIFICATION.md) §5 executes
+on **every** generated question, exactly as it does for a manually written one. Rules that block and
+rules that only warn are listed there; the AI-side view of those rules is
+[AI_VALIDATION.md](./AI_VALIDATION.md).
 
-- A question that fails is **quarantined**, still listed, with the failing layer and check, so the user
-  can repair it — never silently dropped (FR-G3, US-B6).
-- A question that passes all three layers is **not usable yet**: it waits for the batch's sampling gate
-  (§4). Its state is `active` with `dynamicEligible = false`, or `ai_validated` until the batch decision.
-- **Manual questions run T only** and never enter a sampling gate
-  ([QUESTION_SPECIFICATION.md](../examination/QUESTION_SPECIFICATION.md) §6.1).
+- A question that passes is **stored `active` and eligible at once** (FR-G3, US-B6).
+- A question that fails a blocking check is **not stored**: no `question` row is written, and the
+  refusal is counted `rejected` with the failing check ids, so the user can see why and regenerate.
+- **Each question is validated and written on its own.** One failing question never prevents another
+  from being stored, and a question is never half-written: its row, its first version and its validation
+  record commit together.
+- **No sampling gate exists.** There is no batch summary waiting for a decision.
 
-## 4. Batch gate — sample, decide, publish
+## 4. Job report counts
 
-1. When every batch of a job finishes, the batch summary lists `passedForSampling` and `quarantined`,
-   and a `batch_awaiting_sampling` notification is raised.
-2. The user opens the sampling screen, which shows:
-   - the sample the backend drew, with its stated `sampleSize` (the **quota is an unresolved product
-     parameter** — [QUESTION_SPECIFICATION](../examination/QUESTION_SPECIFICATION.md) §6.2 rule 3);
-   - every **Q/K flag** of the sampled items, so the review is aimed;
-   - the batch's counts and the statement that sampling is **not** a guarantee.
-3. The user records an outcome: **clean** (no findings) or **findings** naming specific questions.
-4. `clean` → every `passedForSampling` question becomes `dynamicEligible = true`.
-   `findings` → only the named questions are quarantined; the rest become eligible. A finding declared
-   **systemic** quarantines the whole batch and is stated as such.
-5. The sample size, the outcome and the finding count are stored in `provenance.sampling` and stay
-   visible in the bank forever.
+Canonical definitions ([GENERATION_JOBS.md](../backend/GENERATION_JOBS.md) §3 uses the same words):
+
+| Count | Meaning |
+|---|---|
+| `produced` | questions validated and stored (`active`) |
+| `rejected` | candidates that were read and failed a blocking check |
+| `failed` | batches whose answer could not be processed at all |
+| `unparsed` | candidates present in a batch that could not be identified as a question |
+
+A candidate the parser cannot identify is **`unparsed`**, never `rejected`; a batch that is not a
+question list at all is **`failed`**, never `rejected`.
 
 ## 5. Batching, partial output
 
 - Progress shows batches done/total (FR-G2, US-B1).
-- A batch never half-writes: it is committed atomically (all its drafts or none), and a failed batch is
-  marked failed with its **scrubbed** raw response retained for inspection.
-- **Partial output is first-class.** A job that fails on batch 3 of 5 keeps the questions of batches 1–2,
-  reports `partial: true` with per-batch counts, and the notification says how many questions survived.
-  Partial output is pooled and sampled exactly like a complete batch.
+- A batch's answer is processed question by question; a question that fails is skipped, the rest are
+  stored.
+- **Partial output is first-class.** A job that fails on batch 3 of 5 keeps the questions of batches 1–2
+  and reports per-batch counts `partial: true`.
 - **No pause, no resume, no cancel.** A running job runs to completion
   ([GENERATION_JOBS](../backend/GENERATION_JOBS.md) §2).
 
@@ -101,7 +98,7 @@ Layer **T** (parse, shape, V-01…V-13) runs on **every** generated question, th
 | `auth` | 401/403 — key rejected | no (until key fixed) |
 | `rate_limit` | 429 | yes, honouring retry cap |
 | `malformed_json` | non-JSON or wrong schema despite contract | yes (regenerate) |
-| `schema_violation` | JSON parsed but fails structural validation | yes (regenerate) |
+| `schema_violation` | JSON parsed but not a usable question list | yes (regenerate) |
 | `provider_error` | any other provider/transport failure | yes |
 | `interrupted` | the app stopped while the batch was in flight | yes (explicit retry, §7) |
 
@@ -124,17 +121,18 @@ On restart the backend inspects leftover jobs ([GENERATION_JOBS.md](../backend/G
 | Batch was in flight, no response recorded | Batch marked `interrupted`; **no retry is attempted automatically**; the user is offered "coba lagi" |
 | Batch completed before the stop | Its questions are kept — no duplicate is created on retry |
 
-Duplicate protection is `(generationId, batchId, promptVersion)` plus a `contentHash` check on insertion
-(V-08), so a retried batch can never double-insert a question it already produced.
+Duplicate protection is the `contentHash` check on insertion (V-08), run under a transaction-scoped
+advisory lock shared by every insert path
+([QUESTION_SPECIFICATION.md](../examination/QUESTION_SPECIFICATION.md) §7.1), so a retried batch can
+never double-insert a question it already produced.
 
 ## 8. Regeneration and repair
 
-Regenerating one question issues a new job with `count: 1` and the original's parameters; the result
-is a **new** `draft` row, and it carries `regeneratesQuestionId` in its provenance pointing at the
-original. The original is kept (or rejected/archived by the user), so no provenance record is
-overwritten and the two are never conflated as one question
-([GENERATION_JOBS.md](../backend/GENERATION_JOBS.md) §3).
+Regenerating one question issues a new job with `count: 1` and the original's parameters; the result is
+a **new** question row, and it carries `regeneratesQuestionId` in its provenance pointing at the
+original. The original is kept (or archived by the user), so no provenance record is overwritten and
+the two are never conflated as one question ([GENERATION_JOBS.md](../backend/GENERATION_JOBS.md) §3).
 
-A repaired question (edited after a sampling finding or a report) is **not** a regeneration: it keeps its
-id and gets a new `contentVersion`, and it must pass T → Q → K and be **re-sampled** before it regains
-`dynamicEligible` ([QUESTION_SPECIFICATION.md](../examination/QUESTION_SPECIFICATION.md) §6.4).
+A repaired question (edited after a failed validation or a report) is **not** a regeneration: it keeps
+its id and gets a new `contentVersion`; a passing edit returns it to `active`
+([QUESTION_SPECIFICATION.md](../examination/QUESTION_SPECIFICATION.md) §6.4).

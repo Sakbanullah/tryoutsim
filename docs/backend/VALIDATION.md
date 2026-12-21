@@ -64,17 +64,6 @@ not a field rule. There is **no** request that creates more than one question (n
 | `category` | `enum` `wrong_key` / `ambiguous` / `typo` / `explanation_unclear` / `other` |
 | `note` | `non_empty` when `category = 'other'` |
 
-### batch sampling (`POST /question-batches/:batchId/sample`)
-
-| path | rule |
-|---|---|
-| `outcome` | `enum` `clean` / `findings` / `systemic` |
-| `findings[]` | required and non-empty when `outcome === 'findings'`; each must be a question id of that batch |
-
-The sampling **quota** is not a validation rule: it is an unresolved product parameter
-([QUESTION_SPECIFICATION](../examination/QUESTION_SPECIFICATION.md) §6.2 rule 3). No minimum sample size
-is enforced here until the Product Owner approves one.
-
 ### session (`POST /packages/:id/sessions`)
 
 | path | rule |
@@ -145,7 +134,7 @@ because it is never read back (`keyLast4` only).
 | path | rule |
 |---|---|
 | `competencyIds[]` | non-empty; each a valid leaf |
-| `count` | `int_range` 1..session-max, batch sized so review ≤ 60 s/q (PRD §12) |
+| `count` | `int_range` 1..session-max |
 
 The routed provider+model pair must have a successful connection test recorded, else
 `409 CONFLICT reason:"provider_untested"` ([AI_PROVIDER_ARCHITECTURE](../ai/AI_PROVIDER_ARCHITECTURE.md) §5).

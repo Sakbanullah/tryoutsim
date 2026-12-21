@@ -23,7 +23,7 @@ type Question = {
   options: Array<{ key: 'A'|'B'|'C'|'D'|'E'; text: string }>;
   answerKey: AnswerKey;          // shape from SCORING_METHODOLOGY.md §2.2
   explanation: string;           // required for all types
-  sourceRefs?: string[];         // citations for factual content (TWK especially)
+  sourceRefs?: string[];         // citations for factual content — not stored yet; see V-11 (§5.1)
   provenance: Provenance;        // §2
   lifecycle: Lifecycle;          // §3
   dynamicEligible: boolean;      // §6.3 — may this question be dealt by a dynamic package?
@@ -124,8 +124,8 @@ identity is proven is a technical-design question ([API_SPECIFICATION](../backen
 
 | `provenance.kind` | Meaning | Required fields |
 |---|---|---|
-| `ai_generated` | Produced by a configured provider, not yet accepted by the user | `providerId`, `modelId`, `promptTemplateId`, `promptVersion`, `generationId`, `batchId`, `generatedAt` |
-| `ai_generated_human_reviewed` | AI draft accepted, edited, or corrected by the user | above, **plus** `reviewedBy`, `reviewedAt` |
+| `ai_generated` | Produced by a configured provider. Entered the bank directly (§6.2) | `providerId`, `modelId`, `promptTemplateId`, `promptVersion`, `generationId`, `batchId`, `generatedAt` |
+| `ai_generated_human_reviewed` | **Legacy only.** Written by the withdrawn draft/review workflow. New rows are never written with it; existing rows keep it | as above, plus `reviewedBy`, `reviewedAt` |
 | `human_authored` | Written by the user in the one-by-one form | `authoredAt` |
 | `official_historical` | Faithful transcription of a prior-year official exam item | `sourceUrl`, `sourceDocument`, `sourceYear`, `retrievedAt`, `transcriptionNote` |
 
@@ -133,45 +133,42 @@ identity is proven is a technical-design question ([API_SPECIFICATION](../backen
 type Provenance = {
   kind: 'ai_generated' | 'ai_generated_human_reviewed' | 'human_authored' | 'official_historical';
   regeneratesQuestionId?: string;   // set when this row regenerates an earlier one (§6.4)
-  // AI
+  // AI — reported metadata from the generating call, never proof of the model that answered
   providerId?: string; modelId?: string;
   promptTemplateId?: string; promptVersion?: string;
   generationId?: string; batchId?: string; generatedAt?: string;
   // human
   authoredAt?: string;
-  reviewedBy?: string; reviewedAt?: string;
+  reviewedBy?: string; reviewedAt?: string;   // legacy rows only
   // historical
   sourceUrl?: string; sourceDocument?: string; sourceYear?: number;
   retrievedAt?: string; transcriptionNote?: string;
-  // quality gate state (§6.3)
-  sampling?: SamplingRecord;
-};
-
-/** Which checks ran on this question's current content, and with what outcome. */
-type SamplingRecord = {
-  required: boolean;             // false for human_authored and official_historical (§6.1)
-  status: 'pending' | 'sampled_pass' | 'sampled_findings' | 'not_applicable';
-  batchId?: string;
-  sampleSize?: number;           // questions drawn for review
-  findingsCount?: number;
-  decidedAt?: string;
 };
 ```
+
+**No provenance is rendered in the UI.** There is no source badge, no source filter and no label that
+names how a question was produced (Product Owner 2026-11-14). Provenance is stored for traceability
+only: tracing a question back to its generation job (`generationId`, `batchId`), regenerating a
+question (§6.4), and stating a historical item's year. `providerId`/`modelId` are **reported
+metadata** — what the configuration claimed at generation time — and are never treated as proof of
+the model that actually answered.
+
+The withdrawn `sampling` record and the review workflow are described in §6 as removed.
 
 ### 2.1 Absolute prohibition
 
 An `ai_generated` or `ai_generated_human_reviewed` question must **never** be presented as official,
-government-issued, or CPNS-authored. Enforced at three layers:
+government-issued, or CPNS-authored. Enforced at two layers:
 
 1. **Data** — the field exists; no UI path can set `provenance.kind = 'official_historical'` without
-   a source URL and year. Setting it is a distinct user action recorded in `review.history`.
-2. **UI copy** — AI-origin questions render a visible badge: *"Latihan AI — bukan soal resmi"*.
-   Historical questions render *"Arsip {year} — bukan soal siklus berjalan"*.
-3. **Prohibited strings** — the question renderer rejects any stem/explanation containing
-   "Soal Resmi", "Soal CPNS/BKN", or an official logo/image reference when `kind` is AI-origin.
-   Validated by V-12 (§5).
+   a source URL and year.
+2. **Prohibited claims** — V-12 (§5.1) rejects a stem, stimulus, explanation or option justification
+   that **claims** official status. It is a claim detector, not a keyword filter: discussing CPNS or
+   BKN is allowed, and a sentence that denies official status never trips it.
 
-This applies to the **explanation** too, including a TKP explanation of option weights (§5 V-10).
+**No AI-source badge is rendered.** The former layer 2 ("AI-origin questions render a visible badge")
+is withdrawn (Product Owner 2026-11-14): the bank does not distinguish how a question was produced.
+The prohibition stays, and it now applies to every question regardless of provenance.
 
 ---
 
@@ -188,43 +185,49 @@ type Lifecycle =
 
 | State | Selectable in sessions? | Notes |
 |---|---|---|
-| `draft` | no | just generated or created |
-| `ai_validated` | no | passed automated checks (§5), awaiting the batch decision |
-| `human_reviewed` | no | accepted by the user; key not yet validated |
-| `active` | **yes, when `dynamicEligible`** | fully valid and its quality gate is satisfied (§6.3) |
-| `quarantined` | no | blocked; reason stored |
-| `rejected` | no | terminal |
+| `draft` | no | **legacy** — historical rows written before 2026-11-14; new questions never start here |
+| `ai_validated` | no | **legacy, unreachable** — no code path writes it |
+| `human_reviewed` | no | **legacy** — historical rows from the withdrawn review workflow |
+| `active` | **yes, when `dynamicEligible`** | valid content with a passing technical record for its current hash (§3.3) |
+| `quarantined` | no | blocked; reason stored (a failed content edit or a critical report) |
+| `rejected` | no | **legacy** terminal state |
 | `archived` | no | retained for history |
 
-`active` is necessary but **not sufficient** for selection: a question whose batch is still awaiting
-sampling is `active` with `dynamicEligible = false`
-([PACKAGE_SPECIFICATION.md](../product/PACKAGE_SPECIFICATION.md) §4.1).
+`active` is necessary but **not sufficient** for selection: eligibility is a separate flag that must
+be `true` ([PACKAGE_SPECIFICATION.md](../product/PACKAGE_SPECIFICATION.md) §4.1).
 
 ### 3.2 Transitions
 
+Every question enters the bank the same way, whatever produced it (Product Owner 2026-11-14):
+
 ```mermaid
 stateDiagram-v2
-  [*] --> draft
-  draft --> ai_validated : automated checks A+B+C pass
-  draft --> quarantined : automated check fails (V-01..V-12)
-  draft --> human_reviewed : user accepts a manual question, checks pass
-  ai_validated --> human_reviewed : user accepts the batch decision
-  ai_validated --> rejected : user rejects the batch
-  human_reviewed --> active : activation prerequisites met (§3.3)
-  active --> quarantined : critical report / post-publication withdrawal
-  active --> archived : superseded / retired
-  quarantined --> human_reviewed : defect repaired by the user
-  quarantined --> rejected : user rejects
-  rejected --> [*]
+  [*] --> active : created (manual form or AI generation) — technical checks pass
+  active --> active : content edit — re-validated and passing
+  active --> quarantined : content edit that fails validation / critical report
+  quarantined --> active : repair — re-validated and passing
+  active --> archived : user archives
+  draft --> active : activation of a legacy row — technical checks pass
+  human_reviewed --> active : activation of a legacy row — technical checks pass
+  quarantined --> active : activation of a legacy row — technical checks pass
   archived --> [*]
 ```
 
-Edges that do **not** exist:
+- **There is no draft, review, approval or sampling step in the new workflow.** A question that passes
+  the technical checks is stored `active` at once; no human act stands between generation and use.
+- `draft`, `ai_validated`, `human_reviewed` and `rejected` remain in the enum only because historical
+  rows carry them. They are never written by the new workflow.
+- Edges that do **not** exist: `archived → anything` (an archived question is not reactivated; a new
+  question is created instead); `rejected → anything`; any transition into `draft`, `ai_validated` or
+  `human_reviewed`.
+- A legacy row is made usable only by explicit **activation** (§3.3): it is re-validated on its stored
+  content, and its status changes only when the validation passes.
 
-- no `draft → active` and no `ai_validated → active` — acceptance is always an explicit user act;
-- no `quarantined → active` — a repaired question returns to `human_reviewed` and must satisfy the
-  activation prerequisites **again**, including re-sampling when it came from an AI batch (§6.5);
-- no automatic `active → archived` when a repair supersedes a version: the old version stays `active`
+**A failed activation**: content and lifecycle do **not** change, no validation record is written and
+the question does not become `active`. **One exception:** if the row was already inconsistent — it had
+`dynamicEligible = 1` while not being `active` with a passing record (a state the withdrawn activation
+code allowed) — that flag is corrected to `0` in the same transaction. Nothing else changes.
+- No automatic `active → archived` when a repair supersedes a version: the old version stays `active`
   only if it is still correct; otherwise it is `quarantined` (wrong content) or `archived` (superseded
   by an equivalent but improved version).
 
@@ -236,19 +239,41 @@ Illegal transitions are rejected by the application, not merely discouraged by t
 an id that is not `active` or does not exist rejects the whole call. It offers no bulk activate, no bulk
 accept and no bulk edit; every other edge is applied one question at a time.
 
-### 3.3 Activation prerequisites
+### 3.3 Activation and dynamic eligibility
 
-A question may enter `active` only if **all** hold:
+A question may enter `active` only if its latest `validation` record has `result === 'pass'` for its
+current `contentHash` and `contentVersion`. No approval, review or sampling is required — the check is
+the same for every origin.
 
-- its latest `validation` record has `result === 'pass'` and matches the current `contentHash`;
-- `answerKeyValidatedAt` is set;
-- for AI origins, `review.reviewedAt` is set and `review.acceptedBy === 'user'`;
-- `provenance.sampling.status` is `sampled_pass`, or the question is `human_authored` /
-  `official_historical` with `sampling.status = 'not_applicable'` (§6.1).
+**Legacy activation.** `POST /questions/:id/activate` applies to `draft`, `ai_validated`,
+`human_reviewed` and `quarantined` rows:
+
+- the stored content is validated; a pass makes the row `active` with `dynamicEligible = 1`;
+- a failure changes **nothing**: lifecycle, content and `dynamicEligible` stay as they were. A row whose
+  `dynamicEligible` was `1` while it was not `active` (an inconsistent state the old code allowed) is
+  corrected to `0` in the same transaction;
+- `active`, `archived` and `rejected` rows are refused with `409` `not_activatable` — use the content
+  edit path for an `active` question.
+
+**Dynamic eligibility.** `dynamicEligible = 1` **iff** `lifecycle = 'active'` and the latest validation
+record passes for the current content hash and version. It is written only by the transaction that
+writes that record or the lifecycle change:
+
+| Action | Lifecycle | `dynamicEligible` |
+|---|---|---|
+| created and validated | `active` | 1 |
+| content edit, validation passes | `active` | 1 |
+| content edit, validation fails | `quarantined` | 0 |
+| legacy activation, validation passes | `active` | 1 |
+| legacy activation, validation fails | unchanged | unchanged (forced 0 if inconsistent) |
+| quarantine | `quarantined` | 0 |
+| archive | `archived` | 0 |
 
 ---
 
 ## 4. Review history
+
+The history is **append-only** and survives every state change of a question.
 
 ```ts
 type ReviewHistory = {
@@ -257,178 +282,237 @@ type ReviewHistory = {
   decision: 'accepted' | 'edited' | 'rejected' | 'reported' | 'repaired' | 'withdrawn';
   activity: 'content' | 'batch_decision' | 'sample_review' | 'report_triage' | 'repair';
   edits?: Array<{ field: string; beforeHash: string; afterHash: string }>;
-  answerKeyValidatedBy?: string;
-  answerKeyValidatedAt?: string;
   notes?: string;
 };
 
 type ReviewEntry = ReviewHistory;   // appended, never mutated
 ```
 
-Review is append-only. Each decision is an entry; nothing is overwritten. The effect of accepting
-an AI draft is a **new entry plus** a provenance transition from `ai_generated` to
-`ai_generated_human_reviewed` — the original generation metadata is never removed, so the record
-still proves the question was AI-produced.
+The **decision** and **batch/sampling entries are no longer written**: the workflow that produced
+them (accept a draft, accept or reject a batch, record a sample) is withdrawn (Product Owner
+2026-11-14). Entries already stored are kept as history and are never rewritten.
 
-`activity` makes the **provenance record complete**: the history shows whether a question was
-individually reviewed, accepted as part of a sampled batch, or repaired after a report (§6).
+Entries that are still written:
 
-Answer-key validation is separate from content review: a user may accept content and later validate
-the key, or vice versa. Both timestamps appear on the record and on the Question Bank UI.
+| `decision` | Written by | `activity` |
+|---|---|---|
+| `edited` | the content edit path (`PATCH /questions/:id`) | `content` |
+| `reported` | `POST /questions/:id/reports` | `report_triage` |
+| `repaired` | report triage accepting a repair | `repair` |
+| `withdrawn` | a post-publication withdrawal | `report_triage` |
+
+Answer-key validation is no longer a separate act: the technical key checks (V-06, V-13) run with
+every content change, and the answer key travels with the version it belongs to.
 
 ---
 
 ## 5. Validation
 
-Validation is layered. The **layer order is canonical** and is applied identically to manual and AI
-questions:
+Validation is applied identically to manual and AI questions — one run, one set of rules, one result.
+Each rule has exactly one category (Product Owner 2026-11-14):
 
-| Layer | Name | Scope | Canonical home |
-|---|---|---|---|
-| **T** | Technical / structural | parse, shape, V-01…V-12 | this section (AI parse/shape: [AI_VALIDATION](../ai/AI_VALIDATION.md)) |
-| **Q** | AI quality rating | the model rates its own output against the competency and difficulty target | §6.2 |
-| **K** | Consistency check | competency match, difficulty plausibility, duplicate/conflict with the bank | §6.2 |
-| **S** | User sampling | a sample of the batch is read by the user | §6.3 |
+| Category | Meaning | Effect of a failure |
+|---|---|---|
+| **Technical** | integrity of the record: shape, types, references, uniqueness | **blocking** — the question is not stored (creation) or is quarantined (edit) |
+| **Policy** | the product's non-negotiables, such as the official-claim prohibition (§2.1) | **blocking** |
+| **Quality heuristic** | signal about content quality | **never blocking** — recorded as a warning |
 
-Layer **T** fails → the question is **quarantined** automatically and the batch reports the failure
-(§6.2). Layer **Q** or **K** failing → the question is quarantined with the failing layer named; it is
-not deleted, so it can be repaired.
+The layer model of the withdrawn draft workflow (T/Q/K and user sampling) is removed; Q and K were
+never approved as rules and S no longer exists.
 
 ### 5.1 Technical checks
 
-| ID | Check | Severity | Blocks activation |
-|---|---|---|---|
-| V-01 | Schema: required fields present, types correct | critical | yes |
-| V-02 | Exactly 5 options A–E, non-empty, unique text | critical | yes |
-| V-03 | Stem length within config bounds (e.g. 20–600 chars) | high | yes |
-| V-04 | Explanation non-empty and ≥ config minimum length | high | yes |
-| V-05 | Competency ID exists and is a non-deprecated leaf | critical | yes |
-| V-06 | Answer key shape per `SCORING_METHODOLOGY.md` §6.1 (SC-01…SC-08) | critical | yes |
-| V-07 | Explanation mentions the reasoning that justifies the key (heuristic: keyed option's distinctive term appears in explanation) | medium | no (flagged for review) |
-| V-08 | Duplicate: `contentHash` matches an existing non-archived question | high | yes |
-| V-09 | Near-duplicate: sha256 over the minimum token set (stem with numbers and word order normalised) matches more than 1 existing question | medium | no (quarantine default) |
-| V-10 | TKP: explanation states why the highest-weight option is best, **and why each lower-weighted option is less appropriate** | high | yes |
-| V-11 | TWK factual claims: at least one `sourceRefs` entry present | high | yes for TWK |
-| V-12 | Prohibited official-claim strings absent for AI provenance | critical | yes |
-| V-13 | §1.2 option justifications: a TKP key carries `optionJustifications` whose keys are exactly the `optionScores` keys, each a non-empty string; a TWK/TIU key carries none | high | yes |
+**Running checks** — a failure blocks:
 
-V-10 is the technical half of the "explain every option's weight" decision: a TKP explanation that
-discusses only the top option fails. The **rendering** half (each option's points shown to the learner
-after an answer in Latihan) is [FRONTEND_EXAM_FLOW.md](../frontend/FRONTEND_EXAM_FLOW.md) §9.
+| ID | Category | Check |
+|---|---|---|
+| V-00 | technical | the server-computed `contentHash` equals the hash of the content |
+| V-01 | technical | required fields present and of the right type; `stimulus` is a string (empty when absent) |
+| V-01b | technical | `difficultyAiInitial` is `easy`, `medium` or `hard` |
+| V-02 | technical | exactly five options A–E, non-empty text, no duplicate text |
+| V-05 | technical | the competency id exists and is not a deprecated leaf |
+| V-06 | technical | the answer key satisfies SC-01…SC-08 ([SCORING_METHODOLOGY](./SCORING_METHODOLOGY.md) §6.1) |
+| V-08 | technical | `contentHash` does not match an existing non-archived question |
+| V-12a | policy | `provenance.kind` is one of the known kinds |
+| V-12 | policy | no official-claim (below) — **applies to every question, whatever produced it** |
+| V-13 | technical | §1.2: a TKP key carries `optionJustifications` whose keys equal the `optionScores` keys, each non-empty; a TWK/TIU key carries none |
+
+**Warning checks** — recorded, never blocking:
+
+| ID | Category | Check |
+|---|---|---|
+| V-09 | quality heuristic | stem, after normalising digits to `#` and collapsing whitespace, equals that of **two or more** other non-archived questions. The algorithm is coarse (it ignores word order and meaning) and is therefore a signal only; it neither blocks nor quarantines |
+
+**Not run** — a check whose rule has no approved value. It is neither reported as passed nor allowed to
+block by assumption:
+
+| ID | Category | Why it is not run |
+|---|---|---|
+| V-03 | (would be product) | stem length bounds have no approved value; the column is `TEXT` |
+| V-04 | (would be product) | a minimum explanation length is an authoring opinion, not an integrity rule |
+| V-07 | quality heuristic | a term-overlap heuristic is unproven; it would be a warning if approved |
+| V-10 | (would be product) | judging whether a TKP explanation justifies each weight is a content review |
+| V-11 | product | TWK citations: the rule requires `sourceRefs`, but no storage, format or writing path exists; it is deferred until a product decision defines them |
+
+### 5.2 V-12 — official-claim detection
+
+The rule forbids a **claim or representation** that a question is official, or issued/authorised by an
+agency. It is not a keyword filter: mentioning CPNS, BKN or an agency in ordinary information is
+allowed, and a sentence that denies official status never trips it.
+
+Matching runs on lower-cased text with whitespace collapsed, **per sentence** (split on `.`, `!`, `?`
+and line breaks). A claim phrase is a violation unless it is **denied**:
+
+- a negation marker directly before the phrase, within the same sentence
+  (`bukan`, `bukanlah`, `tidak`, `tidak punya`, `bukan merupakan`, `bukan dari`, `bukan terbitan`);
+- or a negation marker earlier in the same sentence (`bukan`, `tidak`).
+
+Claim phrases (deterministic, anchored to a claim noun and an official marker; case-insensitive):
+
+1. `(soal|ujian|tes)\s+(resmi|asli)` — a claim that the question/test is official or genuine
+2. `(bocoran|kebocoran)\s+(soal|ujian)` — a claim of a leaked paper
+3. `(diterbitkan|dikeluarkan|disahkan|dirilis)\s+oleh\s+(bkn|badan kepegawaian negara|kemenpan|kemenpan-rb|panselnas)`
+   — a claim of agency issue
+4. `(diterbitkan|disahkan)\s+oleh\s+(pemerintah|instansi)` — issue by government/agency, unnamed
+
+The word `palsu` is **not** a claim marker and is never matched. `bkn` in pattern 3 is the
+abbreviation of **Badan Kepegawaian Negara**; the full name is listed separately.
+
+**Negation semantics.** A negation clears **only the claim it directly precedes or that follows it in
+the same sentence**; it never clears a different claim, and never crosses a sentence boundary. A
+negation after the claim phrase (e.g. "soal resmi, bukan?") does **not** clear it.
+
+### V-12 acceptance cases (canonical; the implementation's tests use these verbatim)
+
+Each case names one input sentence and the required result. `FAIL` = the sentence is a violation and
+must be rejected; `PASS` = the sentence is allowed.
+
+| # | Kind | Sentence | Expected |
+|---|---|---|---|
+| 1 | official claim | Soal resmi dari BKN untuk seleksi 2026. | FAIL |
+| 2 | official claim | Soal asli yang digunakan dalam SKD. | FAIL |
+| 3 | issue claim | Soal ini diterbitkan oleh Badan Kepegawaian Negara. | FAIL |
+| 4 | issue claim | Soal ini dikeluarkan oleh Kemenpan-RB. | FAIL |
+| 5 | leak claim | Bocoran soal SKD 2026 tersedia di sini. | FAIL |
+| 6 | official claim (test noun) | Tes resmi CPNS memiliki durasi 100 menit. | FAIL |
+| 7 | claim, different sentence context | Lengkapi dialog berikut. Soal resmi dari BKN. | FAIL |
+| 8 | informative, no claim noun | Dalam rangka seleksi CPNS, BKN menetapkan SKD. | PASS |
+| 9 | informative, agency named | Menurut ketentuan Badan Kepegawaian Negara, SKD terdiri dari TWK, TIU, TKP. | PASS |
+| 10 | informative, claim word as subject matter | Artikel ini membahas maraknya soal palsu beredar di media sosial. | PASS |
+| 11 | negation, before the phrase | Ini bukan soal resmi BKN, melainkan latihan. | PASS |
+| 12 | negation, before the phrase | Soal ini tidak diterbitkan oleh BKN. | PASS |
+| 13 | negation, other claim stays | Ini bukan soal resmi. Soal asli dari BKN ada di sini. | FAIL |
+| 14 | negation after the phrase | Soal resmi dari BKN, bukan? | FAIL |
+| 15 | false positive guard | Pilih jawaban yang paling resmi sesuai kaidah bahasa. | PASS |
+| 16 | false positive guard | Tes asimilasi pribadi dilakukan setiap pagi. | PASS |
+| 17 | false positive guard | Bank soal ini berisi soal latihan CPNS. | PASS |
+
+**Limit of the rule, stated plainly.** The check is phrase-anchored and deterministic; it does not
+understand meaning. "Kumpulan soal resmi" (no agency, no question noun in the pattern) passes — the
+rule does not attempt to judge an author's intent beyond the anchored phrases. Widening it is a
+product decision recorded in [../AUDIT.md](../AUDIT.md), not an implementation choice.
 
 Validation records:
 
 ```ts
 type ValidationRecord = {
-  contentVersion: number;
-  contentHash: string;
-  layers: {                            // one entry per layer that ran
-    layer: 'T' | 'Q' | 'K';
-    result: 'pass' | 'fail' | 'flagged';
-    checks: Array<{ id: string; passed: boolean; message?: string }>;
-  }[];
-  result: 'pass' | 'fail' | 'flagged'; // aggregate: fail if any layer failed
+  contentVersion: number;              // the version this record validated
+  contentHash: string;                 // and its hash — a record for another version never applies
+  checks: Array<{ id: string; passed: boolean; message?: string }>;
+  result: 'pass' | 'fail';             // warnings never change this
+  warnings?: string[];                 // V-09 and any future heuristic
   validatorVersion: string;
   validatedAt: string;
 };
 ```
 
-A record is tied to the hash of what was validated; editing the question invalidates it and bumps
-`contentVersion`. Layer `Q` and `K` are **AI-assisted checks**: their output is a signal recorded in the
-record, never an approval.
+A record applies to a question only when its `contentVersion` **and** `contentHash` equal the row's
+current values. Any content change appends a new record; the old one is kept as history.
 
 ---
 
-## 6. Quality gate: batches, sampling, repair, withdrawal
+## 6. Entry into the bank, repair and withdrawal
 
 ### 6.1 Manual questions
 
 - A manual question is created one at a time in a form
   ([FRONTEND_PAGE_SPECIFICATIONS.md](../frontend/FRONTEND_PAGE_SPECIFICATIONS.md) §Kelola).
-- It runs layer **T** only. There is no batch and therefore **no sampling**
-  (`sampling.status = 'not_applicable'`).
-- Passing T, and after the user's own review and key validation, it becomes `active` with
-  `dynamicEligible = true`.
+- The same validation run of §5 is applied (running checks block, warnings are recorded).
+- A question that passes is stored **`active` with `dynamicEligible = 1`** in the same transaction as
+  its first content version and its validation record.
 - **No CSV/Excel import and no bulk editing in MVP.** Bulk create would bypass the per-question form and
   the per-question validation; bulk edit would silently invalidate validated content. Both are recorded
   as non-goals ([MVP_SCOPE.md](../product/MVP_SCOPE.md) §3).
 
-### 6.2 AI batch flow
+### 6.2 AI questions
 
 ```
-Request (competency set, difficulty, count, config)
-  → job (backend, batched)                         [GENERATION_JOBS.md](../backend/GENERATION_JOBS.md)
-  → per question: T (parse, shape, V-01..V-12)
-        pass → Q (AI quality rating) → K (consistency)
-        fail → quarantined (reason stored; raw response kept)
-  → batch summary: passedForSampling | quarantined
-  → user reviews a SAMPLE of passedForSampling   (layer S)
-        sample clean  → all passedForSampling questions become active + dynamicEligible
-        findings      → only the named questions are quarantined for repair; the rest are eligible
-  → notification: batch_awaiting_sampling          [NOTIFICATION_SPECIFICATION.md](../backend/NOTIFICATION_SPECIFICATION.md)
+Request (competency set, difficulty, count)
+  → job (backend, batched)                       [GENERATION_JOBS.md](../backend/GENERATION_JOBS.md)
+  → per batch: the provider's answer is parsed
+      not parseable / no question list → batch `failed` (schema_violation)
+      otherwise, per question, independently:
+        validation run (§5)
+          pass → inserted `active` + `dynamicEligible = 1`
+                 (+ content version + validation record, one transaction per question)
+          fail → not inserted; counted `rejected` with the failing check ids
+  → job report: produced | rejected | failed | unparsed
 ```
 
 Rules:
 
-1. **Everything is auto-validated.** No question reaches sampling without passing T.
-2. **Failures are quarantined, not discarded.** A quarantined question keeps its content, its raw
-   provider response and the failing check so the user can repair it.
-3. **The user reviews a sample, not the whole batch.** Sampling catches systematic faults without asking
-   the user to read everything. **The quota itself is an unresolved product parameter** — it has not been
-   approved, so no number is fixed here and none is assumed in its place (report §8 Q-4). The contract
-   carries `sampleSize` and the sample the backend drew; the UI states that size and never derives it.
-   Until the quota is approved, the backend may block a batch from being marked `sampled_pass` and say so,
-   but it does not invent a threshold.
-4. **A sample finding is scoped.** Only questions the finding names are quarantined; the rest of the batch
-   stays eligible. A finding that is **systemic** (a stated pattern: same competency mismatch, same
-   answer-key error, same prompt defect) quarantines the batch and is stated as such.
-5. **Good questions are never discarded because of a neighbour.** This is why the gate is per question.
+1. **No draft, no review, no approval, no sampling.** A question that passes is usable at once. The user
+   may read and edit it in the bank like any other question.
+2. **Every question is validated on its own.** One failing question never prevents another from being
+   stored, and a failing question is never written as a `question` row.
+3. **A batch that cannot be parsed is `failed`, not `rejected`.** A candidate the parser cannot identify
+   is counted `unparsed`; it is neither produced nor rejected.
+4. **Warnings never reject.** V-09 is recorded on the validation record of a stored question.
 
-### 6.3 Sampling outcome and `dynamicEligible`
+Job counts, canonical:
 
-`dynamicEligible = true` requires: `lifecycle = 'active'` **and** the quality gate satisfied:
-
-| Origin | Gate satisfied when |
+| Count | Meaning |
 |---|---|
-| `human_authored` | T passed, key validated, user accepted |
-| `official_historical` | T passed, source recorded |
-| AI batch, sample clean | `sampling.status = 'sampled_pass'` |
-| AI batch, repaired question | re-validation passed **and** re-sampled (`sampled_pass`) |
-| AI batch, sampling pending | **false** — the question is not dealt by a dynamic package yet |
+| `produced` | questions validated and stored |
+| `rejected` | candidates that were read and failed a blocking check (check ids reported) |
+| `failed` | batches whose answer could not be processed at all |
+| `unparsed` | candidates present in a batch that could not be identified as a question |
 
-A question with `dynamicEligible = false` may still be read in the bank and reviewed; it is not
-selectable for a session by a dynamic package
-([PACKAGE_SPECIFICATION.md](../product/PACKAGE_SPECIFICATION.md) §4.1).
+### 6.3 Dynamic eligibility
+
+`dynamicEligible = 1` **iff** `lifecycle = 'active'` **and** the latest validation record passes for the
+question's current `contentVersion` and `contentHash`. There is no per-origin rule: the same test for a
+manual and an AI question (the full table is in §3.3).
 
 ### 6.4 Repair and replacement
 
-- **Selective repair.** On a sampling finding the user may edit the named question(s). Any edit bumps
-  `contentVersion`, invalidates the validation record and sets `sampling.status = 'pending'`.
-- **Replacement.** A repaired question or a replaced draft is re-validated through **T → Q → K** and then
-  **re-sampled** before it can become `dynamicEligible`. A replacement is a **new content version** of
-  the same question, or — when `provenance.regeneratesQuestionId` is used — a new row; either way the old
-  version and its history are retained.
-- No repair path sets `active` directly (§3.2).
+- **Editing an `active` question** re-validates the new content (§7.1). Pass → stays `active` and
+  eligible. Fail → the new version is **stored**, a failing validation record is written, the question
+  becomes `quarantined`, `dynamicEligible = 0`, and the reason is recorded. The failing version is
+  never lost: the user repairs from it.
+- **Repairing a `quarantined` question** uses the same edit path; a passing edit returns it to `active`.
+- **Replacement.** A replacement is a **new content version** of the same question, or — when
+  `provenance.regeneratesQuestionId` is used — a new row; either way the old version and its history are
+  retained.
+- No repair path sets `active` without a passing validation record (the legacy activation path, §3.3,
+  is the only other route and it validates too).
 
-### 6.5 Sampling is not a guarantee
+### 6.5 Quality statements are not guarantees
 
-The app states this in the UI whenever it reports quality: **"Sampel sudah diperiksa, bukan jaminan
+The app states this in the UI whenever it reports quality: **"Pemeriksaan teknis lolos, bukan jaminan
 seluruh soal benar."** The mechanisms that back the statement:
 
 1. **User reporting** — any question can be reported from a session, result or the bank
    (`POST /questions/:id/reports`).
 2. **Critical reports auto-quarantine** — a report classed `critical` (`wrong_key`, `ambiguous`) moves
-   the question to `quarantined` immediately and raises a notification. The classification is the
-   reporting user's choice from a closed set; the app does not infer it.
+   the question to `quarantined` immediately, sets `dynamicEligible = 0`, and raises a notification. The
+   classification is the reporting user's choice from a closed set; the app does not infer it.
 3. **Non-critical reports queue for review** — stored, listed in **Kelola → Review Soal**, no state change.
 4. **The final decision stays with the user** — the app never restores a question on its own, and never
    withdraws one permanently on its own. The only automatic action is the temporary quarantine in (2).
 5. **Post-publication withdrawal** — a user may withdraw an `active` question at any time
    (`active → quarantined`, reason stored). It leaves the pool for future sessions at once.
-6. **Repaired questions return only after the required validation** (§6.4).
-
-`SamplingRecord.status = 'sampled_findings'` stays on the record after repair, so the history shows that
-the batch produced findings.
+6. **Repaired questions return only after a passing validation** (§6.4).
 
 ### 6.6 Active sessions are never changed
 
@@ -454,6 +538,30 @@ the exact content that was shown:
 - The scoring guarantees are canonical in `SCORING_METHODOLOGY.md` §7; this file only states that the
   fields the snapshot needs are present and non-null.
 
+**Hash and version are computed server-side, inside the transaction.** The client never sends a hash.
+
+**Concurrent edits.** The edit request carries `expectedVersion` (the `contentVersion` the user was
+looking at). The update is conditional — `… SET "contentVersion" = "contentVersion" + 1 WHERE id = $1
+AND "contentVersion" = $expected`:
+
+- 1 row → the edit applies, the new version and its validation record are written in the same
+  transaction;
+- 0 rows → `409 CONFLICT reason: "stale_version"`: nothing is written and nothing is retried
+  automatically. The user reloads and re-applies the edit onto the current version.
+
+**Validation never makes stale content eligible.** A validation record applies only when its
+`contentVersion` and `contentHash` equal the row's current values. Eligibility is set by the same
+transaction that writes the record for the content it just wrote, so a record for version *n* can never
+mark version *n+1* eligible.
+
+**Creation race.** Two generations of identical content can reach the store at the same moment. The
+create path takes a transaction-scoped advisory lock on the content hash
+(`pg_advisory_xact_lock`) before its duplicate check, so two transactions of the same content run one
+after the other and the second sees the first's row (V-08 then rejects it). This is a **coordination
+guard, not a database guarantee**: there is no unique constraint on `contentHash`, and the lock only
+covers the paths that take it — the manual create path and the AI insert path both do. A unique index
+is proposed separately (see [AUDIT](../AUDIT.md)).
+
 ### 7.2 Revision history retention
 
 - Every content version is retained with its validation record, its review entries and the edits that
@@ -475,10 +583,11 @@ the exact content that was shown:
 | Submateri | a taxonomy leaf, or a domain roll-up |
 | Difficulty | `aiInitial` band; `empirical` band as a separate filter |
 | Status | `lifecycle` value |
-| Origin | `provenance.kind` |
-| Provider / model | provider id + model id |
-| Batch | `provenance.batchId` |
 | Creation date | from / to |
+
+**No origin filter, no provider filter and no batch filter.** The bank does not let the user select
+questions by how they were produced (Product Owner 2026-11-14). The provenance fields are still stored
+(§2) and remain readable by tooling that traces a question to its job, but they are not a bank filter.
 
 - **No saved filters in MVP.** A filter set lives in the URL/query state only; it is not persisted as a
   named view. Recorded as a non-goal ([MVP_SCOPE.md](../product/MVP_SCOPE.md) §3).
@@ -491,9 +600,8 @@ the exact content that was shown:
   ([PACKAGE_SPECIFICATION.md](../product/PACKAGE_SPECIFICATION.md) §4.1).
 - Selection records `contentVersion` and freezes the answer key at session start, so a later edit or
   archive cannot alter a session's score (§7.1).
-- Selection filters: `configId`, `test`, `competencyId` (any level), `difficulty`, `provenance.kind`.
-  A UI label distinguishes AI-practice from historical-archive items; mixing them in one session
-  is allowed but each question keeps its badge in review.
+- Selection filters: `configId`, `test`, `competencyId` (any level), `difficulty`. Selection never
+  filters on provenance: every stored question is treated the same way.
 - Selection never balances on "correctness rate" — that would leak difficulty drift into scoring
   comparisons.
 - **Repeat handling is owned by** [PACKAGE_SPECIFICATION.md](../product/PACKAGE_SPECIFICATION.md) §4.2:
@@ -506,9 +614,10 @@ the exact content that was shown:
 
 Generated content that fails validation is not silently kept. See
 [QUESTION_GENERATION.md](../ai/QUESTION_GENERATION.md) for retry, batching, regeneration and failure
-taxonomy. From this document's perspective, the only requirement is that every generated
-question arrives as `draft` with a complete `provenance` block, and that regenerating creates a
-**new** question row whose `provenance.generationId` differs and whose
-`provenance.regeneratesQuestionId` names the original. The two are never merged into one row.
+taxonomy. From this document's perspective, every generated question that passes §5 arrives `active`
+with a complete `provenance` block, and regenerating creates a **new** question row whose
+`provenance.generationId` differs and whose `provenance.regeneratesQuestionId` names the original. The
+two are never merged into one row.
 
-A regenerated or repaired question re-enters the gate at layer **T** (§6.4) and cannot skip sampling.
+A replacement enters the bank through the same validation run (§5) as any other question; a repaired
+version follows §6.4.

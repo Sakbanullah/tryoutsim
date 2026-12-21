@@ -118,9 +118,7 @@ matching `-ink`/semantic colour, never pure `--text` on a saturated fill.
 | config `historical` | info | **Arsip {tahun}** | Kelola → Konfigurasi Ujian only |
 | config `provisional` | warning-weak | **Belum Terverifikasi** | Kelola → Konfigurasi Ujian; result note only when a verdict is involved |
 | config approval valid | warning | **Disetujui sementara** | Kelola → Konfigurasi Ujian only |
-| provenance `ai_generated*` | lavender | **Latihan AI — bukan soal resmi** | every question surface |
 | provenance `official_historical` | info | **Arsip {tahun} — bukan soal siklus berjalan** | every question surface |
-| provenance `human_authored` | surface-muted | **Soal buatanmu** | every question surface |
 | material draft | warning-weak | **Draf — belum disetujui** | Materi |
 | material unverified source | warning-weak | **Sumber belum terverifikasi** | Materi, recommendation |
 | sample `insufficient_data` | surface-muted | **Belum cukup data** | results, Progres |

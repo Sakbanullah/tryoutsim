@@ -273,9 +273,9 @@ type Difficulty = {                // QUESTION_SPECIFICATION §1.1 — two separ
                sampleCount: number; computedAt: string } | null
 }
 
-type Lifecycle =                   // QUESTION_SPECIFICATION §3 — seven states
-  | 'draft' | 'ai_validated' | 'human_reviewed' | 'active'
-  | 'quarantined' | 'rejected' | 'archived'
+type Lifecycle =                   // QUESTION_SPECIFICATION §3 — new rows are written 'active' only
+  | 'draft' | 'ai_validated' | 'human_reviewed' | 'active'   // first three: legacy rows
+  | 'quarantined' | 'rejected' | 'archived'                // 'rejected': legacy terminal
 
 type ProvenanceKind =
   | 'ai_generated' | 'ai_generated_human_reviewed' | 'human_authored' | 'official_historical'
@@ -389,18 +389,22 @@ type GenerationJob = {             // GENERATION_JOBS §2–§3
   providerId: string
   modelId: string
   batches: Array<{ batchId: string; status: 'completed' | 'failed' | 'interrupted'
-                   produced: number; quarantined: number; failureCategory?: string }>
-  produced: number
-  quarantined: number
+                   produced: number; rejected: number; unparsed: number; failureCategory?: string }>
+  produced: number         // stored active
+  rejected: number         // read, but failed a blocking check
+  failed: number           // batches whose answer could not be processed at all
+  unparsed: number         // candidates not identifiable as a question
   partial: boolean
-  awaitingSampling: boolean
+  questions: Array<{ questionId: string; stem: string; lifecycle: string }>
 }
 ```
 
 `Provenance`, `ReviewHistory` and `ValidationRecord` are imported verbatim from
 [QUESTION_SPECIFICATION](../examination/QUESTION_SPECIFICATION.md) §2, §4, §5 — not restated.
 `Provider`, `ModelCapabilities` and `AiRouting` are imported from
-[AI_PROVIDER_ARCHITECTURE](../ai/AI_PROVIDER_ARCHITECTURE.md) §3–§4.
+[AI_PROVIDER_ARCHITECTURE](../ai/AI_PROVIDER_ARCHITECTURE.md) §3–§4. `AiRouting` there is the
+**baseline** shape (a global default plus per-task entries); it is not redefined here, and an
+unapproved change to it is not to be assumed by any screen.
 
 ## 4. Render rules encoded above
 

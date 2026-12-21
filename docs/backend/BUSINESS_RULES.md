@@ -43,21 +43,34 @@ changed rule keeps its ID and states what changed.
 ## 3. Questions (→ [QUESTION_SPECIFICATION](../examination/QUESTION_SPECIFICATION.md))
 
 - **BR-Q1 — provenance on arrival.** Any created question carries `Provenance` (origin, provider,
-  model, prompt + version, generation id, **batch id**, timestamps) (§2).
-- **BR-Q2 — validation gates.** Reaching `active` requires `human_reviewed` first,
-  `answerKeyValidatedAt` set, the latest T (V-01…V-13) run passing against the current `contentHash`,
-  **and** the provenance's sampling gate satisfied when the question came from an AI batch (§3.3, §6.3).
-- **BR-Q3 — lifetime.** Seven states — `draft` → `ai_validated` → `human_reviewed` → `active` →
-  `archived`, plus `quarantined` and `rejected` — with only the transitions in §3. A direct
-  `draft`→`active`, `ai_validated`→`active` or `quarantined`→`active` is not a legal transition.
-- **BR-Q4 — `active` is not `eligible`.** Selection additionally requires `dynamicEligible = true`
-  ([PACKAGE_SPECIFICATION](../product/PACKAGE_SPECIFICATION.md) §4.1).
+  model, prompt + version, generation id, **batch id**, timestamps) (§2). Provenance is never rendered
+  in the UI and never filters the bank; it exists for traceability.
+- **BR-Q2 — validation gates.** A question is stored `active` only when the running checks of
+  QUESTION_SPECIFICATION §5.1 pass for its content. The check is the same for a manual and an AI
+  question. **No review, approval or sampling stands between creation and use.** The legacy activation
+  path re-validates stored content; when it fails, content and lifecycle are unchanged — the one
+  exception is an inconsistent `dynamicEligible = 1`, corrected to `0` in the same transaction.
+- **BR-Q3 — lifetime.** New questions enter `active` directly. The legacy states `draft`,
+  `ai_validated`, `human_reviewed` and `rejected` remain in the enum for historical rows and are never
+  written by the new workflow. From `active`, a question can only be quarantined or archived; an
+  archived question is not reactivated.
+- **BR-Q4 — `active` is not `eligible`.** `dynamicEligible = 1` iff the question is `active` **and** its
+  latest validation record passes for its current version and hash; selection requires it
+  ([PACKAGE_SPECIFICATION](../product/PACKAGE_SPECIFICATION.md) §4.1). Quarantine and archive set it to
+  `0`.
 - **BR-Q5 — no import, no bulk edit.** Manual entry is one question at a time; CSV/Excel import and bulk
   editing are out of MVP scope (MVP_SCOPE §3).
-- **BR-Q6 — sampling is not a guarantee.** The app states what was sampled and keeps the report and
-  withdrawal path open after publication (§6.5).
+- **BR-Q6 — validation is not a guarantee.** A passing technical check is not a quality warranty; the
+  app keeps the report and withdrawal path open after publication (§6.5).
 - **BR-Q7 — history is retention, not deletion.** Question versions, validation records and review
-  entries are never deleted (§7.2).
+  entries are never deleted (§7.2). A failed edit stores its version and its failing validation record.
+
+- **BR-Q8 — creation and edit fail differently.** A **new** question (manual or generated) that fails a
+  blocking check is not stored at all. An **edit** of an existing question that fails one is stored as a
+  new failed version: the version and a failing validation record are written, the question becomes
+  `quarantined`, `dynamicEligible = 0`, and the user repairs from that stored version. Both run the same
+  validator and both are transactional; only the consequence of failure differs. An edit whose
+  `expectedVersion` is stale is `409 stale_version` and writes nothing.
 
 ## 4. AI (→ [AI_PROVIDER_ARCHITECTURE](../ai/AI_PROVIDER_ARCHITECTURE.md))
 

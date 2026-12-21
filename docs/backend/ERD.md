@@ -137,13 +137,13 @@ erDiagram
     text id PK
     text competencyId FK
     text test
-    text lifecycle "7 states"
+    text lifecycle "7 states; new rows are active"
     text difficultyAiInitial
     text empiricalDifficultyJson "nullable"
-    int dynamicEligible
+    int dynamicEligible "1 iff active and validation passes"
     text contentHash
     int contentVersion
-    text answerKeyValidatedAt "nullable"
+    text answerKeyValidatedAt "nullable; legacy, no longer a gate"
   }
   QUESTION_VERSION {
     text questionId PK_FK
@@ -233,7 +233,7 @@ erDiagram
 - `VALIDATION_RECORD` and `QUESTION_REVIEW` are append-only and are what make "no path from `draft`
   to `active` skips the user" auditable after the fact (DB-2). `QUESTION.lifecycle` is a cache of the
   latest state they imply.
-- `QUESTION.dynamicEligible` is the sampling gate: `active` alone is not selectable
+- `QUESTION.dynamicEligible` is the eligibility flag: `active` alone is not selectable
   ([QUESTION_SPECIFICATION](../examination/QUESTION_SPECIFICATION.md) §6.3).
 - `SESSION.status` is three values; "scored vs verdict" is on the `SCORE_RESULT` row, not a fourth
   status ([DATABASE_SCHEMA](./DATABASE_SCHEMA.md) §2, FL-4).

@@ -32,8 +32,8 @@ unresolved dependency. API calls are named exactly as in [API_ENDPOINTS](../back
 5. **Titik lemah** — up to 3 weakest submateri with their numbers, each with "Latih ini".
 6. Recent activity — last sessions (up to 10) as mode · date · result summary. **No config badge, no
    config state, no scoring version.**
-7. Pending actions **that belong to the learner**: a batch awaiting sampling (links to Review Soal), a
-   provider that is not configured (links to Pengaturan AI), an unreported backup failure.
+7. Pending actions **that belong to the learner**: a reported or quarantined question (links to Review
+   Soal), a provider that is not configured (links to Pengaturan AI), an unreported backup failure.
 8. "Cara memulai" — 3 short steps, first-run only: *pilih tryout → jawab soal → lihat hasil*.
 
 **API**: `GET /bootstrap` (packages, providers, unread count); `GET /analytics` (optional);
@@ -198,19 +198,25 @@ Items whose route does not exist are omitted (IA §4).
 | Element | Behaviour |
 |---|---|
 | Search | text over stem (option: include explanations) |
-| Filters | subtest, submateri (leaf or domain roll-up), difficulty `aiInitial`, difficulty `empirical`, status, origin, provider, model, batch, created from/to |
+| Filters | subtest, submateri (leaf or domain roll-up), difficulty `aiInitial`, difficulty `empirical`, status, created from/to. **No origin/provider/batch filter** |
 | Persistence | filters live in the query string so a refresh keeps them; **no named/saved views** |
-| List rows | stem excerpt, subtest, submateri label, lifecycle badge, provenance badge, eligibility marker |
-| Detail | full content, **layer T checks V-01…V-12**, layer Q rating, layer K findings, sampling record, review history, version list with the sessions that used each version |
-| Manual create | one question at a time in a form; same technical validation, no sampling |
-| Lifecycle actions | legal transitions only ([QUESTION_SPECIFICATION](../examination/QUESTION_SPECIFICATION.md) §3): accept/reject, activate, quarantine (reason), archive |
-| Illegal action | rendered disabled with the reason ("Tidak bisa diaktifkan sebelum disetujui" / "Menunggu sampel batch") |
+| List rows | stem excerpt, subtest, submateri label, lifecycle badge, eligibility marker |
+| Detail | full content, **the validation checks that ran (V-00…V-13, §5.1)**, version list with the sessions that used each version |
+| Manual create | one question at a time in a form; the same validation as a generated question; stored `active` at once |
+| Lifecycle actions | legal transitions only ([QUESTION_SPECIFICATION](../examination/QUESTION_SPECIFICATION.md) §3): quarantine (reason), archive; **activate** only on a legacy row |
+| Content edit | sends `expectedVersion`; a passing edit keeps the question `active`, a failing edit shows the failing checks and the question becomes quarantined (§6.4). `409 stale_version` says the page is out of date and offers a reload |
+| Illegal action | rendered disabled with the reason ("Soal aktif tidak perlu diaktifkan lagi"; an archived row cannot be reactivated) |
+| Legacy activation | a `draft`/`human_reviewed`/`quarantined` row shows an "Aktifkan" action; a failed validation leaves the row as it was, except an inconsistent eligibility flag is corrected, and the screen says so |
 | Bulk | archive only: select `active` rows, then one `POST /questions/bulk` call (`active → archived`). **No bulk edit, no import** |
 | Duplicates | clusters from `GET /questions/duplicates`, with a bulk-archive action |
 | Report | report action available here too (`POST /questions/:id/reports`) |
 
+**No source label.** No badge, filter or marker states how a question was produced
+(Product Owner 2026-11-14). The official-claim prohibition is enforced on content (§5.2), not shown as a
+source badge.
+
 **API**: `GET /questions`, `GET /questions/:id`, `POST /questions`, `PATCH /questions/:id`,
-`PATCH /questions/:id/accept`, `POST /questions/:id/activate`, `POST /questions/:id/quarantine`,
+`POST /questions/:id/activate`, `POST /questions/:id/quarantine`,
 `POST /questions/:id/archive`, `POST /questions/bulk`, `GET /questions/duplicates`,
 `POST /questions/:id/reports`.
 
@@ -218,17 +224,15 @@ Items whose route does not exist are omitted (IA §4).
 
 | Element | Behaviour |
 |---|---|
-| Purpose | act on what the app flagged: reported questions and batches awaiting a sample |
-| Pending batches | list from `GET /question-batches` with counts (`passedForSampling`, `quarantined`) and a "Tinjau sampel" action |
-| Sampling screen | shows the sample the backend drew with its `sampleSize` (**quota unresolved** — rendered, never derived), **every Q/K flag of the sampled items**, the statement "Sampel sudah diperiksa, bukan jaminan seluruh soal benar", and three outcomes: bersih / temuan (pick the affected questions) / sistemik |
-| Submit outcome | `POST /question-batches/:batchId/sample` |
+| Purpose | act on what the app flagged: reported questions and quarantined questions |
 | Reports queue | `GET /question-reports`, each row: question excerpt, severity, category, note, target version |
 | Triage | `PATCH /question-reports/:id` with the user's final decision: `repaired` (opens the editor), `withdrawn`, `rejected` |
 | Quarantine list | questions currently `quarantined` with the reason and the repair action |
 
-**API**: `GET /question-batches`, `POST /question-batches/:batchId/sample`, `GET /question-reports`,
-`PATCH /question-reports/:id`, `GET /questions?status=quarantined`.
-**A11y**: the sampling outcome is a radio group with a required finding list when "temuan" is chosen.
+The batch sampling queue and its screen were **removed** with the sampling workflow
+([QUESTION_SPECIFICATION](../examination/QUESTION_SPECIFICATION.md) §6).
+
+**API**: `GET /question-reports`, `PATCH /question-reports/:id`, `GET /questions?status=quarantined`.
 
 ## 13. Materi (`/lainnya/materi`, `/lainnya/materi/:id`)
 
@@ -251,12 +255,12 @@ Rules: [MATERIAL_SPECIFICATION](../examination/MATERIAL_SPECIFICATION.md).
 |---|---|
 | Setup | submateri leaf set, difficulty, count (config is implied by the newest usable config) |
 | Start | `POST /generation-jobs` → 202 job id. **The job keeps running if the user leaves or closes the browser** |
-| Not configured | task `question` unmapped → 409 `reason:"task_unmapped"` → "Belum ada model untuk membuat soal. Atur di Pengaturan AI." |
+| Not configured | no global model → 409 `reason:"global_model_unset"` → "Belum ada model AI global. Pilih satu model default di Pengaturan AI." |
 | Untested pair | 409 `reason:"provider_untested"` → "Uji koneksi dulu di Pengaturan AI." |
 | Progress | poll `GET /generation-jobs/:id`; status words: *Menunggu · Berjalan · Selesai · Gagal · Terhenti*; per-batch counts |
 | Interrupted | status *Terhenti*, the reason, kept counts, and a "Coba lagi" action (never "melanjutkan") |
 | Failure | `failureCategory` → plain text + retry on the same provider/model; scrubbed raw message viewable |
-| Review | accept / reject each draft; edit opens the question editor |
+| Result | `produced` / `rejected` / `failed` / `unparsed` counts and a "Lihat di Bank Soal" link. **No review step**: the stored questions are normal bank questions (Product Owner 2026-11-14) |
 | Costs | **no token or cost field is rendered anywhere on this screen** |
 
 No cancel, pause or resume control exists on this screen (Product Owner decision, 2026-11-08). A running

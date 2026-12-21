@@ -43,7 +43,7 @@ Every PRD §9 requirement, with its frontend surface:
 | FR-D2 submateri metrics ≥ threshold | Beranda card, Progres | supported |
 | FR-D3 top-3 weaknesses | Beranda list; ranking backend-owned | supported |
 | FR-D4 recent history, **no config badge** | Beranda list (`GET /sessions`) | supported |
-| FR-D5 learner pending actions | notifications + `GET /question-batches` | supported |
+| FR-D5 learner pending actions | notifications | supported |
 | FR-D6 start entry points + resume | Beranda cards | supported |
 | FR-T1 package start, config server-bound | `/tryout`, `/tryout/:packageId` | supported |
 | FR-T2 accumulated-active-time countdown | runner header, server-confirmed `activeMs` | supported |

@@ -7,7 +7,7 @@ served. Canonical-doc rule: each subject is owned by one file; the rest point he
 
 - [CPNS_2026_REGULATIONS.md](examination/CPNS_2026_REGULATIONS.md) — evidence record, ExamConfig states, `Belum Terverifikasi`, provisional approval, shipped configs, historical retention
 - [COMPETENCY_TAXONOMY.md](examination/COMPETENCY_TAXONOMY.md) — TWK/TIU/TKP taxonomy, evidence tiers
-- [QUESTION_SPECIFICATION.md](examination/QUESTION_SPECIFICATION.md) — question model, two difficulty fields, lifecycle, layers T/Q/K/S, sampling, versions, bank filters
+- [QUESTION_SPECIFICATION.md](examination/QUESTION_SPECIFICATION.md) — question model, two difficulty fields, lifecycle, technical validation, versions, bank filters
 - [MATERIAL_SPECIFICATION.md](examination/MATERIAL_SPECIFICATION.md) — Materi model, scope, sources, approval per version
 - [SCORING_METHODOLOGY.md](examination/SCORING_METHODOLOGY.md) — canonical scoring, preflight, snapshots, active-time clock, score vs verdict, history deletion
 

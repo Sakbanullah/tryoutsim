@@ -105,14 +105,13 @@ A question is selectable only when **all** hold:
 
 1. `lifecycle = 'active'` ([QUESTION_SPECIFICATION.md](../examination/QUESTION_SPECIFICATION.md) §3);
 2. `test` and `competencyId` match the package definition;
-3. `eligibleForDynamicPackage = true` — set for a question whose batch passed automated validation and
-   whose sampling requirement is satisfied (§6), or for a manual question that passed technical
-   validation;
+3. `dynamicEligible = true` — the technical validation passed for the question's current content;
 4. not `withdrawn` (a withdrawn question is `quarantined`, so rule 1 already excludes it).
 
-`active` is necessary but **not sufficient**: a question that `SELECT`ed itself through individual
-review but belongs to a batch whose sampling is still pending is `active`
-(`lifecycle`) with `dynamicEligible = false`.
+`active` is necessary but **not sufficient**: `dynamicEligible` is a separate flag written only
+together with a passing validation record for the current version and hash
+([QUESTION_SPECIFICATION.md](../examination/QUESTION_SPECIFICATION.md) §3.3). There is no per-origin
+rule — an AI-made and a hand-written question are treated identically.
 
 ### 4.2 Ordering and the repeat rule
 
@@ -174,14 +173,17 @@ required to be deterministic **once frozen**. The same snapshot always scores id
 - The submateri list is exactly the taxonomy's leaf nodes
   ([COMPETENCY_TAXONOMY.md](../examination/COMPETENCY_TAXONOMY.md) §2). IDs are never shown; labels are.
 
-## 7. Sampling gate and dynamic eligibility
+## 7. Dynamic eligibility
 
-- A question enters the dynamic pool only when its batch passed automated validation **and** the user's
-  sampling requirement for that batch is satisfied
-  ([QUESTION_SPECIFICATION.md](../examination/QUESTION_SPECIFICATION.md) §6).
-- Sampling is a **quality signal, not a guarantee**: the app states that a batch was sampled and how
-  much, and keeps the report/withdrawal path open after publication (§6 of the question spec).
-- A withdrawn question leaves the pool at the next selection. It never leaves a frozen roster.
+- A question enters the dynamic pool when it is `active` **and** `dynamicEligible = true` — that is,
+  when the technical validation passed for its current content
+  ([QUESTION_SPECIFICATION.md](../examination/QUESTION_SPECIFICATION.md) §3.3, §5). There is no sampling
+  gate: it was withdrawn (Product Owner 2026-11-14).
+- A failed content edit, a quarantine or an archive removes the question from the pool at the next
+  selection. It never leaves a frozen roster.
+- A withdrawn question leaves the pool at the next selection.
+- Technical validation is **not a quality guarantee**: the app keeps the report/withdrawal path open
+  after publication ([QUESTION_SPECIFICATION.md](../examination/QUESTION_SPECIFICATION.md) §6.5).
 
 ## 8. What this file does not own
 

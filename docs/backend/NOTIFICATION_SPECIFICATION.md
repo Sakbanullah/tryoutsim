@@ -11,7 +11,7 @@ how the shell surfaces it, and what is deliberately absent. Referenced by
 ## 1. Scope
 
 The notification centre exists because work continues **after the user leaves the screen**: generation
-runs as a backend job, backups run on a schedule, validation and sampling finish later
+runs as a backend job, backups run on a schedule, validation finishes later
 ([GENERATION_JOBS.md](./GENERATION_JOBS.md) §1). The centre is the single place those outcomes are
 reported.
 
@@ -36,7 +36,6 @@ Every notification carries exactly one `type`. The set is closed; adding one is 
 | `generation_completed` | a generation job reaches `completed` | info | job detail (drafts) |
 | `generation_failed` | a generation job reaches `failed` | error | job detail (failure reason) |
 | `generation_interrupted` | a job was found non-resumable after restart ([GENERATION_JOBS.md](./GENERATION_JOBS.md) §5) | warning | job detail (retry action) |
-| `batch_awaiting_sampling` | a batch finishes automated validation and needs user sampling ([QUESTION_SPECIFICATION.md](../examination/QUESTION_SPECIFICATION.md) §6) | action | sampling screen |
 | `validation_completed` | a validation run finishes for a batch or a set of drafts | info | validation summary |
 | `backup_succeeded` | a scheduled or manual backup wrote and verified its archive | info | backup history |
 | `backup_failed` | a backup **did not** complete (folder unavailable, write/verify error) | error | backup settings, with the reason |
@@ -114,8 +113,8 @@ Details, envelopes and error codes: [API_ENDPOINTS.md](./API_ENDPOINTS.md) §9,
 - The badge in the app shell shows the unread count as a number, with a text alternative
   ("3 pemberitahuan belum dibaca") — never colour alone
   ([FRONTEND_ACCESSIBILITY.md](../frontend/FRONTEND_ACCESSIBILITY.md) §3).
-- `severity: 'action'` (sampling pending) is reachable from the badge and from the pending-actions block
-  where one exists; it is never only in the list.
+- `severity: 'action'` has no producer in the current event set (the sampling workflow that used it is
+  withdrawn, AUD-95); the value stays in the closed enum and is rendered like any other severity.
 - A dismissed error notification does not hide the underlying failure from the owning screen.
 
 ## 8. What this file does not own

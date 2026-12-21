@@ -142,7 +142,7 @@ no Git.
 | **D0** Foundation — envelope, error mapper, validation primitives, health, startup skeleton | Builder 1 | API_SPECIFICATION §1–§4; ERROR_HANDLING; VALIDATION §1; DEPLOYMENT_AND_BACKUP §1.2 | Lead |
 | **D1** Storage — schema, migrations, repositories, transaction boundaries | Builder 1 | DATABASE_SCHEMA; ERD; MIGRATION_STRATEGY | Lead |
 | **D2** Exam config, approval, packages, sessions, scoring, preflight, snapshots, clock, analytics, history, bootstrap | **Builder 2 (sole owner all phases)** | CPNS_2026_REGULATIONS §4; SCORING_METHODOLOGY §2–§11; PACKAGE_SPECIFICATION; ANALYTICS_ENGINE; API_SPECIFICATION §5–§7 | Lead |
-| **D3** Question bank, reports, batches, sampling, materials | Builder 3 | QUESTION_SPECIFICATION; MATERIAL_SPECIFICATION; VALIDATION §2 (question, material) | Lead |
+| **D3** Question bank, reports, materials | Builder 3 | QUESTION_SPECIFICATION; MATERIAL_SPECIFICATION; VALIDATION §2 (question, material) | Lead |
 | **D4** Providers, routing, secrets adapter, generation jobs | Builder 4 | AI_PROVIDER_ARCHITECTURE; GENERATION_JOBS; SECRETS; AI_VALIDATION; VALIDATION §2 (provider, routing, generation) | Lead |
 | **D5** Notifications, recommendations, backup/restore, settings | **Builder 1 (after D0 and D1 complete and D5 dependencies satisfied)** | NOTIFICATION_SPECIFICATION; RECOMMENDATION_ENGINE; DEPLOYMENT_AND_BACKUP §2–§3; VALIDATION §2 (backup) | Lead |
 

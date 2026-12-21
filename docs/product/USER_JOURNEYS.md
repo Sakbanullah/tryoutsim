@@ -30,11 +30,9 @@ sequenceDiagram
   App->>API: POST /generation-jobs
   API-->>App: 202 job (backend keeps running)
   API->>P: chat completion (batched)
-  P-->>API: JSON drafts
-  API->>API: T → Q → K per question; notification batch_awaiting_sampling
-  U->>App: open the sampling notification, review sample, mark clean
-  App->>API: POST /question-batches/:batchId/sample { outcome: clean }
-  API-->>App: questions eligible
+  P-->>API: JSON answer
+  API->>API: validation per question; each passing question stored active
+  U->>App: open the generation result, see produced/rejected, open the bank
   U->>App: Belajar → Tryout → "Simulasi SKD Lengkap"
   App->>API: POST /packages/:id/sessions
   API-->>App: session + runner (config bound server-side, never chosen)
@@ -128,33 +126,23 @@ may only gain a verdict if every score field stays identical
 
 ---
 
-## J-5 Reviewing an AI batch before it can be practised
+## J-5 Generating questions into the bank
 
 ```mermaid
 flowchart TD
-  G[Generated batch] --> T{T: parse + V-01..V-12}
-  T -->|fail| Q[quarantined, reason kept]
-  T -->|pass| QQ{Q: quality rating}
-  QQ -->|off_target| Q
-  QQ -->|ok| K{K: consistency}
-  K -->|fail| Q
-  K -->|ok| POOL[Sampling pool — not selectable]
-  POOL --> S[S: user samples]
-  S -->|clean| LIVE[Eligible for dynamic packages]
-  S -->|findings, scoped| FIX[only named questions quarantined]
-  FIX --> RE[repair → T → Q → K → re-sample]
-  RE --> LIVE
-  Q --> REPAIR{user decision}
-  REPAIR -->|repair| RE
-  REPAIR -->|reject| X[rejected]
+  G[Generated answer] --> T{parses as a question list?}
+  T -->|no| B[batch failed · schema_violation]
+  T -->|yes| V{per question: validation §5}
+  V -->|pass| LIVE[Stored active · in the dynamic pool]
+  V -->|fail| X[rejected · no question row · checks reported]
+  LIVE --> REPAIR{user decision in the bank}
+  REPAIR -->|report or correct| Q[quarantined · eligible 0]
+  Q -->|repair: edit → passing validation| LIVE
+  REPAIR -->|archive| A[archived]
 ```
 
-No path from `draft` to selectable skips both the user's acceptance and the sampling gate. This is the
-structural guarantee behind [QUESTION_SPECIFICATION.md](../examination/QUESTION_SPECIFICATION.md) §3 and
-§6.
-
----
-
+Every path to selectable requires a passing validation for the current content; there is no review or
+sampling step ([QUESTION_SPECIFICATION.md](../examination/QUESTION_SPECIFICATION.md) §3.3, §6).
 ## J-6 Reporting a bad question after it has been used
 
 ```mermaid
@@ -169,10 +157,9 @@ sequenceDiagram
   Note over API: Any session that already froze the question is unaffected.
   U->>App: Kelola → Review Soal: repair the key
   App->>API: PATCH /questions/:id (new contentVersion)
-  API->>API: T → Q → K; sampling reset to pending
-  U->>App: re-sample
-  App->>API: POST /question-batches/:batchId/sample
-  API-->>App: eligible again
+  API->>API: validation re-run; a failed edit quarantines it
+  App->>API: PATCH /questions/:id with the fix
+  API-->>App: active again
 ```
 
 ---

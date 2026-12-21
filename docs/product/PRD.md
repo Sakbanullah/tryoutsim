@@ -63,7 +63,6 @@ readable for evidence and replay and are never offered in the learner area.
 | Study plan | **Rencana Belajar** — *not in MVP*; do not use the term as a screen name |
 | Learning sequence | **Urutan Belajar** |
 | Learning material | **Materi** |
-| AI practice badge | **Latihan AI — bukan soal resmi** |
 | Historical archive badge | **Arsip {tahun} — bukan soal siklus berjalan** |
 | Unverified exam config | **Belum Terverifikasi** |
 
@@ -95,7 +94,7 @@ Rules:
 
 | UC | Name | Actor | Outcome |
 |---|---|---|---|
-| UC-01 | Generate questions for a competency set | user + AI provider | New draft questions in Bank Soal, sampled before use |
+| UC-01 | Generate questions for a competency set | user + AI provider | New validated questions in Bank Soal, usable at once |
 | UC-02 | Run a full tryout (Simulasi SKD Lengkap) | user | Timed session over TWK+TIU+TKP, score and per-submateri analysis |
 | UC-03 | Run a subtest tryout (TWK / TIU / TKP) | user | Timed single-subtest session, same result treatment |
 | UC-04 | Run a Latihan drill on one submateri | user | Feedback after each answer, explanations include each TKP option's weight |
@@ -103,7 +102,7 @@ Rules:
 | UC-06 | Receive recommendations | system | Ordered materials and drills, each with stated evidence |
 | UC-07 | Follow the recommended learning sequence | user | Ordered weaknesses + reason rendered on the result and Progres; no separate plan screen in MVP |
 | UC-08 | Manage the question bank | user | Search, filter, activate, quarantine, report, repair, regenerate |
-| UC-09 | Review reported and sampled questions | user | Reports triaged, batches sampled, final decision recorded |
+| UC-09 | Review reported and quarantined questions | user | Reports triaged, final decision recorded |
 | UC-10 | Configure an AI provider | user | Provider saved, connection tested, global default and per-task overrides set |
 | UC-11 | Manage exam configuration | user | Temporary config labelled **Belum Terverifikasi**; approval recorded when the user supplies thresholds |
 | UC-12 | Manage packages | user | Built-in packages reviewed; custom packages created from a template and versioned |
@@ -141,9 +140,8 @@ from the loop is out of MVP scope.
 - FR-D3 List up to 3 weakest submateri with the evidence that identified them.
 - FR-D4 Show recent session history (last 10) — mode, date and result summary. **No config badge and no
   config status.**
-- FR-D5 Show pending actions that belong to the learner: a draft batch awaiting sampling, an open
-  session to resume, a provider that is not configured. Configuration state belongs to **Kelola**, not
-  here.
+- FR-D5 Show pending actions that belong to the learner: an open session to resume, a provider that is
+  not configured. Configuration state belongs to **Kelola**, not here.
 - FR-D6 Offer the two entry points of the learner path: **Mulai Tryout** and **Latihan**, plus
   **Lanjutkan sesi** when an open session exists.
 
@@ -207,36 +205,36 @@ from the loop is out of MVP scope.
   background job.
 - FR-G2 Show per-batch status and a retry action for a failed or interrupted job. **No pause, resume or
   cancel** in MVP.
-- FR-G3 Every draft goes through the layered validation of
-  [QUESTION_SPECIFICATION.md](../examination/QUESTION_SPECIFICATION.md) §5: technical/structural, AI
-  quality rating, consistency check, then user sampling.
-- FR-G4 Present drafts for review: accept, edit, reject, regenerate one or the whole batch.
-- FR-G5 Record provenance: origin, provider, model, time, batch, validation results, sampling status and
-  revision history.
+- FR-G3 Every generated question goes through the **same** validation run as a manual question
+  ([QUESTION_SPECIFICATION.md](../examination/QUESTION_SPECIFICATION.md) §5). A question that passes is
+  stored in the bank at once; a question that fails is not stored.
+- FR-G4 There is no draft, review, approval or sampling step: the generated question is a normal bank
+  question from the moment it is stored (Product Owner 2026-11-14).
+- FR-G5 Record provenance: origin, provider, model, time, batch and validation results. Provenance is
+  never shown in the UI and never filters the bank.
 - FR-G6 Surface failures with a category and a retry action on the same provider and model; never silently
   drop a batch, never fall back to another provider.
-- FR-G7 A batch's questions become usable only after the user samples the batch; failures are quarantined,
-  not discarded, and only the questions a finding names are repaired.
+- FR-G7 A batch's report states how many questions were stored (`produced`), refused (`rejected`),
+  unprocessable (`failed`) and unidentifiable (`unparsed`). One question's failure never blocks another.
 - FR-G8 Run without the browser: navigating away or closing the browser never stops a job, and the
   outcome arrives in the in-app notification centre.
 
 ### 9.6 Question bank (Kelola → Bank Soal, Review Soal)
 - FR-Q1 List with text search and filters: subtest, submateri, difficulty (both fields), lifecycle status,
-  origin, provider/model/batch, creation date. **No saved filters** in MVP.
-- FR-Q2 Row detail shows every validation layer's result, sampling record, review history, version history
-  and the sessions that used each version.
+  creation date. **No origin/provider/batch filter** and **no saved filters** in MVP.
+- FR-Q2 Row detail shows the validation result, version history and the sessions that used each version.
 - FR-Q3 Lifecycle transitions per the canonical state machine; illegal transitions refused by the app, not
   only hidden.
 - FR-Q4 Bulk archive only; there is no bulk activate, no bulk edit and **no CSV/Excel import** in MVP.
 - FR-Q5 Show duplicate and near-duplicate clusters.
-- FR-Q6 Create a question manually, one at a time, in a form; it runs the same technical validation as an
-  AI question but no batch sampling.
+- FR-Q6 Create a question manually, one at a time, in a form; it runs the same validation as an AI
+  question and is stored in the same way.
 - FR-Q7 Report a question from a session, a result or the bank. A **critical** report (wrong key,
   ambiguous) may quarantine the question immediately; a non-critical report queues for review. The final
   decision always stays with the user.
 - FR-Q8 A fix creates a new content version; old versions and their history are retained, and a question
   already used in an active session never changes for that session. A repaired question returns to the
-  pool only after the required validation (and re-sampling, for an AI batch question).
+  pool only after a passing validation.
 
 ### 9.7 Personalized learning
 - FR-L1 Identify strengths and weaknesses **deterministically** from analytics; the closed set is computed
@@ -315,9 +313,8 @@ from the loop is out of MVP scope.
   ([ANALYTICS_ENGINE.md](../backend/ANALYTICS_ENGINE.md) §7.4).
 
 ### 9.13 Notifications
-- FR-N1 Report asynchronous outcomes in an in-app notification centre: generation done/failed, batch
-  awaiting sampling, backup success/failure, question reports and quarantine, validation done, restore
-  done.
+- FR-N1 Report asynchronous outcomes in an in-app notification centre: generation done/failed, backup
+  success/failure, question reports and quarantine, validation done, restore done.
 - FR-N2 **No Windows/OS notifications.**
 - FR-N3 Job statuses include at minimum `queued`, `running`, `completed`, `failed`, `interrupted`; on
   restart only technically safe work resumes, and anything else offers an explicit retry.
@@ -367,14 +364,13 @@ Detail and cut lines: [MVP_SCOPE.md](./MVP_SCOPE.md) · feature matrix: [FEATURE
 | Sessions completed per week during a study month | ≥ 4 |
 | Weaknesses that lead to a recommended material and a drill | 100% of surfaced weaknesses |
 | Competencies with a measured trend after 3 comparable sessions | ≥ 60% of touched competencies |
-| Review time per AI question | ≤ 60 s median (drives batch sizing in generation) |
 | Label violations (AI content shown as official) | 0 |
 | Sessions lost to a crash, closed browser or restart | 0 |
 
 ## 14. Acceptance criteria (product level)
 
-1. A new user can go from empty state → configured provider → generated and sampled questions → first
-   tryout without reading source code.
+1. A new user can go from empty state → configured provider → generated questions → first tryout
+   without reading source code.
 2. A result screen always answers: what did I score, on what, and what should I do next.
 3. No screen shows a weakness without showing the sample size behind it.
 4. No screen fabricates a pass/fail verdict. A verdict appears only from an approved threshold set.

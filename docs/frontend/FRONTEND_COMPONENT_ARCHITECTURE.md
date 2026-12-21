@@ -29,7 +29,7 @@ flowchart TB
 | `BottomDock` | five-item navigation, phone + desktop |
 | `Button` | primary / secondary / danger; disabled state carries its reason |
 | `Card` | rounded surface; the default container |
-| `Badge` | provenance badge, material-status badge, sample-status badge — **never a config badge in Belajar** |
+| `Badge` | lifecycle badge, material-status badge — **never a provenance badge and never a config badge in Belajar** |
 | `NumberStat` | integer with its raw counts beside it (`72% (18/25)`) |
 | `Dialog` | confirmations; focus-trapped |
 | `ProgressBar` | generation batches, submit in-flight |
@@ -57,7 +57,7 @@ an option's weight (FRONTEND_RESULTS_ANALYTICS §2.2.1).
 | progres | `ProgresPage`, `CompetencyDetail`, `StudyPlan` | renders `AnalyticsSnapshot` verbatim |
 | lainnya | `LainnyaPage` | navigation index |
 | soal | `QuestionList`, `QuestionDetail`, `QuestionForm` | lifecycle actions, filters, manual create |
-| review | `ReviewQueue`, `SamplingScreen`, `ReportQueue` | sampling outcome, report triage |
+| review | `ReviewQueue`, `ReportQueue` | report triage and quarantine |
 | materi | `MaterialList`, `MaterialDetail` | versions, sources, approval |
 | generasi | `GenerateSetup`, `JobProgress` | job polling, retry |
 | ai | `ProviderList`, `ProviderForm`, `RoutingForm` | masked key display, default + overrides |

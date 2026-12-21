@@ -64,7 +64,7 @@ to touch the same files as a change in another.
 | **D0** | Foundation / platform | SYSTEM_ARCHITECTURE, ERROR_HANDLING, API_SPECIFICATION §1–4, DEPLOYMENT_AND_BACKUP §1 | `/health`, envelope + error mapper, request validation primitives, launcher, single-instance lock, startup sequence | Every other module imports this. Must land first. |
 | **D1** | Storage / schema / migrations | DATABASE_SCHEMA, ERD, MIGRATION_STRATEGY | all persistence | Additive-first, `schema_migrations` checksums, hard-stop on failure, immutability. Also owns the cross-store DB-4 ordering for secrets once D5 exists. |
 | **D2** | Exam config, approval, packages, **sessions, scoring, analytics, history** | CPNS_2026_REGULATIONS §4, SCORING_METHODOLOGY, PACKAGE_SPECIFICATION, ANALYTICS_ENGINE | `/exam-configs*`, `/packages*`, `/sessions*`, `/analytics*`, `/latihan/submateri`, `/bootstrap` | Scoring purity; snapshot immutability; ordered preflight PF-00…PF-13 / SC-01…SC-08; approval/verdict split; active-time clock; derived-on-read analytics; deletion tombstone. **This is the single densest domain and the one no other agent may touch.** |
-| **D3** | Question bank + materials | QUESTION_SPECIFICATION, MATERIAL_SPECIFICATION, VALIDATION | `/questions*`, `/question-reports*`, `/question-batches*`, `/materials*` | Seven-state lifecycle, append-only history, activation gate, content-hash staleness, sampling gate, material approval-by-version. |
+| **D3** | Question bank + materials | QUESTION_SPECIFICATION, MATERIAL_SPECIFICATION, VALIDATION | `/questions*`, `/question-reports*`, `/materials*` | Seven-state lifecycle, append-only history, activation gate, content-hash staleness, material approval-by-version. |
 | **D4** | AI integration: providers, routing, generation jobs | AI_PROVIDER_ARCHITECTURE, GENERATION_JOBS, SECRETS, AI_VALIDATION | `/providers*`, `/ai-routing`, `/generation-jobs*` | Write-only secrets, scrubbing, OS store adapter, two-table job persistence, batch atomicity, restart inspection. |
 | **D5** | Notifications, recommendations, backup/restore, settings | NOTIFICATION_SPECIFICATION, RECOMMENDATION_ENGINE, DEPLOYMENT_AND_BACKUP §2–§3 | `/notifications*`, `/recommendations*`, `/backups*`, `/restores*`, `/settings/backup` | Verified-backup rule; destructive restore with pre-copy; recommendation evidence rules; notification idempotency (`type`,`entityId`). |
 
@@ -83,7 +83,7 @@ against an agreed interface.
 | **D0** | — | D0 → D1 | D0 → D2 | D0 → D3 | D0 → D4 | D0 → D5 |
 | **D1** | | — | D1 → D2 (schema for session/snapshot/result) | D1 → D3 | D1 → D4 (provider/job tables, DB-4 ordering) | D1 → D5 (notification/backup tables) |
 | **D2** | | | — | shared: questions frozen into snapshots; D3 lifecycle gates what is selectable | shared: `bootstrap` exposes question-bank summary; scoring never calls AI | shared: D2 writes session-derived rows D5 analytics-ish views read; notifications on session events MAY be deferred |
-| **D3** | | | shared (drafts from D4 arrive at `draft`) | — | D4 → D3 (drafts are D3 rows; D3 owns lifecycle/validation records) | shared (notifications on critical reports) |
+| **D3** | | | shared (questions from D4 are stored `active`; AUD-95) | — | D4 → D3 (drafts are D3 rows; D3 owns lifecycle/validation records) | shared (notifications on critical reports) |
 | **D4** | | | | | — | shared (generation_failed etc. raise notifications) |
 | **D5** | | | | | | — |
 
@@ -95,7 +95,7 @@ Reading the matrix:
 - **D2 is the spine.** D3 (what may be frozen), D4 (what may be generated), D5 (events to notify) all
   touch it. D2 cannot be parallelised internally without fighting over one set of files, and its owner
   cannot be one of four people rotating.
-- **D3 and D4 have the cleanest external boundary** once D1 is done: D4 produces drafts as `question`
+- **D3 and D4 have the cleanest external boundary** once D1 is done: D4 produces stored questions as `question` rows
   rows; D3 owns everything after arrival. They can run in parallel after D2's snapshot contract is stable
   enough to freeze content (not after D2 is *finished*).
 - **D5 is the safe parallel filler** for domains waiting on D2/D4.

@@ -73,6 +73,6 @@ single correct response exists. In a tryout this block appears only on the resul
    status (Benar / Salah / Tidak dijawab / TKP) in both themes at 4.5:1.
 4. Phone-width (360 px) and desktop pass; dock present on both.
 5. Zoom 200 % pass.
-6. Keyboard-only pass over the seven Kelola items and the sampling screen.
+6. Keyboard-only pass over the seven Kelola items.
 
 A failure in 1–5 blocks the frontend gate.

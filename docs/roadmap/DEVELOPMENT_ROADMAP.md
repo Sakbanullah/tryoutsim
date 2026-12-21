@@ -29,7 +29,7 @@ This roadmap is a dependency chain, not a date plan. It records the gate the mas
 - [x] Audit register (open findings → this doc's report)
 - [x] **Gate: user approval of the full documentation set** (2026-11-08)
 - [x] **Documentation re-baseline to decisions A–K** (CPNS-only scope, two-area navigation, packages,
-  drill flows, question lifecycle and sampling, AI jobs, backup/security) —
+  drill flows, question lifecycle, AI jobs, backup/security) —
   [audit/SYSTEM_REVISION_REPORT.md](../audit/SYSTEM_REVISION_REPORT.md)
 - [ ] **Gate: Product Owner approval of the re-baselined documentation set**
 
@@ -47,7 +47,7 @@ Do **only** after Gate 1 **and** after the re-baselined documentation is approve
 - [ ] Re-align the existing Gate 2 frontend to the revised docs: two-area navigation (Belajar /
   Kelola via Lainnya), package-based start (no config selection), active-time clock, Latihan
   per-answer feedback, Beranda without config status, Progres without config selector
-- [ ] Implement the new surfaces: Materi, Review Soal, sampling screen, Manajemen Paket,
+- [ ] Implement the new surfaces: Materi, Review Soal, Manajemen Paket,
   Pengaturan (backup/restore), notification centre
 - [ ] Manual verification by the user (ADR-007: no automated frontend tests)
 

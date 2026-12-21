@@ -58,8 +58,8 @@ which package version to use. Those live in Kelola, where the owner manages them
 /progres/kompetensi/:id        Detail submateri (drill-down)
 /lainnya                       Daftar Kelola
 /lainnya/soal                  Bank Soal
-/lainnya/soal/:id              Detail soal (validasi, sampling, riwayat versi)
-/lainnya/review                Review Soal (laporan + batch menunggu sampel)
+/lainnya/soal/:id              Detail soal (validasi, riwayat versi)
+/lainnya/review                Review Soal (laporan + karantina)
 /lainnya/materi                Materi
 /lainnya/materi/:id            Detail materi + versi + sumber
 /lainnya/generasi              Generasi AI
@@ -86,7 +86,7 @@ Seven items. The set is closed; adding one is an IA change recorded in
 | # | Item | Route | Owns |
 |---|---|---|---|
 | 1 | **Bank Soal** | `/lainnya/soal` | Question list, filters, manual create, detail, versions, quarantine/archive |
-| 2 | **Review Soal** | `/lainnya/review` | Reported questions and batches awaiting sampling; the user's final decisions |
+| 2 | **Review Soal** | `/lainnya/review` | Reported and quarantined questions; the user's final decisions |
 | 3 | **Materi** | `/lainnya/materi` | Material records, versions, sources, approval |
 | 4 | **Generasi AI** | `/lainnya/generasi` | Generation jobs, per-batch status, retry |
 | 5 | **Pengaturan AI** | `/lainnya/ai` | Providers, presets, global default, per-feature overrides, capability flags |
@@ -129,5 +129,5 @@ editor.
   verdict is involved, and Kelola → Konfigurasi Ujian. It never appears as a start prerequisite.
 - **The answer key and explanations are never shown before submit in a tryout.** Latihan shows feedback
   after each answer by design ([FRONTEND_EXAM_FLOW](./FRONTEND_EXAM_FLOW.md) §9).
-- **Every question carries its provenance badge** ([QUESTION_SPECIFICATION](../examination/QUESTION_SPECIFICATION.md) §2.1).
+- **No question carries a provenance badge.** The bank does not show how a question was produced (AUD-95, 2026-11-14); a historical item may still state its archive year ([QUESTION_SPECIFICATION](../examination/QUESTION_SPECIFICATION.md) §2.1).
 - **Management is one tap in, and labelled** ("Kelola") so a beginner never lands there by accident.

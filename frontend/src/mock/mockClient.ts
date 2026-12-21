@@ -142,17 +142,6 @@ function pushNotification(type: string, severity: Notification['severity'], para
 
 const notifications: Notification[] = [
   {
-    id: 'ntf-03',
-    type: 'batch_awaiting_sampling',
-    severity: 'action',
-    titleKey: 'notif.batch_awaiting_sampling',
-    params: { batchId: 'bat-02', total: 12 },
-    link: { route: '/lainnya/review-soal', entityId: 'bat-02' },
-    createdAt: '2026-11-07T04:05:00.000Z',
-    readAt: null,
-    dismissedAt: null,
-  },
-  {
     id: 'ntf-02',
     type: 'backup_failed',
     severity: 'error',

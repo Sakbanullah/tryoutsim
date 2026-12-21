@@ -405,7 +405,7 @@ to `dataProvenance`, and that is a **Product Owner** question (§5.6), not an in
 | `blockedErrorCode IS NULL` iff `totalJson` present | derived rank rule | scoring function |
 | `session.durationMs` = `snapshot.timing.durationMs` | cross-table into a JSON blob | pre-flight |
 | `session.rosterJson` has unique ids | content of a JSON array | pre-flight |
-| question lifecycle transitions (`draft→active` only via `human_reviewed`) | a full state machine in a trigger would duplicate QUESTION_SPECIFICATION §3, and the column is documented as a *cache derivable from history* | app + QUESTION_SPECIFICATION |
+| question lifecycle transitions (new rows enter `active`; edits re-validate; quarantine/archive leave the pool — QUESTION_SPECIFICATION §3.2, AUD-95) | a full state machine in a trigger would duplicate QUESTION_SPECIFICATION §3, and the column is documented as a *cache derivable from history* | app + QUESTION_SPECIFICATION |
 | `session.status='submitted'` ⇒ a `score_result` row exists | the score write is a separate transaction from the submit | DB-6 transaction / app |
 | `basis_ref` rows hash to `regulatoryBasisHash` | sha256 over ordered rows; not a `CHECK` | app |
 | retention/purge of `notification` | policy, not a row invariant | backup/retention policy (not yet written) |

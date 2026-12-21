@@ -240,19 +240,35 @@ Each subsection fixes method, path, purpose, authorization, request, response, v
 idempotency/state transitions and database effect. Field rules referenced by id are in
 [VALIDATION.md](./VALIDATION.md) §2.
 
-### 7.1 `PATCH /questions/:id/accept`
+### 7.1 `POST /questions/:id/activate` (legacy rows)
+
+The accept route was removed with the draft/review workflow (Product Owner 2026-11-14). This section
+now documents the only route that moves a legacy row to `active`.
 
 | Aspect | Contract |
 |---|---|
-| Purpose | The user accepts (possibly after editing) an AI draft: `draft`/`quarantined` → `human_reviewed`. This is the human-review step in [QUESTION_SPECIFICATION.md](../examination/QUESTION_SPECIFICATION.md) §3. |
-| Authorization | Single local user; no roles (ADR-009). The review must be attributable: `reviewedBy` is always the local user string, never client-supplied. |
-| Request | `{ "decision": "accepted" \| "edited" \| "rejected", "edits"?: FieldEdit[], "notes"?: string }` |
-| Response `200` | `{ "question": Question, "review": ReviewHistory }` — the updated record and the appended entry |
-| Validation | `question_id`; `decision` must be a legal transition from the current `lifecycle` (accept/edit from `draft` or `quarantined`; reject from `draft`/`ai_validated`/`quarantined`); `edits` required when `decision === 'edited'`; every `edits[].field` a writable content field |
-| Errors | `400 VALIDATION_FAILED`; `404 NOT_FOUND`; `409 CONFLICT` with `reason: "illegal_transition"` (e.g. accepting an `active` question) |
-| Idempotency | Repeating the exact same decision on an already-`human_reviewed` question returns `200` with the existing entry and appends nothing (the review history is append-only; a duplicate is not written twice). |
-| State transition | `draft → human_reviewed` (accept), `quarantined → human_reviewed` (accept — clears quarantine), `draft/ai_validated/quarantined → rejected` (terminal). It **never** reaches `active`; that is `POST /questions/:id/activate`. |
-| DB effect | `question.lifecycle` updated; one row appended to `question_review`; for `edited`, `contentVersion` + 1 and the old `ValidationRecord` is marked stale by `contentHash` mismatch. Provenance flips `ai_generated → ai_generated_human_reviewed` (§2). |
+| Purpose | Make a legacy row (`draft`, `ai_validated`, `human_reviewed`, `quarantined`) usable by re-validating its **stored** content. Not an approval: the stored content decides ([QUESTION_SPECIFICATION.md](../examination/QUESTION_SPECIFICATION.md) §3.3). |
+| Authorization | Single local user; no roles (ADR-009). |
+| Request | no body |
+| Response `200` | `{ "question": Question, "validation": ValidationRecord }` |
+| Validation | `question_id`; legal only from `draft`, `ai_validated`, `human_reviewed`, `quarantined` |
+| Errors | `404 NOT_FOUND`; `409 CONFLICT` with `reason: "not_activatable"` (`active`/`archived`/`rejected`); `409 CONFLICT` with `reason: "validation_failed"` and the failing `checkIds` in `details` — nothing is written |
+| Idempotency | Repeating on an `active` question is `409 not_activatable`; nothing changes. |
+| State transition | pass → `active`, `dynamicEligible = 1`, reason cleared; fail → content, lifecycle and validation records unchanged, **except** an inconsistent `dynamicEligible = 1` on a row that is not `active` with a passing record, which is corrected to `0` in the same transaction. |
+| DB effect | `question.lifecycle`, `question.dynamicEligible`; one `validation_record` row when it passes; `quarantinedReason` cleared on success. |
+
+### 7.1a `PATCH /questions/:id` (content edit)
+
+| Aspect | Contract |
+|---|---|
+| Purpose | Change a question's content, re-validate it, and keep the lifecycle and eligibility consistent ([QUESTION_SPECIFICATION.md](../examination/QUESTION_SPECIFICATION.md) §6.4, §7.1). |
+| Request | `{ "expectedVersion": number, "stem"?: string, "stimulus"?: string, "options"?: Option[], "explanation"?: string, "answerKey"?: AnswerKey }` — at least one content field |
+| Version guard | the update is conditional on `contentVersion = expectedVersion`; a mismatch is `409 CONFLICT reason:"stale_version"` and **nothing** is written (no retry, no merge) |
+| Pass | a new `question_version` row and a `validation_record` for the new `contentVersion`/`contentHash`; the question stays (or becomes) `active` with `dynamicEligible = 1` |
+| Fail | the new `question_version` row is **still written**, a `validation_record` with `result: 'fail'` is written for that version, the question becomes `quarantined`, `dynamicEligible = 0`, `quarantinedReason` names the failing checks |
+| Response | `200` with the stored question and the new record (pass or fail); `409 stale_version`; `409 key_frozen_by_open_session` (answer key only) |
+| Atomicity | version, record, lifecycle and eligibility commit together; a failure writes nothing |
+| History | every earlier version and its record stay readable; the repair proceeds from the failed version |
 
 ### 7.2 `POST /exam-configs/:id/approval`
 

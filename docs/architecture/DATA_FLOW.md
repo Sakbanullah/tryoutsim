@@ -118,19 +118,35 @@ sequenceDiagram
 If the AI step fails or is unmapped, the flow returns the deterministic result with no narrative — the
 result screen never blocks on a provider.
 
-## 6. Sampling gate
+## 6. Question generation → bank
 
 ```mermaid
 sequenceDiagram
   participant UI
   participant API
+  participant Job as Generation job
+  participant AI as Provider
   participant DB
-  UI->>API: GET /question-batches
-  API-->>UI: batch + sample + flags
-  UI->>API: POST /question-batches/:batchId/sample { outcome }
-  API->>DB: sampling record; dynamicEligible = true for the eligible set
-  API->>DB: notification resolved (batch_awaiting_sampling)
+  UI->>API: POST /generation-jobs
+  API-->>UI: 202 job id
+  Job->>AI: chat (batches)
+  AI-->>Job: raw answer per batch
+  loop each question, independently
+    Job->>Job: validation (shape, key, duplicates, official claim)
+    alt passes
+      Job->>DB: question active + dynamicEligible 1 + version + validation record (one tx)
+    else fails
+      Job->>Job: counted rejected — nothing written
+    end
+  end
+  Job->>DB: job completed with produced/rejected/failed/unparsed counts
+  UI->>API: GET /questions
+  API-->>UI: the stored questions, indistinguishable from hand-written ones
 ```
+
+There is no review, approval or sampling step: a stored question is in the dynamic pool as soon as it is
+written ([QUESTION_SPECIFICATION.md](../examination/QUESTION_SPECIFICATION.md) §6.2). The batch sampling
+flow of earlier versions is withdrawn.
 
 ## 7. Backup and restore
 

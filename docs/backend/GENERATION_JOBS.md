@@ -10,7 +10,7 @@ behaves across navigation, browser close and app restart. The AI-output pipeline
 
 A job asks for **N questions for a competency set** (FR-G1); the backend splits it into **batches**
 because a single provider call producing N question-entities reliably is fragile. Batches map
-call → drafts:
+call → stored questions:
 
 ```mermaid
 sequenceDiagram
@@ -24,22 +24,28 @@ sequenceDiagram
   loop batch
     Batch->>AI: chat(prompt template)
     AI-->>Batch: raw
-    Batch->>Batch: T→Q→K (AI_VALIDATION)
-    Batch->>DB: commit drafts/quarantine (atomic per batch)
-    Batch-->>Job: drafts | failureCategory
+    Batch->>Batch: parse + shape (AI_VALIDATION §2–§3)
+    loop each question, independently
+      Batch->>DB: validation run → insert active + version + record (one tx per question)
+    end
+    Batch-->>Job: produced | rejected | failed | unparsed
   end
-  Job->>DB: job completed + partial counts
+  Job->>DB: job completed + counts
   Job->>DB: notification (NOTIFICATION_SPECIFICATION §2)
 ```
 
-Layer order (T: parse + shape + V-01..V-13 → Q → K → sampling) is
+The validation run and its rule ids are
 [QUESTION_SPECIFICATION.md](../examination/QUESTION_SPECIFICATION.md) §5 and
-[AI_VALIDATION.md](../ai/AI_VALIDATION.md) §1.
+[AI_VALIDATION.md](../ai/AI_VALIDATION.md) §3. There is no review or sampling stage.
+
+**A refused candidate is not an edit.** A generated question that fails a blocking check is **not**
+stored (no `question` row, counted `rejected`/`unparsed`); only an *edit* of an existing question stores
+a failed version as `quarantined` ([QUESTION_SPECIFICATION](../examination/QUESTION_SPECIFICATION.md) §6.4).
 
 **Execution is server-owned.** The job runs in the backend process, not in the browser. The user may
 navigate anywhere in the app or close the browser; the job is unaffected, and its outcome is delivered
 through the in-app notification centre ([NOTIFICATION_SPECIFICATION.md](./NOTIFICATION_SPECIFICATION.md)
-§2 `generation_completed` / `generation_failed` / `batch_awaiting_sampling`).
+§2 `generation_completed` / `generation_failed`).
 
 ## 2. Status model
 
@@ -75,33 +81,39 @@ type JobReport = {
   jobId: string;
   status: JobStatus;
   batches: Array<{ batchId: string; status: 'completed' | 'failed' | 'interrupted';
-                   produced: number; quarantined: number; failureCategory?: string }>;
-  produced: number;          // questions written by this job
-  quarantined: number;       // written, but failing a validation layer
-  partial: boolean;          // true iff some batch failed/interrupted and produced > 0
-  awaitingSampling: boolean; // true while the batch gate is unsatisfied
+                   produced: number; rejected: number; unparsed: number; failureCategory?: string }>;
+  produced: number;    // questions validated and stored (active)
+  rejected: number;    // candidates read and failing a blocking check
+  failed: number;      // batches whose answer could not be processed at all
+  unparsed: number;    // candidates present but not identifiable as a question
+  partial: boolean;    // true iff some batch failed/interrupted and produced > 0
+  questions: Array<{ questionId: string; stem: string; lifecycle: string }>;  // the stored questions
 };
 ```
 
-- Drafts arrive at lifecycle `draft` (or `ai_validated` / `quarantined` after the pipeline) with
-  provenance-on-arrival (BR-Q1); they are **never** `active` on arrival (FR-G4,
-  [QUESTION_SPECIFICATION](../examination/QUESTION_SPECIFICATION.md) §3).
+- Stored questions are `active` (never `draft`) with provenance-on-arrival (BR-Q1)
+  ([QUESTION_SPECIFICATION](../examination/QUESTION_SPECIFICATION.md) §3, §6.2).
+- **`produced`, `rejected`, `failed` and `unparsed` are the canonical counts.** A candidate the parser
+  cannot identify is `unparsed`, not `rejected`; a batch that is not a question list is `failed`
+  ([QUESTION_GENERATION](../ai/QUESTION_GENERATION.md) §4). The same words are used by the API, the
+  frontend and this document.
 - **Partial output is kept and reported.** A failure after some batches succeeded never discards those
   questions; the job report carries `partial: true` and per-batch counts.
 - **No token, cost or rate reporting.** The job view shows status, counts, batches and failures only
   ([AI_PROVIDER_ARCHITECTURE](../ai/AI_PROVIDER_ARCHITECTURE.md) §9).
 - Generation size is bounded by the model's detected `maxContextTokens`; a small context yields more,
   smaller batches, never a truncated prompt.
-- Regeneration is a new job with `count: 1` whose draft carries `regeneratesQuestionId`; it is a new
+- Regeneration is a new job with `count: 1` whose result carries `regeneratesQuestionId`; it is a new
   `question` row with its own provenance, never an edit of the original
   ([QUESTION_GENERATION](../ai/QUESTION_GENERATION.md) §8, AI-3).
 
 ## 4. Persistence shape
 
 Two tables: `generation_job` (job row + status + counters) and `generation_batch` (one row per batch:
-status, produced/quarantined counts, failure category, scrubbed raw response ref). The shape is owned by
-[DATABASE_SCHEMA.md](./DATABASE_SCHEMA.md); the logical requirement here is that a **batch is the atomic
-unit** — a batch either commits all of its drafts or none.
+status, produced/rejected counts, failure category, scrubbed raw response ref). The shape is owned by
+[DATABASE_SCHEMA.md](./DATABASE_SCHEMA.md); the logical requirement here is that **each question is its
+own unit** — a question's row, its first version and its validation record commit together, and a failed
+question leaves no row behind. One question's failure never rolls back another's.
 
 ## 5. Restart and crash recovery
 
@@ -132,6 +144,7 @@ Rules:
 ## 6. Boundaries
 
 - Pipeline stages and failure categories → [QUESTION_GENERATION.md](../ai/QUESTION_GENERATION.md).
-- Sampling procedure after the job finishes → [QUESTION_SPECIFICATION.md](../examination/QUESTION_SPECIFICATION.md) §6.
+- Sampling procedure after the job finishes → **none; the sampling workflow is withdrawn**
+  ([QUESTION_SPECIFICATION.md](../examination/QUESTION_SPECIFICATION.md) §6).
 - Notification records → [NOTIFICATION_SPECIFICATION.md](./NOTIFICATION_SPECIFICATION.md).
 - No pause/resume/cancel semantics at all: MVP generation jobs have none of the three (§2).

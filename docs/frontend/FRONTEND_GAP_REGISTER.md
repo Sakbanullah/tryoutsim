@@ -40,7 +40,7 @@ a `RESOLVED` status and the contract that closed them.
 |---|---|---|---|---|
 | **GAP-F8** | Latihan | No endpoint listed questions for practice | **RESOLVED** | `GET /latihan/submateri` (leaves + stock) and `POST /packages/:id/sessions` (server assembles the roster) |
 | **GAP-F9** | Beranda | `GET /bootstrap` shape one abbreviated line | **RESOLVED** | `GET /bootstrap`: `{ taxonomy, packages[], providers[], questionBankSummary, analyticsReady, notifications.unreadCount, defaults }` — **no exam-config list** |
-| **GAP-F10** | Beranda, Progres | "Pending actions" had no endpoint | **RESOLVED** | `GET /notifications` (unread + `action` severity) plus `GET /question-batches` |
+| **GAP-F10** | Beranda, Progres | "Pending actions" had no endpoint | **RESOLVED** | `GET /notifications` (unread + `action` severity); the batch-sampling queue route was removed with AUD-95 |
 | **GAP-F11** | Progres | `TrendSeries` shape undefined | **RESOLVED** | `TrendSeries` in [FRONTEND_DATA_CONTRACTS](./FRONTEND_DATA_CONTRACTS.md) §3 |
 | **GAP-F12** | Progres | Recommendation payloads undefined | **RESOLVED** | `GET /recommendations/weaknesses`, `POST /recommendations/drill`, `MaterialOffer`. The `/study-plan` pair was withdrawn with the standalone plan feature |
 | **GAP-F13** | Progres | Top-level taxonomy evidence overstatement risk | **RESOLVED (wording)** | Node tier renamed `EVIDENCE-BACKED-NOT-CPNS-2026`; the learner area renders **no tier badge** — the taxonomy is a study structure, not an evidence claim |
@@ -49,7 +49,7 @@ a `RESOLVED` status and the contract that closed them.
 
 | ID | Flow | Original gap | Status now | Closed by |
 |---|---|---|---|---|
-| **GAP-M1** | Review draft | `FieldEdit` shape undefined | **OPEN (low)** | Edit mode renders the question form and sends the full edited fields; `FieldEdit[]` is not used by the UI until typed |
+| **GAP-M1** | ~~Review draft~~ | `FieldEdit` shape undefined | **CLOSED** | The draft review/accept path is withdrawn (AUD-95, 2026-11-14). Content edits use `PATCH /questions/:id` with `expectedVersion`; no `FieldEdit[]` type is needed |
 | **GAP-M2** | Generation | `POST /generation-jobs` body untyped; plurality disagreed | **RESOLVED** | Body is `{ competencyIds[], difficulty, count }` — plural, matching VALIDATION §2 |
 | **GAP-M3** | Generation | Job detail shape undefined | **RESOLVED** | `JobReport` in [FRONTEND_DATA_CONTRACTS](./FRONTEND_DATA_CONTRACTS.md) §3 |
 | **GAP-M4** | Bank Soal | Duplicate cluster shape undefined | **OPEN (low)** | Clusters render as `{ contentHash, questionIds[], count }` from `GET /questions/duplicates`; full typing deferred |

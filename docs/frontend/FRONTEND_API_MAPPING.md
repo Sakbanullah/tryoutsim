@@ -71,7 +71,7 @@ sub-shape still open (gap id) · **GAP** = contract missing.
 | E25 | GET | `/analytics` | L | Supported — no `configId` filter in the UI |
 | E26 | GET | `/analytics/trends?competencyId=<id>` | L | Supported |
 
-### 1.6 Questions · 15
+### 1.6 Questions · 13 (2 retired)
 
 | ID | Method | Path | Class | Status |
 |---|---|---|---|---|
@@ -79,17 +79,17 @@ sub-shape still open (gap id) · **GAP** = contract missing.
 | E28 | GET | `/questions/duplicates` | M | Partial — GAP-M4 |
 | E29 | GET | `/questions/:id` | M | Supported |
 | E30 | POST | `/questions` | M | Supported — manual, one at a time |
-| E31 | PATCH | `/questions/:id` | M | Supported — bumps `contentVersion` |
-| E32 | PATCH | `/questions/:id/accept` | M | Partial — `FieldEdit` GAP-M1 |
-| E33 | POST | `/questions/:id/activate` | M | Supported |
+| E31 | PATCH | `/questions/:id` | M | Supported — `expectedVersion`; bumps `contentVersion`; `409 stale_version` |
+| E32 | — | ~~`PATCH /questions/:id/accept`~~ | — | **Removed** 2026-11-14 (AUD-95); the draft/review workflow is withdrawn. Id retired, never reused |
+| E33 | POST | `/questions/:id/activate` | M | Supported — legacy rows only; `409 not_activatable` / `validation_failed` |
 | E34 | POST | `/questions/:id/archive` | M | Supported |
 | E35 | POST | `/questions/:id/quarantine` | M | Supported |
 | E36 | POST | `/questions/bulk` | M | Supported — archive only |
 | E37 | POST | `/questions/:id/reports` | L + M | Supported — report from a result or the bank |
 | E38 | GET | `/question-reports` | M | Supported |
 | E39 | PATCH | `/question-reports/:id` | M | Supported — final decision |
-| E40 | POST | `/question-batches/:batchId/sample` | M | Supported |
-| E41 | GET | `/question-batches` | M | Supported |
+| E40 | — | ~~`POST /question-batches/:batchId/sample`~~ | — | **Removed** 2026-11-14 (AUD-95). Id retired, never reused |
+| E41 | — | ~~`GET /question-batches`~~ | — | **Removed** 2026-11-14 (AUD-95). Id retired, never reused |
 
 ### 1.7 Materials · 7
 
@@ -109,7 +109,7 @@ sub-shape still open (gap id) · **GAP** = contract missing.
 |---|---|---|---|---|
 | E49 | POST | `/generation-jobs` | M | Supported — `competencyIds[]`, no token/cost |
 | E50 | GET | `/generation-jobs` | M | Supported |
-| E51 | GET | `/generation-jobs/:id` | M | Supported |
+| E51 | GET | `/generation-jobs/:id` | M | Supported — `produced`/`rejected`/`failed`/`unparsed` counts + stored questions |
 | E53 | POST | `/generation-jobs/:id/retry` | M | Supported |
 
 ### 1.9 Providers and routing · 9
@@ -124,7 +124,7 @@ sub-shape still open (gap id) · **GAP** = contract missing.
 | E59 | POST | `/providers/:id/models` | M | Supported |
 | E60 | PUT | `/providers/:id/capabilities` | M | Supported — manual correction |
 | E61 | GET | `/ai-routing` | M | Supported |
-| E62 | PUT | `/ai-routing` | M | Supported — default + per-task |
+| E62 | PUT | `/ai-routing` | M | Supported — the baseline body (global default and per-task entries) is declared in [AI_PROVIDER_ARCHITECTURE](../ai/AI_PROVIDER_ARCHITECTURE.md) §4 and [API_ENDPOINTS](../backend/API_ENDPOINTS.md) §8. A single-global-model change is **not** in the approved baseline and no frontend may rely on it |
 
 ### 1.10 Notifications · 3
 
@@ -207,7 +207,7 @@ resume; E76 `GET /study-plan`, E77 `PUT /study-plan` — the standalone Rencana 
 | Lainnya `/lainnya` | E01, E63 | PAGE_SPEC §10 |
 | Bank Soal `/lainnya/soal` | E27, E28, E30, E36, E37 | §11 |
 | Bank Soal detail `/lainnya/soal/:id` | E29, E31, E32, E33, E34, E35, E37 | §11 |
-| Review Soal `/lainnya/review` | E41, E40, E38, E39, E35 | §12 |
+| Review Soal `/lainnya/review` | E38, E39, E35 | §12 |
 | Materi `/lainnya/materi` | E42, E44, E48 | §13 |
 | Materi detail `/lainnya/materi/:id` | E43, E45, E46, E47 | §13 |
 | Generasi AI `/lainnya/generasi` | E49, E50 | §14 |

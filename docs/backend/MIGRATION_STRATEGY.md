@@ -64,9 +64,9 @@ line names the obligation, not an existing finding.
 - Existing rows never get an invented `regulatoryBasisHash`: hashes are recomputed over `BasisRef`,
   then re-approval is forced (any hash change invalidates `ProvisionalApproval` — BR-E3).
 - A new **behavioural** column backfilled with a safe value must say what the safe value means. Example:
-  `question.dynamicEligible` is backfilled `1` only for questions whose provenance is
-  `human_authored`/`official_historical` or whose sampling record says `sampled_pass`; everything else is
-  backfilled `0` (not yet eligible). A default of `1` for AI questions would bypass the sampling gate.
+  `question.dynamicEligible` is backfilled `1` only for a row that is `active` with a passing
+  `validation_record` for its current `contentVersion`/`contentHash`; everything else is backfilled `0`
+  (not eligible). A blanket `1` would make unvalidated rows selectable.
 
 ## 5. Secrets are not migrated
 
