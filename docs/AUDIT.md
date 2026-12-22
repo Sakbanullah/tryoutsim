@@ -175,6 +175,14 @@ Implementation constraint for this scope: `AGENTS.md` non-negotiables still hold
 
 ---
 
+## Difficulty authoring rubric (2026-12-23)
+
+| ID | Sev | Category | Docs affected | Description | Resolution | Status |
+|---|---|---|---|---|---|---|
+| AUD-109 | low | Product decision | `QUESTION_SPECIFICATION.md` §1.1.1, `PROMPT_SPECIFICATION.md` §3 | No document defined what `easy`, `medium` or `hard` means for `difficulty.aiInitial`: V-01b checked only enum membership, and the prompt passed the word `{{difficulty}}` with no anchors, so two questions with the same label could differ arbitrarily. The empirical bands in `ANALYTICS_ENGINE.md` §4.1 are derived after answers and were never an authoring criterion. | The Product Owner approved a three-criteria authoring rubric (K1 steps, K2 information transformation, K3/K3′ separation), total 0–6 with `easy` 0–2, `medium` 3–4 and `hard` 5–6. Applied as documentation and as compact prompt anchors. Scope is rubric text only: no `difficulty.aiInitialRationale`, no schema/API change, no new blocking check, and empirical bands still override `aiInitial` for analytics and selection once the question's own sample is reportable. | resolved — PO decision 2026-12-23 |
+
+---
+
 ## Open findings
 
 | ID | Sev | Category | Docs affected | Description | Owner | Status |

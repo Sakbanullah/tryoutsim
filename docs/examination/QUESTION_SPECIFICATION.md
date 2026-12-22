@@ -59,6 +59,49 @@ type EmpiricalDifficulty = {
 | Selection prefers `empirical` **only when it is non-null** | [PACKAGE_SPECIFICATION.md](../product/PACKAGE_SPECIFICATION.md) §4.2 step 5 |
 | Difficulty never enters scoring | It is not a scoring field ([SCORING_METHODOLOGY.md](./SCORING_METHODOLOGY.md) §1) |
 | AI may propose `aiInitial` | A provider's difficulty label is a proposal recorded as such; it never becomes `empirical` |
+| Authoring label follows the rubric | §1.1.1 scores K1–K3 (K3′ for TKP); the total selects `easy` / `medium` / `hard`. The estimate is a prior, not a measurement |
+
+#### 1.1.1 Authoring rubric for `difficulty.aiInitial`
+
+This rubric is a **product constant**, not a CPNS regulation. It applies to every authoring path — AI
+generation and a user's own choice — and it only selects the label stored in `difficulty.aiInitial`.
+It does not change the schema, the enum, validation or scoring, and it does not add a rationale field.
+
+| # | Criterion | 0 | 1 | 2 |
+|---|---|---|---|---|
+| K1 | **Solution steps** — mental operations after reading the stem | one direct recall/mapping, or one arithmetic operation | 2–3 operations/inferences, each unambiguous | ≥4 operations, or a case/branch, or two rules that must be combined |
+| K2 | **Information transformation** — distance from surface form to the answer | answer stated directly; one correspondence (synonym, direct formula) | one translation: text→table, formula→value, premise→conclusion | several translations, or an intermediate representation must be built (encoding, ordering, a model) |
+| K3 | **Distractor separation** (TWK/TIU) | wrong options are clearly false or of a different category | wrong options are plausible but fail one check | near-miss options that embody a common error; every option must be checked |
+| K3′ | **Option separation** (TKP) | one option is clearly best and one clearly weakest | two options compete; weights are clearly separated | ≥3 options are defensible; the value trade-off is subtle and options must be compared |
+
+**Total = K1 + K2 + K3 (or K3′).** The label is `easy` for 0–2, `medium` for 3–4 and `hard` for 5–6.
+
+Rules of application:
+
+1. **One question, one leaf competency.** Score the reasoning the question tests, not incidental
+   knowledge it merely mentions.
+2. **Asset questions:** reading an image/table counts inside K1/K2; it is not a separate difficulty.
+3. **TKP** uses K3′; its `empirical` band uses attainment, not accuracy
+   ([ANALYTICS_ENGINE.md](../backend/ANALYTICS_ENGINE.md) §4.1).
+4. **Ambiguity is not difficulty.** A confusing stem is a quality defect, not a reason to raise the
+   label. Difficulty comes from the reasoning required, not from linguistic traps.
+5. **Calibration, not rewrite.** Once a question's own sample is reportable (`answeredCount ≥ 5`), the
+   empirical bands (`≥67% easy`, `≥34% medium`, `<34% hard`, [ANALYTICS_ENGINE.md](../backend/ANALYTICS_ENGINE.md)
+   §4.1) are the comparison. A conflict is recorded as an authoring-calibration signal and **never**
+   rewrites `aiInitial`.
+6. **Expected proportion correct** may be used as a sanity check, never as the deciding input; the
+   three-criteria total decides.
+
+Worked examples:
+
+| Question | K1 | K2 | K3/K3′ | Total | Label |
+|---|---|---|---|---|---|
+| "Ibu kota Provinsi X adalah…" — five options from different islands | 0 | 0 | 0 | 0 | `easy` |
+| Number series: find the next two terms, alternating difference rule | 1 | 1 | 1 | 3 | `medium` |
+| Syllogism with three premises plus one implicit premise; two near-miss options | 2 | 2 | 2 | 6 | `hard` |
+
+Not part of this rubric: a stored rationale (`difficulty.aiInitialRationale`), a new blocking check, or
+a database/API change. V-01b still validates only that the label is one of the three enum values.
 
 ### 1.2 TKP option justifications
 

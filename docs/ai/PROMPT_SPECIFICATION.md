@@ -49,7 +49,17 @@ Buat {{count}} soal pilihan ganda untuk kompetensi:
   test: {{T}}
   kompetensi: {{label.id}}
   tujuan resmi kompetensi (untuk dasar, bukan untuk dicantumkan): {{goal}}
-  tingkat kesulitan: {{difficulty}}
+  tingkat kesulitan yang diminta: {{difficulty}}
+
+  Rubrik kesulitan (wajib; jumlahkan K1+K2+K3, atau K1+K2+K3' untuk TKP):
+  K1 langkah: 0 = satu recall/operasi; 1 = 2-3 langkah jelas; 2 = >=4 langkah, bercabang, atau dua aturan digabung.
+  K2 transformasi: 0 = jawaban langsung; 1 = satu terjemahan (teks->tabel, rumus->nilai, premis->kesimpulan);
+     2 = beberapa terjemahan atau representasi antara (encoding, urutan, model).
+  K3 distraktor (TWK/TIU): 0 = jelas salah; 1 = masuk akal tetapi gugur dengan satu cek;
+     2 = near-miss, memakai kesalahan umum, tiap opsi harus diperiksa.
+  K3' opsi (TKP): 0 = satu opsi jelas terbaik; 1 = dua opsi bersaing; 2 = >=3 opsi dapat dipertahankan, trade-off halus.
+  Total 0-2 = mudah, 3-4 = sedang, 5-6 = susah. Soal harus benar-benar berada pada label {{difficulty}}.
+  Jangan menaikkan kesulitan dengan stem panjang, jebakan bahasa, atau ambiguitas; itu cacat kualitas, bukan kesulitan.
 
 Setiap soal:
 - 5 opsi bertanda A, B, C, D, E.
@@ -73,6 +83,12 @@ shows beside each option's weight.
 
 The factual content slot `{{goal}}` and the prohibition on official framing are invariant; the rest is
 wording. A CPNS-2026 instrument change updates the taxonomy data, not this template body.
+
+The difficulty anchors above restate the three-criteria rubric of
+[QUESTION_SPECIFICATION](../examination/QUESTION_SPECIFICATION.md) §1.1.1. That section owns the
+criteria and bands; this template only carries the compact anchors the model needs. The requested
+label is a prior, and the empirical band later replaces it for analytics when the question's own sample
+is reportable.
 
 ## 4. Fallback when JSON mode unsupported
 
