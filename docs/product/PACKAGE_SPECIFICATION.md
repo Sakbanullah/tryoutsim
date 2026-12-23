@@ -178,7 +178,9 @@ required to be deterministic **once frozen**. The same snapshot always scores id
 - A question enters the dynamic pool when it is `active` **and** `dynamicEligible = true` — that is,
   when the technical validation passed for its current content
   ([QUESTION_SPECIFICATION.md](../examination/QUESTION_SPECIFICATION.md) §3.3, §5). There is no sampling
-  gate: it was withdrawn (Product Owner 2026-11-14).
+  gate: it was withdrawn (Product Owner 2026-11-14). A generated question reaches `active` only through
+  the automated reviewer gate ([QUESTION_GENERATION.md](../ai/QUESTION_GENERATION.md) §1, AUD-110); the
+  pool rule itself is unchanged.
 - A failed content edit, a quarantine or an archive removes the question from the pool at the next
   selection. It never leaves a frozen roster.
 - A withdrawn question leaves the pool at the next selection.

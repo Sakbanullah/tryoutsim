@@ -383,21 +383,62 @@ type MaterialOffer =               // RECOMMENDATION_ENGINE §4
   | { status: 'draft_available'; materialId: string; hint: 'setujui_dulu' }
   | { status: 'none'; action: 'generate_material' }
 
-type GenerationJob = {             // GENERATION_JOBS §2–§3
-  id: string
+// `POST /generation-jobs` body — exactly one of `difficulty` / `difficultyMix` (API_SPECIFICATION §7.8)
+type GenerationRequest = {
+  competencyIds: string[]
+  count: number
+  difficulty?: 'easy' | 'medium' | 'hard'
+  difficultyMix?: { easy?: number; medium?: number; hard?: number }   // keys sum to `count`
+}
+
+type GenerationJob = {             // backend `JobReport`/`GenerationJobSummary` — GENERATION_JOBS §3, API_SPECIFICATION §7.8
+  jobId: string
+  workflowVersion: 'legacy' | 'reviewed_v1'
   status: 'queued' | 'running' | 'completed' | 'failed' | 'interrupted'   // no cancel/pause state (GENERATION_JOBS §2)
-  providerId: string
-  modelId: string
-  batches: Array<{ batchId: string; status: 'completed' | 'failed' | 'interrupted'
-                   produced: number; rejected: number; unparsed: number; failureCategory?: string }>
-  produced: number         // stored active
-  rejected: number         // read, but failed a blocking check
-  failed: number           // batches whose answer could not be processed at all
-  unparsed: number         // candidates not identifiable as a question
-  partial: boolean
-  questions: Array<{ questionId: string; stem: string; lifecycle: string }>
+  requested: number        // slots planned (= count)
+  created: number          // generator returned a candidate
+  approved: number         // independent review returned PASS
+  produced: number         // stored — questions in the bank
+  rejected: number         // refused by review, technical validation or duplicate
+  failed: number           // generation/transport failed
+  regenerationAttempts: number   // generated events with attemptNo > 1
+  partial: boolean         // produced > 0 and produced < requested
+  byAgent?: Record<'A' | 'B', number>          // stored questions per agent
+  byCompetency?: Record<string, number>        // stored questions per competency
+  byDifficulty?: Record<string, number>        // stored questions per planned difficulty
+  slots: Array<{ slotIndex: number; agent: 'A' | 'B'; competencyId: string; difficulty: string
+                 status: string; attempts: number; questionId: string | null
+                 replacesSlotIndex: number | null
+                 lastDecision: 'pass' | 'reject' | null; lastFeedback: string | null }>
+}
+
+// One entry of `GET /generation-jobs/:id/attempts` — read-only, append-only, oldest first
+// (GENERATION_JOBS §4; envelope in API_SPECIFICATION §7.8)
+type GenerationAttempt = {
+  id: string
+  slotIndex: number
+  attemptNo: 1 | 2 | 3 | 4
+  kind: 'generated' | 'reviewed' | 'technical_reject' | 'duplicate' | 'failed' | 'stored'
+  agent: 'A' | 'B'
+  competencyId: string
+  difficulty: 'easy' | 'medium' | 'hard'
+  decision: 'pass' | 'reject' | null
+  questionId: string | null
+  failureCategory: string | null
+  generatorPromptVersion: string | null
+  reviewerPromptVersion: string | null
+  modelId: string | null
+  candidate?: unknown
+  review?: unknown
+  createdAt: string
 }
 ```
+
+A job created before `reviewed_v1` (`workflowVersion: 'legacy'`) keeps the batch-shaped report of
+[GENERATION_JOBS](../backend/GENERATION_JOBS.md) §7 — only there do per-batch `produced` / `rejected` /
+`unparsed` counts exist. `unparsed` is **not** a `reviewed_v1` field. Count semantics, the review gate and
+the partial-result rules are canonical in [GENERATION_JOBS](../backend/GENERATION_JOBS.md) §1–§3 and
+[API_SPECIFICATION](../backend/API_SPECIFICATION.md) §7.8 and are not restated here.
 
 `Provenance`, `ReviewHistory` and `ValidationRecord` are imported verbatim from
 [QUESTION_SPECIFICATION](../examination/QUESTION_SPECIFICATION.md) §2, §4, §5 — not restated.

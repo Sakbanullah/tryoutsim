@@ -5,6 +5,10 @@ Snapshot of the uncommitted work found in the repository after the release-stabi
 shipped backend until it is reviewed and committed. Each group names what it touches and whether it
 needs a decision before it is committed.
 
+**Historical snapshot.** It records the tree as it was at hand-over. The reviewed-generation gate
+([AUDIT.md](./AUDIT.md) AUD-110) superseded the "no review step" reading of Groups A and B; the canonical
+contracts are the documents under `docs/product`, `docs/ai` and `docs/backend`, not this inventory.
+
 ## Committed during this pass
 
 | Commit | Change |

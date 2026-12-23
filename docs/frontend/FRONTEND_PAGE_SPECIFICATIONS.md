@@ -251,23 +251,29 @@ Rules: [MATERIAL_SPECIFICATION](../examination/MATERIAL_SPECIFICATION.md).
 
 ## 14. Generasi AI (`/lainnya/generasi`, `/lainnya/generasi/:jobId`)
 
+The screen is **hidden**: AI generation stays out of the navigation until the Product Owner reopens it
+([MVP_SCOPE](../product/MVP_SCOPE.md) §2). What follows is the contract it must satisfy when exposed.
+
 | Element | Behaviour |
 |---|---|
-| Setup | submateri leaf set, difficulty, count (config is implied by the newest usable config) |
+| Setup | submateri leaf set, count, and **exactly one** of `difficulty` or `difficultyMix` (mix keys sum to `count`) |
 | Start | `POST /generation-jobs` → 202 job id. **The job keeps running if the user leaves or closes the browser** |
 | Not configured | no global model → 409 `reason:"global_model_unset"` → "Belum ada model AI global. Pilih satu model default di Pengaturan AI." |
 | Untested pair | 409 `reason:"provider_untested"` → "Uji koneksi dulu di Pengaturan AI." |
-| Progress | poll `GET /generation-jobs/:id`; status words: *Menunggu · Berjalan · Selesai · Gagal · Terhenti*; per-batch counts |
+| Progress | poll `GET /generation-jobs/:id`; status words: *Menunggu · Berjalan · Selesai · Gagal · Terhenti*; `requested` / `created` / `approved` / `produced` / `regenerationAttempts` counts, with `byAgent` / `byCompetency` / `byDifficulty` groupings |
+| Attempts | read-only `GET /generation-jobs/:id/attempts`: slot, attempt number, agent, decision, `failureCategory` — no edit or delete affordance |
 | Interrupted | status *Terhenti*, the reason, kept counts, and a "Coba lagi" action (never "melanjutkan") |
-| Failure | `failureCategory` → plain text + retry on the same provider/model; scrubbed raw message viewable |
-| Result | `produced` / `rejected` / `failed` / `unparsed` counts and a "Lihat di Bank Soal" link. **No review step**: the stored questions are normal bank questions (Product Owner 2026-11-14) |
+| Failure | `failureCategory` on a failed attempt → plain text + retry on the same provider/model; scrubbed raw message viewable |
+| Result | `produced` of `requested`, `partial`, `rejected` / `failed` / `regenerationAttempts`, the `slots[]` list (status, attempts, stored question) and a "Lihat di Bank Soal" link. The independent review gate runs **inside the job**; a stored question arrives `active` as a normal bank question, and this screen offers no approval, editing or sampling step (AUD-95, AUD-110) |
 | Costs | **no token or cost field is rendered anywhere on this screen** |
 
 No cancel, pause or resume control exists on this screen (Product Owner decision, 2026-11-08). A running
-job runs to completion.
+job runs to completion. Count and gate semantics are canonical in
+[GENERATION_JOBS](../backend/GENERATION_JOBS.md) §2–§3 and
+[API_SPECIFICATION](../backend/API_SPECIFICATION.md) §7.8.
 
 **API**: `POST /generation-jobs`, `GET /generation-jobs`, `GET /generation-jobs/:id`,
-`POST /generation-jobs/:id/retry`, `PATCH /questions/:id/accept`.
+`GET /generation-jobs/:id/attempts`, `POST /generation-jobs/:id/retry`.
 
 ## 15. Pengaturan AI (`/lainnya/ai`)
 

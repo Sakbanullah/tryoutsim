@@ -17,7 +17,7 @@ sub-shape still open (gap id) · **GAP** = contract missing.
 
 ---
 
-## 1. Endpoint inventory (75 routes)
+## 1. Endpoint inventory (76 routes)
 
 ### 1.1 Bootstrap · 1
 
@@ -103,14 +103,15 @@ sub-shape still open (gap id) · **GAP** = contract missing.
 | E47 | POST | `/materials/:id/retire` | M | Supported |
 | E48 | POST | `/materials/:id/draft` | M | Supported — 202 job |
 
-### 1.8 Generation jobs · 4
+### 1.8 Generation jobs · 5
 
 | ID | Method | Path | Class | Status |
 |---|---|---|---|---|
-| E49 | POST | `/generation-jobs` | M | Supported — `competencyIds[]`, no token/cost |
-| E50 | GET | `/generation-jobs` | M | Supported |
-| E51 | GET | `/generation-jobs/:id` | M | Supported — `produced`/`rejected`/`failed`/`unparsed` counts + stored questions |
-| E53 | POST | `/generation-jobs/:id/retry` | M | Supported |
+| E49 | POST | `/generation-jobs` | M | Supported — `competencyIds[]`, `count`, `difficulty` **XOR** `difficultyMix`; no token/cost |
+| E50 | GET | `/generation-jobs` | M | Supported — `workflowVersion` per job |
+| E51 | GET | `/generation-jobs/:id` | M | Supported — `requested`/`created`/`approved`/`produced`/`rejected`/`failed`/`regenerationAttempts` + `partial` + `byAgent`/`byCompetency`/`byDifficulty` + `slots[]` (per-slot status, attempts, stored `questionId`). Legacy jobs keep the batch report |
+| E53 | POST | `/generation-jobs/:id/retry` | M | Supported — `interrupted`/`failed` only; `409 job_not_retryable` |
+| E79 | GET | `/generation-jobs/:id/attempts` | M | Supported — read-only append-only attempt log (slot, attempt, agent, decision) |
 
 ### 1.9 Providers and routing · 9
 
@@ -161,14 +162,14 @@ reused.
 
 | Measure | Count |
 |---|---|
-| Routes documented in [API_ENDPOINTS](../backend/API_ENDPOINTS.md) | **75** |
-| E-ids in this file | **75** (E01–E78 minus E52, E76, E77) |
-| Called by a specified screen | 74 |
+| Routes documented in [API_ENDPOINTS](../backend/API_ENDPOINTS.md) | **76** |
+| E-ids in this file | **76** (E01–E79 minus E52, E76, E77) |
+| Called by a specified screen | 75 |
 | Not called by a screen | 1 — E72 `/health` (launcher only) |
-| Supported | 71 |
+| Supported | 72 |
 | Partial (low, gap id named) | 4 — E27, E28 (GAP-M4), E32 (GAP-M1), E06 `definition` detail (GAP-M12) |
 
-Section counts: 1 + 4 + 6 + 14 + 2 + 15 + 7 + 4 + 9 + 3 + 7 + 3 = **75**.
+Section counts: 1 + 4 + 6 + 14 + 2 + 15 + 7 + 5 + 9 + 3 + 7 + 3 = **76**.
 
 **`E36` is now in both tables.** `E36 POST /questions/bulk` is the bulk **archive** action; its route row
 is in [API_ENDPOINTS](../backend/API_ENDPOINTS.md) §6 (`active → archived` only). The mapping keeps the row
@@ -211,7 +212,7 @@ resume; E76 `GET /study-plan`, E77 `PUT /study-plan` — the standalone Rencana 
 | Materi `/lainnya/materi` | E42, E44, E48 | §13 |
 | Materi detail `/lainnya/materi/:id` | E43, E45, E46, E47 | §13 |
 | Generasi AI `/lainnya/generasi` | E49, E50 | §14 |
-| Generasi detail `/lainnya/generasi/:jobId` | E51, E53, E32 | §14 |
+| Generasi detail `/lainnya/generasi/:jobId` | E51, E79, E53 | §14 |
 | Pengaturan AI `/lainnya/ai` | E54–E62 | §15 |
 | Konfigurasi Ujian `/lainnya/ujian` | E02, E05 | §16 |
 | Konfigurasi detail `/lainnya/ujian/:id` | E03, E04 | §16 |
@@ -230,7 +231,7 @@ resume; E76 `GET /study-plan`, E77 `PUT /study-plan` — the standalone Rencana 
 
 ## 5. Coverage summary
 
-- **75 routes** documented and typed; **71 Supported**, **4 partial** on a sub-shape only, all `low`
+- **76 routes** documented and typed; **72 Supported**, **4 partial** on a sub-shape only, all `low`
   (E06 `definition` — GAP-M12, E27/E28 — GAP-M4, E32 — GAP-M1); E72 `/health` is launcher-only (§2).
 - Every Belajar screen and every Kelola screen has a complete endpoint set.
 - The mock layer demonstrates every screen without a backend

@@ -130,19 +130,24 @@ may only gain a verdict if every score field stays identical
 
 ```mermaid
 flowchart TD
-  G[Generated answer] --> T{parses as a question list?}
-  T -->|no| B[batch failed · schema_violation]
-  T -->|yes| V{per question: validation §5}
+  G[Generated candidate] --> T{parses as a question?}
+  T -->|no| B[failed attempt · schema_violation]
+  T -->|yes| R{independent review:<br/>solver → auditor, band recomputed}
+  R -->|reject| X[refused attempt · no question row · next attempt]
+  R -->|pass| V{validation §5 + duplicate check}
   V -->|pass| LIVE[Stored active · in the dynamic pool]
-  V -->|fail| X[rejected · no question row · checks reported]
+  V -->|fail| X
   LIVE --> REPAIR{user decision in the bank}
   REPAIR -->|report or correct| Q[quarantined · eligible 0]
   Q -->|repair: edit → passing validation| LIVE
   REPAIR -->|archive| A[archived]
 ```
 
-Every path to selectable requires a passing validation for the current content; there is no review or
-sampling step ([QUESTION_SPECIFICATION.md](../examination/QUESTION_SPECIFICATION.md) §3.3, §6).
+Every path to selectable requires a passing validation for the current content; there is no human review
+or sampling step. Generated questions skip nothing: they pass the automated reviewer gate before storage
+([QUESTION_GENERATION.md](../ai/QUESTION_GENERATION.md) §1,
+[QUESTION_SPECIFICATION.md](../examination/QUESTION_SPECIFICATION.md) §3.3, §6).
+
 ## J-6 Reporting a bad question after it has been used
 
 ```mermaid

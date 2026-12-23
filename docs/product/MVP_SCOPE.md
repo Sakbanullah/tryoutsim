@@ -15,7 +15,7 @@ All feature areas of [PRD.md](./PRD.md) §9, at the depth described there:
 | Tryout | Package start (full simulation + three subtests), config bound server-side, accumulated-active-time countdown, navigate/flag, autosave + resume, submit-with-blanks confirmation, result with explanations only after end |
 | Latihan | Submateri picker with stock, untimed default, feedback after every answer, per-option TKP weights, deliberate repeats stated first |
 | Progres | Per-test/submateri accuracy and attainment, median + per-submateri response time, trend (≥3 comparable sessions), consistency, coverage, both difficulty fields, history deletion |
-| Generation | N questions for a competency set, background job, progress, technical validation, provenance, failure taxonomy, restart handling. **No cancel, pause or resume** |
+| Generation | N questions for a competency set at a requested difficulty or `difficultyMix`; background job; two generator agents A/B; **independent automated reviewer gate** (solver + auditor, band recomputed by the app); technical validation; provenance; failure taxonomy; restart handling; 4 attempts per slot and one replacement per failed original. **No human approval, no sampling, no cancel, pause or resume** |
 | Personalised | Deterministic weakness set, numeric evidence, approved material offer, targeted drill, AI ordering/explanation only. A **standalone study-plan feature is out of scope** (§2) |
 | Question bank | Text search + filters (no saved filters), full validation + version history, lifecycle, report/triage, quarantine, repair, manual one-by-one creation |
 | Materi | Manual or AI-drafted, version history, taxonomy-bound or free note, source requirements, approval gate |
@@ -65,7 +65,11 @@ labelled **Belum Terverifikasi**, and no screen claims an official pass/fail ver
 
 ## 4. Sizing / batching default
 
-Question-generation batch size is chosen so one request fits the model's context window
-([QUESTION_GENERATION.md](../ai/QUESTION_GENERATION.md) §1). There is no review, approval or sampling
-step to size a batch against ([AUDIT.md](../AUDIT.md) AUD-95). Batch size is a product constant, not a
-rule.
+A `reviewed_v1` generation job is **slot-based**: one provider call per attempt, so sizing is one
+question per call and is not a batching decision ([QUESTION_GENERATION.md](../ai/QUESTION_GENERATION.md)
+§1). `count` is bounded by the request-validation range ([VALIDATION.md](../backend/VALIDATION.md)).
+Legacy jobs keep their batch size, chosen so one request fits the model's context window
+([GENERATION_JOBS.md](../backend/GENERATION_JOBS.md) §7).
+
+There is no approval or sampling step to size anything against ([AUDIT.md](../AUDIT.md) AUD-95); the
+review gate is one call pair per attempt and adds no user-facing stage (AUD-110).

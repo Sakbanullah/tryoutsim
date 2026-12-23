@@ -256,8 +256,11 @@ stateDiagram-v2
   archived --> [*]
 ```
 
-- **There is no draft, review, approval or sampling step in the new workflow.** A question that passes
-  the technical checks is stored `active` at once; no human act stands between generation and use.
+- **There is no human draft, review, approval or sampling step in the new workflow.** A question that
+  passes its gate is stored `active` at once; no human act stands between generation and use. A
+  **generated** question additionally passes the automated reviewer gate of
+  [QUESTION_GENERATION.md](../ai/QUESTION_GENERATION.md) §1 and
+  [AI_VALIDATION.md](../ai/AI_VALIDATION.md) §1.1 before it is stored (AUD-110).
 - `draft`, `ai_validated`, `human_reviewed` and `rejected` remain in the enum only because historical
   rows carry them. They are never written by the new workflow.
 - Edges that do **not** exist: `archived → anything` (an archived question is not reactivated; a new
@@ -489,37 +492,37 @@ current values. Any content change appends a new record; the old one is kept as 
 
 ### 6.2 AI questions
 
+The pipeline is owned by [QUESTION_GENERATION.md](../ai/QUESTION_GENERATION.md) §1 and the job lifecycle
+by [GENERATION_JOBS.md](../backend/GENERATION_JOBS.md). In summary, for a `reviewed_v1` job:
+
 ```
-Request (competency set, difficulty, count)
-  → job (backend, batched)                       [GENERATION_JOBS.md](../backend/GENERATION_JOBS.md)
-  → per batch: the provider's answer is parsed
-      not parseable / no question list → batch `failed` (schema_violation)
-      otherwise, per question, independently:
-        validation run (§5)
+Request (competency set, difficulty or difficultyMix, count)
+  → job plans N slots (agent A/B)                [GENERATION_JOBS.md](../backend/GENERATION_JOBS.md)
+  → per slot, per attempt (1..4):
+      generate → independent review (solver → auditor) → band recomputation (§1.1.1)
+      → this section's validation run (§5) → final duplicate check
           pass → inserted `active` + `dynamicEligible = 1`
-                 (+ content version + validation record, one transaction per question)
-          fail → not inserted; counted `rejected` with the failing check ids
-  → job report: produced | rejected | failed | unparsed
+                 (+ content version + validation record + `stored` event, one transaction)
+          fail → not inserted; one refusal event; next attempt, then one replacement slot
+  → job report: requested | created | approved | produced | rejected | failed | regenerationAttempts
 ```
 
 Rules:
 
-1. **No draft, no review, no approval, no sampling.** A question that passes is usable at once. The user
-   may read and edit it in the bank like any other question.
-2. **Every question is validated on its own.** One failing question never prevents another from being
-   stored, and a failing question is never written as a `question` row.
-3. **A batch that cannot be parsed is `failed`, not `rejected`.** A candidate the parser cannot identify
-   is counted `unparsed`; it is neither produced nor rejected.
-4. **Warnings never reject.** V-09 is recorded on the validation record of a stored question.
+1. **No human draft, review, approval or sampling.** A stored question is usable at once, and the user
+   may read and edit it in the bank like any other question. The automated reviewer gate of
+   [AI_VALIDATION.md](../ai/AI_VALIDATION.md) §1.1 is not a human step and has no queue.
+2. **Every question is validated on its own.** One failing attempt never prevents another slot from
+   being stored, and nothing is written as a `question` row before it passes the gate.
+3. **A candidate that cannot be parsed is a `failed` attempt**, never a stored question. Legacy jobs
+   keep their `unparsed` count ([GENERATION_JOBS.md](../backend/GENERATION_JOBS.md) §7).
+4. **A candidate that passes the reviewer but fails §5** is refused by technical validation; the
+   reviewer never edits the key or the weights (V-06 ownership is unchanged).
+5. **Warnings never reject.** V-09 is recorded on the validation record of a stored question.
 
-Job counts, canonical:
-
-| Count | Meaning |
-|---|---|
-| `produced` | questions validated and stored |
-| `rejected` | candidates that were read and failed a blocking check (check ids reported) |
-| `failed` | batches whose answer could not be processed at all |
-| `unparsed` | candidates present in a batch that could not be identified as a question |
+Job counts are canonical in [QUESTION_GENERATION.md](../ai/QUESTION_GENERATION.md) §4 (`requested`,
+`created`, `approved`, `produced`, `rejected`, `failed`, `regenerationAttempts`); legacy jobs keep
+`unparsed` ([GENERATION_JOBS.md](../backend/GENERATION_JOBS.md) §7). Not repeated here.
 
 ### 6.3 Dynamic eligibility
 

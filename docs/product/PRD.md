@@ -94,7 +94,7 @@ Rules:
 
 | UC | Name | Actor | Outcome |
 |---|---|---|---|
-| UC-01 | Generate questions for a competency set | user + AI provider | New validated questions in Bank Soal, usable at once |
+| UC-01 | Generate questions for a competency set | user + AI provider | New questions that passed the automated reviewer gate and validation, in Bank Soal, usable at once |
 | UC-02 | Run a full tryout (Simulasi SKD Lengkap) | user | Timed session over TWK+TIU+TKP, score and per-submateri analysis |
 | UC-03 | Run a subtest tryout (TWK / TIU / TKP) | user | Timed single-subtest session, same result treatment |
 | UC-04 | Run a Latihan drill on one submateri | user | Feedback after each answer, explanations include each TKP option's weight |
@@ -201,23 +201,31 @@ from the loop is out of MVP scope.
   in the analysis (§9.8, FR-H4).
 
 ### 9.5 AI question generation (Kelola → Generasi AI)
-- FR-G1 Generate N questions for a competency set, difficulty and config; the run happens as a backend
-  background job.
-- FR-G2 Show per-batch status and a retry action for a failed or interrupted job. **No pause, resume or
+- FR-G1 Generate N questions for a competency set and a difficulty — one label for all, or a
+  `difficultyMix` of `easy`/`medium`/`hard` counts summing to N. The run is a backend background job.
+  The requested difficulty is **enforced**, not a hint.
+- FR-G2 Show per-slot status and a retry action for a failed or interrupted job. **No pause, resume or
   cancel** in MVP.
-- FR-G3 Every generated question goes through the **same** validation run as a manual question
-  ([QUESTION_SPECIFICATION.md](../examination/QUESTION_SPECIFICATION.md) §5). A question that passes is
-  stored in the bank at once; a question that fails is not stored.
-- FR-G4 There is no draft, review, approval or sampling step: the generated question is a normal bank
-  question from the moment it is stored (Product Owner 2026-11-14).
-- FR-G5 Record provenance: origin, provider, model, time, batch and validation results. Provenance is
-  never shown in the UI and never filters the bank.
+- FR-G3 A generated candidate is stored only when it passes the full gate (AUDIT AUD-110): independent
+  review by a **solver** call and an **auditor** call, a difficulty band the app **recomputes** from the
+  reviewer's scores (it must equal the requested label), the **same** technical validation run as a
+  manual question ([QUESTION_SPECIFICATION.md](../examination/QUESTION_SPECIFICATION.md) §5), and the
+  final duplicate check. A candidate that fails any layer is not stored.
+- FR-G4 There is still **no user-facing draft, review, approval or sampling step** (Product Owner
+  2026-11-14, AUD-95): the review gate is automated and internal, with no queue and no batch decision. A
+  stored question is a normal bank question from the moment it is stored.
+- FR-G5 Record provenance: origin, provider, model, generator prompt version, reviewer prompt version,
+  generating agent, slot and attempt, time, and validation results. Provenance is never shown in the UI
+  and never filters the bank.
 - FR-G6 Surface failures with a category and a retry action on the same provider and model; never silently
-  drop a batch, never fall back to another provider.
-- FR-G7 A batch's report states how many questions were stored (`produced`), refused (`rejected`),
-  unprocessable (`failed`) and unidentifiable (`unparsed`). One question's failure never blocks another.
+  drop an attempt, never fall back to another provider. Two generator agents (A/B) are the **same global
+  model** with separate contexts.
+- FR-G7 A job's report states `requested`, `created`, `approved`, `produced` (stored), `rejected`
+  (review/technical/duplicate), `failed` (generation/transport) and `regenerationAttempts`, with stored
+  counts grouped by agent, competency and difficulty. One slot's failure never blocks another.
 - FR-G8 Run without the browser: navigating away or closing the browser never stops a job, and the
-  outcome arrives in the in-app notification centre.
+  outcome arrives in the in-app notification centre. Each slot gets at most 4 attempts (1 initial + 3
+  regenerations) and at most one replacement, so a job has at most 2 × N slots.
 
 ### 9.6 Question bank (Kelola → Bank Soal, Review Soal)
 - FR-Q1 List with text search and filters: subtest, submateri, difficulty (both fields), lifecycle status,
@@ -363,6 +371,7 @@ Detail and cut lines: [MVP_SCOPE.md](./MVP_SCOPE.md) · feature matrix: [FEATURE
 |---|---|
 | Sessions completed per week during a study month | ≥ 4 |
 | Weaknesses that lead to a recommended material and a drill | 100% of surfaced weaknesses |
+| Generated candidates stored only after the automated review gate | 100% of stored generated questions |
 | Competencies with a measured trend after 3 comparable sessions | ≥ 60% of touched competencies |
 | Label violations (AI content shown as official) | 0 |
 | Sessions lost to a crash, closed browser or restart | 0 |

@@ -35,7 +35,7 @@ IDs are from [PRD.md](./PRD.md) §9 and are not redefined here.
 | Generation | N questions for a competency set (job) | FR-G1 | [QUESTION_GENERATION](../ai/QUESTION_GENERATION.md), [GENERATION_JOBS](../backend/GENERATION_JOBS.md) | Backend + AI |
 | Generation | Progress + retry (no pause, resume or cancel) | FR-G2 | [GENERATION_JOBS](../backend/GENERATION_JOBS.md) §2 | Frontend + backend |
 | Generation | Technical validation of every question | FR-G3 | [QUESTION_SPECIFICATION](../examination/QUESTION_SPECIFICATION.md) §5, [AI_VALIDATION](../ai/AI_VALIDATION.md) | Backend |
-| Generation | No draft, review, approval or sampling step | FR-G4 | [QUESTION_GENERATION](../ai/QUESTION_GENERATION.md) §1 | Backend |
+| Generation | Automated reviewer gate before storage (solver + auditor); no human draft, review, approval or sampling step | FR-G4 | [QUESTION_GENERATION](../ai/QUESTION_GENERATION.md) §1, [AI_VALIDATION](../ai/AI_VALIDATION.md) §1.1 | Backend |
 | Generation | Provenance record | FR-G5 | [QUESTION_SPECIFICATION](../examination/QUESTION_SPECIFICATION.md) §2 | Backend |
 | Generation | Failure category + retry, no fallback | FR-G6 | [AI_PROVIDER_ARCHITECTURE](../ai/AI_PROVIDER_ARCHITECTURE.md) §7 | Frontend + backend |
 | Generation | Technical validation, quarantine, selective repair | FR-G3, FR-G7 | [QUESTION_SPECIFICATION](../examination/QUESTION_SPECIFICATION.md) §5–§6 | Frontend + backend |
