@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { AppError } from '../src/errors.js';
 import {
-  aggregateJob, extractQuestions, isRetryable, parseJsonOutput, planBatches, restartDecision, toJobReport,
+  aggregateJob, extractQuestions, isRetryable, parseJsonOutput, planBatches, restartDecision, toJobReport, toReviewedJobReport,
 } from '../src/domain/generation.js';
 import { parseGenerationRequest } from '../src/domain/generation-input.js';
 
@@ -116,6 +116,54 @@ test('the job report carries counts, batches and no token/cost field', () => {
   assert.deepEqual(report.questions, [{ questionId: 'a', stem: 's', lifecycle: 'active' }]);
   const text = JSON.stringify(report).toLowerCase();
   for (const banned of ['token', 'cost', 'price', 'usage']) assert.equal(text.includes(banned), false, `report leaks ${banned}`);
+});
+
+test('generation request: difficultyMix is the other accepted difficulty form', () => {
+  assert.deepEqual(parseGenerationRequest({ competencyIds: ['c1'], count: 3, difficultyMix: { easy: 1, hard: 2 } }), {
+    competencyIds: ['c1'], count: 3, difficultyMix: { easy: 1, medium: 0, hard: 2 },
+  });
+  assert.deepEqual(parseGenerationRequest({ competencyIds: ['c1'], count: 2, difficultyMix: { medium: 2 } }), {
+    competencyIds: ['c1'], count: 2, difficultyMix: { easy: 0, medium: 2, hard: 0 },
+  });
+  const bad = [
+    // Neither form.
+    { competencyIds: ['c1'], count: 2 },
+    // Both forms.
+    { competencyIds: ['c1'], count: 2, difficulty: 'easy', difficultyMix: { easy: 2 } },
+    // Counts that do not sum to count.
+    { competencyIds: ['c1'], count: 3, difficultyMix: { easy: 1 } },
+    // Negative, fractional, string and unknown-label counts.
+    { competencyIds: ['c1'], count: 2, difficultyMix: { easy: 3, hard: -1 } },
+    { competencyIds: ['c1'], count: 2, difficultyMix: { easy: 1.5, hard: 0.5 } },
+    { competencyIds: ['c1'], count: 2, difficultyMix: { easy: '1', hard: '1' } },
+    { competencyIds: ['c1'], count: 2, difficultyMix: { easy: 1, hard: 1, wild: 1 } },
+    // Not an object.
+    { competencyIds: ['c1'], count: 1, difficultyMix: 'easy' },
+  ];
+  for (const body of bad) {
+    assert.throws(() => parseGenerationRequest(body), (error) => error instanceof AppError && error.code === 'VALIDATION_FAILED');
+  }
+});
+
+test('reviewed report: counts, per-slot view, no candidate text', () => {
+  const job = { id: 'j1', status: 'completed', count: 1, workflowVersion: 'reviewed_v1' };
+  const slots = [{ slotIndex: 0, agent: 'A', competencyId: 'c1', difficulty: 'easy' }];
+  const events = [
+    { slotIndex: 0, attemptNo: 1, kind: 'generated', agent: 'A', competencyId: 'c1', difficulty: 'easy', candidateJson: '{"stem":"x"}' },
+    { slotIndex: 0, attemptNo: 1, kind: 'reviewed', agent: 'A', competencyId: 'c1', difficulty: 'easy', decision: 'pass', reviewJson: '{"instructions":["a"]}' },
+    { slotIndex: 0, attemptNo: 1, kind: 'stored', agent: 'A', competencyId: 'c1', difficulty: 'easy', questionId: 'q1' },
+  ];
+  const report = toReviewedJobReport(job, slots, events);
+  assert.deepEqual(
+    { requested: report.requested, created: report.created, approved: report.approved, produced: report.produced, failed: report.failed },
+    { requested: 1, created: 1, approved: 1, produced: 1, failed: 0 },
+  );
+  assert.equal(report.partial, false);
+  assert.deepEqual(report.slots, [{
+    slotIndex: 0, agent: 'A', competencyId: 'c1', difficulty: 'easy', status: 'stored',
+    attempts: 1, questionId: 'q1', replacesSlotIndex: null, lastDecision: 'pass', lastFeedback: 'a',
+  }]);
+  assert.equal(JSON.stringify(report).includes('"stem"'), false);
 });
 
 test('generation request: unknown field, bad count, bad difficulty, empty set are field errors', () => {

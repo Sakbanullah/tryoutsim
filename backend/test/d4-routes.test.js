@@ -102,6 +102,61 @@ test('POST /providers stores the key in the OS store, returns only keyLast4', as
   }
 });
 
+test('GET /generation-jobs/:id/attempts returns the scrubbed log, bounded by the query', async () => {
+  /** @type {any} */
+  let seen = null;
+  const prisma = /** @type {any} */ ({});
+  const router = createRouter();
+  registerGenerationRoutes(router, {
+    prisma,
+    generation: {
+      getAttempts: async (jobId, limit) => {
+        seen = { jobId, limit };
+        return [{ id: 'e1', slotIndex: 0, attemptNo: 1, kind: 'generated', agent: 'A', difficulty: 'easy', decision: null }];
+      },
+      getReport: async () => ({}),
+      listJobs: async () => [],
+      retryJob: async () => ({}),
+      createJob: async () => ({ jobId: 'j1' }),
+    },
+  });
+  const { base, close } = await serve(router);
+  try {
+    const response = await fetch(`${base}/generation-jobs/j1/attempts?limit=10`);
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.equal(body.data.length, 1);
+    assert.equal(body.data[0].kind, 'generated');
+    assert.deepEqual(seen, { jobId: 'j1', limit: 10 });
+
+    const unbounded = await fetch(`${base}/generation-jobs/j1/attempts`);
+    assert.equal(unbounded.status, 200);
+    assert.deepEqual(seen, { jobId: 'j1', limit: undefined });
+  } finally {
+    await close();
+  }
+});
+
+test('POST /generation-jobs passes difficultyMix through to the service', async () => {
+  /** @type {any} */
+  let seen = null;
+  const prisma = /** @type {any} */ ({ competency: { findMany: async () => [{ id: 'c1', goal: 'g', _count: { children: 0 } }] } });
+  const router = createRouter();
+  registerGenerationRoutes(router, { prisma, generation: { createJob: async (input) => { seen = input; return { jobId: 'j1' }; } } });
+  const { base, close } = await serve(router);
+  try {
+    const response = await fetch(`${base}/generation-jobs`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ competencyIds: ['c1'], count: 2, difficultyMix: { easy: 1, hard: 1 } }),
+    });
+    assert.equal(response.status, 202);
+    assert.deepEqual(seen, { competencyIds: ['c1'], count: 2, difficultyMix: { easy: 1, medium: 0, hard: 1 } });
+  } finally {
+    await close();
+  }
+});
+
 test('POST /generation-jobs passes the parsed request through and answers 202', async () => {
   /** @type {any} */
   let seen = null;
