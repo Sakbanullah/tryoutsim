@@ -50,6 +50,14 @@ import { raise } from './notification.js';
 const RAW_RESPONSE_LIMIT = 20000;
 
 /**
+ * Concurrent slots per reviewed job, default sequential. Set
+ * `GENERATION_SLOT_CONCURRENCY` for a bounded worker pool when provider latency
+ * dominates and the model tolerates concurrent calls. One slot's own attempts
+ * stay strictly sequential.
+ */
+const SLOT_CONCURRENCY = Math.max(1, Number.parseInt(process.env.GENERATION_SLOT_CONCURRENCY ?? '1', 10) || 1);
+
+/**
  * The reviewed prompt a job was created with. New jobs use v4; a job already in
  * flight on v3 keeps v3 so a restart never changes the contract under it.
  * @param {{promptVersion?: string | null}} job
@@ -388,7 +396,9 @@ export function createGenerationService({ prisma, seams, loadRouting, logger = c
         feedback: previous?.feedback,
         previousQuestion: previous?.question,
       });
-      const answer = await transport.chat({ modelId: job.taskModel, messages, maxTokens: 2500 });
+      // No max_tokens cap: reasoning + JSON body varies by question, and a low cap
+      // truncated responses before content appeared.
+      const answer = await transport.chat({ modelId: job.taskModel, messages });
       raw = scrub(answer.content).slice(0, RAW_RESPONSE_LIMIT);
       const parsed = parseJsonOutput(answer.content);
       const entries = parsed === null ? null : extractQuestions(parsed);
@@ -463,7 +473,6 @@ export function createGenerationService({ prisma, seams, loadRouting, logger = c
           competency: { id: competency.competencyId, label: competency.label, goal: competency.goal },
           targetDifficulty: slot.difficulty,
         }),
-        maxTokens: 1500,
       });
       solverRaw = scrub(solverAnswer.content).slice(0, RAW_RESPONSE_LIMIT);
       const solver = parseJsonOutput(solverAnswer.content);
@@ -495,7 +504,6 @@ export function createGenerationService({ prisma, seams, loadRouting, logger = c
           targetDifficulty: slot.difficulty,
           solver,
         }),
-        maxTokens: 2000,
       });
       auditorRaw = scrub(auditAnswer.content).slice(0, RAW_RESPONSE_LIMIT);
       const audit = parseJsonOutput(auditAnswer.content);
@@ -670,18 +678,36 @@ export function createGenerationService({ prisma, seams, loadRouting, logger = c
     };
     /** @type {object[]} */
     const queue = [...originals, ...replacementSlots(existingEvents)];
-    for (let cursor = 0; cursor < queue.length; cursor += 1) {
+    const planned = () => [...originals, ...queue.filter((entry) => entry.replacesSlotIndex !== null && entry.replacesSlotIndex !== undefined)];
+    const onExhausted = (slot) => {
+      if (slot.replacesSlotIndex !== null && slot.replacesSlotIndex !== undefined) return;
+      if (planned().some((entry) => entry.replacesSlotIndex === slot.slotIndex)) return;
+      queue.push(replacementSlotFor(planned(), slot.slotIndex));
+    };
+    const shouldStop = async () => {
       const events = await loadAttempts(job.id);
-      const produced = new Set(events.filter((event) => event.kind === 'stored').map((event) => event.slotIndex)).size;
-      if (produced >= job.count) break;
-      const slot = queue[cursor];
-      const outcome = await advanceSlot({ job, slot, transport, competencyFor });
-      if (outcome !== 'exhausted' || slot.replacesSlotIndex !== null && slot.replacesSlotIndex !== undefined) continue;
-      // One replacement per exhausted original, same agent/competency/difficulty.
-      const planned = [...originals, ...queue.filter((entry) => entry.replacesSlotIndex !== null && entry.replacesSlotIndex !== undefined)];
-      if (planned.some((entry) => entry.replacesSlotIndex === slot.slotIndex)) continue;
-      queue.push(replacementSlotFor(planned, slot.slotIndex));
-    }
+      return new Set(events.filter((event) => event.kind === 'stored').map((event) => event.slotIndex)).size >= job.count;
+    };
+
+    // Bounded worker pool: a shared cursor means no slot is claimed twice, and a
+    // new pass picks up replacements appended after a worker drained the queue.
+    let nextIndex = 0;
+    const worker = async () => {
+      for (;;) {
+        if (await shouldStop()) return;
+        const slot = queue[nextIndex];
+        if (slot === undefined) return;
+        nextIndex += 1;
+        const outcome = await advanceSlot({ job, slot, transport, competencyFor });
+        if (outcome === 'exhausted') onExhausted(slot);
+      }
+    };
+    do {
+      await Promise.all(Array.from(
+        { length: Math.min(SLOT_CONCURRENCY, queue.length - nextIndex) },
+        worker,
+      ));
+    } while (nextIndex < queue.length);
     await closeReviewedJob(job.id);
   }
 
