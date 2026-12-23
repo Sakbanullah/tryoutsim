@@ -148,13 +148,122 @@ function pgClientOver(tx) {
 }
 
 /**
+ * The content-derived parts of one AI candidate: its assets, its exact content
+ * hash and the arguments both hashes are computed from.
+ * @param {object} question
+ * @returns {{assets: object | null, hashArgs: object, hash: string}}
+ */
+function draftHashes(question) {
+  const assets = assetBundleFrom({
+    stemAsset: question.assets?.stemAsset ?? question.stemAsset ?? question.stem?.asset,
+    optionAssets: question.assets?.optionAssets ?? question.optionAssets,
+    options: question.options,
+  });
+  const hashArgs = {
+    stem: question.stem,
+    options: question.options,
+    explanation: question.explanation,
+    stemAsset: assets?.stemAsset,
+    optionAssets: assets?.optionAssets,
+  };
+  return { assets, hashArgs, hash: contentHash(hashArgs) };
+}
+
+/**
+ * The server-owned parts of one candidate: the test (the competency's) and the
+ * answer key (its weights authored against the live scoring version, its identity
+ * the question id V-06 requires). Reads only.
+ * @param {any} tx Prisma client or transaction client
+ * @param {{id: string, competencyId: string, question: object}} input
+ */
+async function draftIdentity(tx, { id, competencyId, question }) {
+  const competency = await tx.competency.findUnique({ where: { id: competencyId }, select: { test: true } });
+  if (competency === null) throw conflict('competency', 'not_found', 'The competency no longer exists.');
+  const scoringVersion = await scoringVersionFor(tx);
+  const answerKey = aiAnswerKey(competency.test, /** @type {object} */ (question.answerKey ?? {}), id, scoringVersion);
+  return { test: competency.test, answerKey };
+}
+
+/** Every check of a validation record, flattened. */
+function validationChecks(record) {
+  return record.layers.flatMap((layer) => layer.checks);
+}
+
+/** Whether the only reason a validation failed is the duplicate check (V-08 exact, V-08b number-stripped). */
+function duplicateOnly(record) {
+  const failed = validationChecks(record).filter((check) => !check.passed).map((check) => check.id);
+  return failed.length > 0 && failed.every((id) => id === 'V-08' || id === 'V-08b');
+}
+
+/**
+ * Validate a candidate and, on a pass, write its question row and its validation
+ * record inside the caller's transaction. Locks are taken before the duplicate
+ * read so two racers on one scene serialise and the second meets the first's row.
+ * @param {any} tx Prisma client or transaction client
+ * @param {{question: object, competencyId: string, difficulty: string, provenance: object}} input
+ * @returns {Promise<{id: string, record: object, hash: string}>}
+ */
+async function writeValidatedQuestion(tx, { question, competencyId, difficulty, provenance }) {
+  const { assets, hashArgs, hash } = draftHashes(question);
+  const client = pgClientOver(tx);
+  const id = `q-${randomUUID()}`;
+  // `pg_advisory_xact_lock` returns `void`, which the Prisma adapter cannot deserialize; cast to text so the same
+  // statement works through `$queryRawUnsafe` and through a `pg` client.
+  await client.query('SELECT pg_advisory_xact_lock(hashtext($1))::text', [hash]);
+  // Same scene with new numbers is the same question: lock on the number-free hash too.
+  await client.query('SELECT pg_advisory_xact_lock(hashtext($1))::text', [candidateHash(hashArgs)]);
+  const identity = await draftIdentity(tx, { id, competencyId, question });
+  const record = await validateAndRecord(client, {
+    questionId: id,
+    test: identity.test,
+    competencyId,
+    stem: question.stem,
+    stimulus: question.stimulus,
+    options: question.options,
+    answerKey: identity.answerKey,
+    explanation: question.explanation,
+    assets,
+    // The planned difficulty, never the generator's own claim (QUESTION_GENERATION §5).
+    difficultyAiInitial: difficulty,
+    provenance,
+    contentVersion: 1,
+    // The row does not exist yet; `persist: false` runs the whole validation including the duplicate read.
+    persist: false,
+    candidateHash: true,
+  });
+  if (record.result !== 'pass') return { id, record, hash };
+  await insertQuestion(client, {
+    id,
+    test: identity.test,
+    competencyId,
+    stimulus: question.stimulus ?? '',
+    stem: question.stem,
+    optionsJson: question.options,
+    answerKey: identity.answerKey,
+    explanation: question.explanation,
+    assetJson: serializeAssets(assets),
+    difficultyAiInitial: difficulty,
+    lifecycle: 'active',
+    provenanceJson: JSON.stringify(provenance),
+    contentHash: hash,
+    taxonomyVersion: '',
+    createdAt: nowIso(),
+  });
+  // The row exists now, so the same run's record can name it (FK `validation_record_questionId_fkey`).
+  await recordValidation(client, record);
+  return { id, record, hash };
+}
+
+/**
  * Build the collaborator `buildRouter` needs for the AI domains: the provider store over the
  * process secret store, the generation service over the seams that touch D3's question storage,
  * and the prompt template.
  *
  * It lives here so `main.js` wires the same objects the tests do, and so the seams are stated
- * once: `insertDraft` maps a generated question onto D3's `insertQuestion` inside the caller's
- * Prisma transaction (`tx` is a Prisma client; the SQL goes through the same pool).
+ * once: the legacy batch runner's `insertDraft` and the reviewed runner's `prepareDraft` /
+ * `storeDraft` map a generated question onto D3's `insertQuestion` (`tx` is a Prisma transaction
+ * client; the SQL goes through the same pool). `prepareDraft` reads only; `storeDraft` writes the
+ * question, its validation record and the append-only `stored` event in one transaction.
  *
  * @param {{prisma: any, pool: import('pg').Pool, secretStore: any, installId: string,
  *   logger?: {info: Function, error: Function}, fetchImpl?: typeof fetch}} deps
@@ -175,45 +284,15 @@ export function createAiServices({ prisma, pool, secretStore, installId, logger 
         return { competencyId: row.id, test: row.test, label: row.label, goal: row.goal };
       },
       /**
-       * Store one generated question (QUESTION_GENERATION §3, AUD-95). It is written only when the
-       * shared validation run passes: the row, its first version and its validation record commit
-       * inside the caller's per-question transaction, and the question is stored `active` and
-       * eligible. A failed run returns `null`; the runner counts it `rejected` and writes no row.
+       * Legacy batch seam (GENERATION_JOBS §4): store one generated question inside the
+       * caller's per-question transaction. It is written only when the shared validation run
+       * passes. A failed run returns `null`; the runner counts it `rejected` and writes no row.
        */
       insertDraft: async (prismaTx, { jobId, batchId, question, competencyId, index }) => {
         void index;
         if (typeof competencyId !== 'string' || competencyId === '') {
           throw new TypeError(`insertDraft received no competencyId (got ${typeof competencyId}).`);
         }
-        const id = `q-${randomUUID()}`;
-        const assets = assetBundleFrom({
-          stemAsset: question.assets?.stemAsset ?? question.stemAsset ?? question.stem?.asset,
-          optionAssets: question.assets?.optionAssets ?? question.optionAssets,
-          options: question.options,
-        });
-        const hashArgs = {
-          stem: question.stem, options: question.options, explanation: question.explanation,
-          stemAsset: assets?.stemAsset, optionAssets: assets?.optionAssets,
-        };
-        const hash = contentHash(hashArgs);
-        // The model returns the question content only: `test` is the competency's (the prompt's `test` slot) and the
-        // key carries the scoring version its weights were authored against (SCORING_METHODOLOGY §2.2), which the
-        // client never supplies. Reading them here keeps the question scorable.
-        const competency = await prismaTx.competency.findUnique({ where: { id: competencyId }, select: { test: true } });
-        if (competency === null) throw conflict('competency', 'not_found', 'The competency no longer exists.');
-        const scoringVersion = await scoringVersionFor(prismaTx);
-        // `insertQuestion` speaks the `pg` client's `query(sql, params)`; a Prisma transaction client does not, so the
-        // two calls go through `$queryRawUnsafe` inside that same transaction.
-        const client = pgClientOver(prismaTx);
-        // `pg_advisory_xact_lock` returns `void`, which the Prisma adapter cannot deserialize; cast to text so the
-        // same statement works through `$queryRawUnsafe` and through a `pg` client.
-        await client.query('SELECT pg_advisory_xact_lock(hashtext($1))::text', [hash]);
-        // Same scene with new numbers is the same question: lock on the number-free hash too, so two batches racing on
-        // one scene serialise and the second meets the first's row in the duplicate check.
-        await client.query('SELECT pg_advisory_xact_lock(hashtext($1))::text', [candidateHash(hashArgs)]);
-        // Server-owned key fields: the version its weights were authored against (SCORING_METHODOLOGY §2.2) and the
-        // identity the key validator requires equal to the question id (V-06). The model supplies neither.
-        const answerKey = aiAnswerKey(competency.test, /** @type {object} */ (question.answerKey), id, scoringVersion);
         const provenance = {
           kind: 'ai_generated',
           providerId: question.providerId ?? null,
@@ -224,46 +303,86 @@ export function createAiServices({ prisma, pool, secretStore, installId, logger 
           batchId,
           generatedAt: nowIso(),
         };
-        const record = await validateAndRecord(client, {
+        // Legacy rows keep the generator's own claim (the default was `medium`); new reviewed
+        // questions pass the planned slot difficulty to `storeDraft` instead.
+        const difficulty = question.difficultyAiInitial ?? 'medium';
+        const written = await writeValidatedQuestion(prismaTx, { question, competencyId, difficulty, provenance });
+        return written.record.result === 'pass' ? written.id : null;
+      },
+      /**
+       * `reviewed_v1` technical pre-check: the same validation run, no locks and no writes.
+       * The runner turns a refusal into `technical_reject` or `duplicate` before any store.
+       * @param {any} prismaClient
+       * @param {{question: object, competencyId: string, difficulty: string}} input
+       */
+      prepareDraft: async (prismaClient, { question, competencyId, difficulty }) => {
+        const id = `q-${randomUUID()}`;
+        const provenance = { kind: 'ai_generated', promptTemplateId: QUESTION_PROMPT.id, promptVersion: QUESTION_PROMPT.version };
+        const identity = await draftIdentity(prismaClient, { id, competencyId, question });
+        const record = await validateAndRecord(pgClientOver(prismaClient), {
           questionId: id,
-          test: competency.test,
+          test: identity.test,
           competencyId,
           stem: question.stem,
           stimulus: question.stimulus,
           options: question.options,
-          answerKey,
+          answerKey: identity.answerKey,
           explanation: question.explanation,
-          assets,
-          difficultyAiInitial: question.difficultyAiInitial ?? 'medium',
+          assets: draftHashes(question).assets,
+          difficultyAiInitial: difficulty,
           provenance,
           contentVersion: 1,
-          // The candidate has no `question` row yet and a refused one never gets one. `persist: false` still runs the
-          // whole validation (including the duplicate read); the record is written only on a pass, after the row.
           persist: false,
-          // The provider reuses a scene and swaps the figures; for duplicate identity its numbers are ignored.
           candidateHash: true,
         });
-        if (record.result !== 'pass') return null;
-        await insertQuestion(client, {
-          id,
-          test: competency.test,
-          competencyId,
-          stimulus: question.stimulus ?? '',
-          stem: question.stem,
-          optionsJson: question.options,
-          answerKey,
-          explanation: question.explanation,
-          assetJson: serializeAssets(assets),
-          difficultyAiInitial: question.difficultyAiInitial ?? 'medium',
-          lifecycle: 'active',
-          provenanceJson: JSON.stringify(provenance),
-          contentHash: hash,
-          taxonomyVersion: '',
-          createdAt: nowIso(),
+        return {
+          ok: record.result === 'pass',
+          duplicate: duplicateOnly(record),
+          checks: validationChecks(record),
+        };
+      },
+      /**
+       * `reviewed_v1` store: re-validate inside a transaction (the final cross-agent
+       * duplicate check), then write question + validation record + the `stored` event
+       * together. A refusal writes nothing.
+       * @param {any} tx Prisma transaction client
+       */
+      storeDraft: async (tx, { jobId, slotIndex, attemptNo, agent, competencyId, difficulty, question,
+        promptTemplateId, promptVersion, modelId, replacesSlotIndex }) => {
+        const provenance = {
+          kind: 'ai_generated',
+          providerId: question.providerId ?? null,
+          modelId: modelId ?? question.modelId ?? null,
+          promptTemplateId,
+          promptVersion,
+          generationId: jobId,
+          slotIndex,
+          attemptNo,
+          generatedAt: nowIso(),
+        };
+        const written = await writeValidatedQuestion(tx, { question, competencyId, difficulty, provenance });
+        if (written.record.result !== 'pass') {
+          return { ok: false, duplicate: duplicateOnly(written.record), checks: validationChecks(written.record) };
+        }
+        await tx.generationAttempt.create({
+          data: {
+            id: `ga-${randomUUID()}`,
+            jobId,
+            slotIndex,
+            attemptNo,
+            kind: 'stored',
+            agent,
+            competencyId,
+            difficulty,
+            decision: 'pass',
+            questionId: written.id,
+            replacesSlotIndex: replacesSlotIndex ?? null,
+            modelId: modelId ?? null,
+            generatorPromptVersion: `${promptTemplateId}@${promptVersion}`,
+            createdAt: nowIso(),
+          },
         });
-        // The row exists now, so the same run's record can name it (FK `validation_record_questionId_fkey`).
-        await recordValidation(client, record);
-        return id;
+        return { ok: true, questionId: written.id, checks: validationChecks(written.record) };
       },
       findQuestionBrief: async (questionId) => {
         const row = await findQuestion(pool, questionId);

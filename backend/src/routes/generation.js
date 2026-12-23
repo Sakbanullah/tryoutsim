@@ -36,6 +36,16 @@ export function registerGenerationRoutes(router, { prisma, generation, materialG
   router.add('POST', '/generation-jobs/:id/retry', async ({ params }) => ({ status: 202, data: await generation.retryJob(params.id) }));
 
   /**
+   * The scrubbed attempt log of one job (200, 404). `reviewed_v1` jobs are
+   * append-only, so this is the audit trail behind the report; bounded by the
+   * service. Legacy jobs answer their (empty) log rather than 404.
+   */
+  router.add('GET', '/generation-jobs/:id/attempts', async ({ params, query }) => {
+    const limit = Number.parseInt(query.get('limit') ?? '', 10);
+    return { data: await generation.getAttempts(params.id, Number.isSafeInteger(limit) ? limit : undefined) };
+  });
+
+  /**
    * Draft one material with the AI provider (API_ENDPOINTS §7 `POST /materials/:id/draft`).
    * 202 with a job id; the same provider/timeout error codes apply as for question jobs.
    */
