@@ -47,6 +47,11 @@ Concurrency is backend-controlled with `GENERATION_SPECIALIST_CONCURRENCY`
 (default 4), one shared worker pool across TWK/TIU/TKP slots. Deterministic
 default for the existing `reviewed_v1` runner remains `GENERATION_SLOT_CONCURRENCY = 1`.
 
+`generation_job_workflow_version_check` accepted only `legacy` and
+`reviewed_v1`, so the first live run failed with SQLSTATE `23514`. Migration
+`20261223000002_generation_specialist_workflow` widens the accepted set by one
+value; no row is rewritten and no other constraint changes.
+
 ## Opt-in API and metrics
 
 `POST /api/v1/generation-jobs` accepts an optional `workflow: "specialist_v1"`
@@ -75,6 +80,18 @@ fix: 31 questions in 11.2 min (~2.77/min, ~130 s per 6-slot wave). Stored across
 those jobs: TWK 15/30, TIU 20/35, TKP 44/45, then top-ups 15/15, 15/15, 1/1.
 Reject/fail counts for the original jobs: TWK rej=7 fail=122, TIU rej=7
 fail=143, TKP rej=15 fail=155.
+
+## Smoke run (2026-12-23)
+
+One TIU / `TIU.NUMERIK.BERHITUNG` / medium job, `workflow: "specialist_v1"`:
+
+| Measure | Value |
+|---|---|
+| Wall-clock | 20:12:36 → 20:14:23 (107 s) |
+| Attempts | `generated`, `reviewed:pass`, `stored` (one each) |
+| Judge | `PASS`, band `medium` (K1+K2+K3 = 3/3), all 7 checks pass, no issues |
+| Tokens | generator 5 311; solver 4 508; judge 10 024; total 19 843 |
+| Stored | `q-6f646699…`, `difficultyAiInitial` = medium, `lifecycle` = active |
 
 ## Verification
 
