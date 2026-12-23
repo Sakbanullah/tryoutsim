@@ -153,7 +153,7 @@ type ModelCapabilities = {
 | **Manually correctable** | Every field is editable. A manual edit sets `source = 'manual'` and is never overwritten by a later auto-detection unless the user clears it. |
 | **Never assume all models are equal** | There is no global default capability table. A model with nothing detected and nothing set has `supportsJsonMode = false`, `supportsStreaming = false`, `maxContextTokens = null` — the conservative reading, never an optimistic one. |
 | **Capabilities gate requests** | The adapter drops `responseFormat` when unsupported and the prompt falls back to fenced JSON ([PROMPT_SPECIFICATION.md](./PROMPT_SPECIFICATION.md) §4). It never sends a parameter the model was not configured to accept. |
-| **Capabilities gate job sizing** | `maxContextTokens` bounds a batch ([GENERATION_JOBS.md](../backend/GENERATION_JOBS.md) §3). A missing or too-small value reduces the questions per call; it never truncates a prompt silently. |
+| **Capabilities gate job sizing** | `maxContextTokens` bounds a legacy job's batch ([GENERATION_JOBS.md](../backend/GENERATION_JOBS.md) §7); a `reviewed_v1` job makes one call per attempt. A missing or too-small value reduces the questions per call; it never truncates a prompt silently. |
 
 ## 7. Failure behaviour — no automatic fallback
 
@@ -176,7 +176,7 @@ Rules:
 3. **Partial output is kept.** A batch that produced N valid questions before failing keeps them; the job
    reports partial counts ([GENERATION_JOBS.md](../backend/GENERATION_JOBS.md) §3).
 4. **A provider request is never resumable mid-flight.** Retry starts a new request; it never claims to
-   continue the failed one (§9 of the jobs doc).
+   continue the failed one ([GENERATION_JOBS.md](../backend/GENERATION_JOBS.md) §5).
 
 ## 8. Request construction
 

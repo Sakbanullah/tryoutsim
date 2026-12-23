@@ -29,12 +29,40 @@ their ground-truth content traces to
 | id | Task | Purpose |
 |---|---|---|
 | `question.twk/tkp/tiu` | `question` | Generate a stem + 5 options + answer key for one competency |
+| `question_review` | `question_review` | Independent review of a generated candidate: solver call, then auditor call |
 | `explanation` | `explanation` | Explain the rationale behind a keyed/weighted answer |
 | `material` | `material` | Draft a learning material for a weak competency |
 | `analysis` | `analysis` | (optional) NL summary of a result, strictly from supplied numbers |
 
+**Versions in use by `reviewed_v1`** ([QUESTION_GENERATION.md](./QUESTION_GENERATION.md) §1): generator
+`question.twk_2026` **v3**, reviewer `question_review` **v1**. Question-template versions 1 and 2 are
+retained unedited for the provenance of questions they produced; v2 is the prior SVG-contract version.
+The reviewer has **two prompt shapes under one template id** because both calls share the same review
+task and rubric; both are at the same `version`.
+
 This document specifies structure and invariant text; the exact wording is a seed-data file (mock
-`frontend/src/mocks/prompts.ts`, backend `prompt_templates` table) that derives from here.
+`frontend/src/mocks/prompts.ts`, backend `prompt_templates` table) that derives from here. Prompt
+builders: `backend/src/prompts/question.v3.js` and `backend/src/prompts/reviewer.v1.js`.
+
+### 2.1 Reviewer prompts (v1)
+
+The reviewer is the **same global model** as the generators, in **two separate contexts**; the split is
+what makes the review independent ([AI_VALIDATION.md](./AI_VALIDATION.md) §1.1).
+
+| Aspect | Solver call | Auditor call |
+|---|---|---|
+| Sees | test, competency, **target** difficulty, rubric anchors, stem, options and their assets | the above plus the **full candidate** (`answerKey`/`optionScores`, `optionJustifications`, `explanation`), **plus** the solver's JSON result |
+| Never sees | answer key, option scores, explanation, the generator's difficulty claim, generator identity, provenance | — (receives the candidate as generated) |
+| Returns | `selectedOption` / `tkpRanking`, `reasoning`, `k1`/`k2`/`k3` scores with reasons | `decision` (`PASS`/`REJECT`), `issues[]` (`answer_key`, `explanation`, `option`, `ambiguity`, `difficulty`, `other`), `instructions[]` |
+| Explicitly forbidden | computing a total or band | accepting the solver's claim without checking the item; coercing a score |
+
+The solver prompt states the answer of TWK/TIU is a single option and TKP is a ranking; it is **not**
+told the key exists. The auditor prompt instructs it to check the key, the explanation, every option,
+ambiguity and the difficulty band, and to reject when the band computed from the rubric does not equal
+the target. Neither prompt returns a band that the pipeline uses — the main process recomputes it
+([QUESTION_GENERATION.md](./QUESTION_GENERATION.md) §1, `scoreDifficulty`).
+
+Both prompts use the same JSON-contract rules as §1 rule 4 and the same fence fallback as §4.
 
 ## 3. Question template — structure (canonical)
 
@@ -86,9 +114,19 @@ wording. A CPNS-2026 instrument change updates the taxonomy data, not this templ
 
 The difficulty anchors above restate the three-criteria rubric of
 [QUESTION_SPECIFICATION](../examination/QUESTION_SPECIFICATION.md) §1.1.1. That section owns the
-criteria and bands; this template only carries the compact anchors the model needs. The requested
-label is a prior, and the empirical band later replaces it for analytics when the question's own sample
-is reportable.
+criteria and bands; this template only carries the compact anchors the model needs.
+
+**The requested label is now enforced, not a hint.** Version 3 is used with the `reviewed_v1` gate: the
+reviewer scores `k1`/`k2`/`k3`, the main process recomputes the band, and a candidate whose band differs
+from the slot's target difficulty is **refused** ([AI_VALIDATION.md](./AI_VALIDATION.md) §1.1). The
+empirical band still later replaces the authoring label for analytics when the question's own sample is
+reportable ([ANALYTICS_ENGINE.md](../backend/ANALYTICS_ENGINE.md) §4.1).
+
+Version 3 adds a **regeneration context**: when attempt `n > 1`, the prompt also receives the reviewer's
+`issues[]`/`instructions[]` and the rejected candidate, and is instructed to produce a complete
+replacement rather than a paraphrased edit. Version 3 keeps the version-2 SVG contract unchanged,
+including the 16 KiB markup limit and the requirement that SVG is never a placeholder
+([QUESTION_SVG_ASSET_SPECIFICATION.md](../examination/QUESTION_SVG_ASSET_SPECIFICATION.md)).
 
 ## 4. Fallback when JSON mode unsupported
 
