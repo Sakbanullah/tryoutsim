@@ -355,7 +355,8 @@ every content change, and the answer key travels with the version it belongs to.
 ## 5. Validation
 
 Validation is applied identically to manual and AI questions — one run, one set of rules, one result.
-Each rule has exactly one category (Product Owner 2026-11-14):
+A rule whose input exists on both paths runs on both; the v4 explanation checks are the one
+contract-specific exception, noted in §5.1. Each rule has exactly one category (Product Owner 2026-11-14):
 
 | Category | Meaning | Effect of a failure |
 |---|---|---|
@@ -382,6 +383,18 @@ never approved as rules and S no longer exists.
 | V-12a | policy | `provenance.kind` is one of the known kinds |
 | V-12 | policy | no official-claim (below) — **applies to every question, whatever produced it** |
 | V-13 | technical | §1.2: a TKP key carries `optionJustifications` whose keys equal the `optionScores` keys, each non-empty; a TWK/TIU key carries none |
+| V-15a | technical | the `explanation` contains no self-correction marker (`maaf`, `koreksi`, `seharusnya`, `perbaiki`, or equivalent) — an inconsistency is refused, never repaired |
+| V-15b | technical | the `explanation` names exactly one keyed option letter, and for TKP exactly one top-weight option; a claim naming a different option fails |
+| V-15c | technical | the `explanation` quotes the keyed option text verbatim (case, punctuation and multi-word spacing normalised); a claim without the keyed text fails |
+| V-16 | technical | a stem that references an illustration (`gambar`, `ilustrasi`, `diagram`, `grafik`, `jaring-jaring`, a `[gambar …]` marker) or sets `needsVisual` must carry a stem or option asset; a symbol-only sequence is self-contained ([QUESTION_SVG_ASSET_SPECIFICATION.md](./QUESTION_SVG_ASSET_SPECIFICATION.md) D-2) |
+| V-17 | technical | when `visualSpec` is present: closed-vocabulary structure ([QUESTION_SVG_ASSET_SPECIFICATION.md](./QUESTION_SVG_ASSET_SPECIFICATION.md) §3), `visualSpec.answer` equals the key's top option, the supplied assets are byte-identical to the server render, and the render never reads `answer` |
+
+V-15a/b/c run only for a reviewed contract-v4 candidate (`optionRationale` present): the server
+composes the canonical `Kunci: …` explanation from the per-option rationale, so the three claims are
+checkable. A legacy v2/v3 candidate and a manually authored question have no such composed line; they
+skip these three checks rather than fabricate a claim. V-16 and V-17 apply whenever their input field
+is present, on every origin. None of these checks edits the key, the explanation or the asset: a
+failure is a refusal and the slot regenerates through [QUESTION_GENERATION.md](../ai/QUESTION_GENERATION.md) §5.
 
 **Warning checks** — recorded, never blocking:
 
@@ -397,7 +410,7 @@ block by assumption:
 | V-03 | (would be product) | stem length bounds have no approved value; the column is `TEXT` |
 | V-04 | (would be product) | a minimum explanation length is an authoring opinion, not an integrity rule |
 | V-07 | quality heuristic | a term-overlap heuristic is unproven; it would be a warning if approved |
-| V-10 | (would be product) | judging whether a TKP explanation justifies each weight is a content review |
+| V-10 | (would be product) | judging whether a TKP explanation justifies each weight remains a content review. V-15c proves the keyed option's text is quoted; it does not prove every weight's justification, so V-10 is still not run |
 | V-11 | product | TWK citations: the rule requires `sourceRefs`, but no storage, format or writing path exists; it is deferred until a product decision defines them |
 
 ### 5.2 V-12 — official-claim detection

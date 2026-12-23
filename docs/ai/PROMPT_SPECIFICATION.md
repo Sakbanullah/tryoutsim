@@ -35,14 +35,16 @@ their ground-truth content traces to
 | `analysis` | `analysis` | (optional) NL summary of a result, strictly from supplied numbers |
 
 **Versions in use by `reviewed_v1`** ([QUESTION_GENERATION.md](./QUESTION_GENERATION.md) §1): generator
-`question.twk_2026` **v3**, reviewer `question_review` **v1**. Question-template versions 1 and 2 are
-retained unedited for the provenance of questions they produced; v2 is the prior SVG-contract version.
-The reviewer has **two prompt shapes under one template id** because both calls share the same review
-task and rubric; both are at the same `version`.
+`question.twk_2026` **v4**, reviewer `question_review` **v1**. A v3 job already in flight keeps
+`question.twk_2026@3`; versions 1–3 are retained unedited for the provenance of questions they
+produced (v2 was the prior SVG-contract version, v3 added the reviewed workflow's regeneration
+context). The reviewer has **two prompt shapes under one template id** because both calls share the
+same review task and rubric; both are at the same `version`.
 
 This document specifies structure and invariant text; the exact wording is a seed-data file (mock
 `frontend/src/mocks/prompts.ts`, backend `prompt_templates` table) that derives from here. Prompt
-builders: `backend/src/prompts/question.v3.js` and `backend/src/prompts/reviewer.v1.js`.
+builders: `backend/src/prompts/question.v4.js`, the retained `backend/src/prompts/question.v3.js`,
+and `backend/src/prompts/reviewer.v1.js`.
 
 ### 2.1 Reviewer prompts (v1)
 
@@ -116,7 +118,7 @@ The difficulty anchors above restate the three-criteria rubric of
 [QUESTION_SPECIFICATION](../examination/QUESTION_SPECIFICATION.md) §1.1.1. That section owns the
 criteria and bands; this template only carries the compact anchors the model needs.
 
-**The requested label is now enforced, not a hint.** Version 3 is used with the `reviewed_v1` gate: the
+**The requested label is now enforced, not a hint.** Versions 3 and 4 are used with the `reviewed_v1` gate: the
 reviewer scores `k1`/`k2`/`k3`, the main process recomputes the band, and a candidate whose band differs
 from the slot's target difficulty is **refused** ([AI_VALIDATION.md](./AI_VALIDATION.md) §1.1). The
 empirical band still later replaces the authoring label for analytics when the question's own sample is
@@ -127,6 +129,22 @@ Version 3 adds a **regeneration context**: when attempt `n > 1`, the prompt also
 replacement rather than a paraphrased edit. Version 3 keeps the version-2 SVG contract unchanged,
 including the 16 KiB markup limit and the requirement that SVG is never a placeholder
 ([QUESTION_SVG_ASSET_SPECIFICATION.md](../examination/QUESTION_SVG_ASSET_SPECIFICATION.md)).
+
+### 3.1 Version 4 output contract
+
+Version 4 removes the two places where model prose and model geometry could disagree with the key:
+
+| Field | v4 rule |
+|---|---|
+| `optionRationale` | Required, exactly the five option keys, each a non-empty string. It replaces the free `explanation`. The server composes one explanation from the key and this map; it is the only stored `explanation` ([QUESTION_SPECIFICATION.md](../examination/QUESTION_SPECIFICATION.md) §5.1 V-15) |
+| `explanation` | Forbidden in a v4 response. A v4 item carrying it is a `schema_violation`, not a candidate whose text is trusted |
+| `needsVisual` | Boolean. `true` means the item needs an illustration and requires `visualSpec`; a visual reference in the stem without an asset is refused by V-16 |
+| `visualSpec` | Closed vocabulary only: `kind: "shape_sequence"`, 2–10 `sequence` glyphs, five `options` glyphs, and an `answer`. The server renders it; the model's `answer` is a cross-check, never read by the renderer. The glyph list and V-17 are canonical in [QUESTION_SVG_ASSET_SPECIFICATION.md](../examination/QUESTION_SVG_ASSET_SPECIFICATION.md) §3 |
+| `assets`, `stemAsset`, `optionAssets` | Forbidden in a v4 response. Raw model SVG is refused (`raw_svg_not_allowed`); only the server renderer produces assets |
+
+The v4 prompt keeps the v3 difficulty anchors and regeneration block. A legacy v2/v3 path remains
+selectable only for a job whose recorded `promptVersion` ends in `3`/`2`; new reviewed jobs record
+`question.twk_2026@4`.
 
 ## 4. Fallback when JSON mode unsupported
 

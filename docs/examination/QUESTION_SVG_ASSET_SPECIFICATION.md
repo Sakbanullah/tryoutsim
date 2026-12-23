@@ -75,21 +75,58 @@ question row while serving a submitted session.
 
 ## 3. Authoring and generation
 
-AI may decide whether a question needs an illustration. When no illustration is needed, the model must
-omit the asset fields and return ordinary text. When an illustration is needed, the model must return
-complete inline SVG in the asset fields.
+The reviewed v4 contract does **not** ask the model for SVG. The model decides whether an illustration
+is needed (`needsVisual`); if so, it returns a `visualSpec` from a closed vocabulary, and the server
+renders the SVG. Free-form model SVG is refused (`raw_svg_not_allowed`), so geometry cannot be
+hallucinated into the bank.
+
+```ts
+type VisualSpec = {
+  kind: 'shape_sequence';
+  sequence: Glyph[];          // 2–10 shown cells; the next cell is the unknown
+  options: {                  // exactly A..E, one glyph per option
+    A: Glyph; B: Glyph; C: Glyph; D: Glyph; E: Glyph;
+  };
+  answer: 'A' | 'B' | 'C' | 'D' | 'E'; // cross-check only; the renderer never reads it
+};
+```
+
+`Glyph` is exactly:
+
+```text
+circle_empty, circle_half, circle_full,
+square_empty, square_full,
+triangle_empty, triangle_full,
+arrow_up, arrow_right, arrow_down, arrow_left
+```
+
+Adding a glyph or a `kind` is a new prompt/validator version, not an edit. `renderVisualSpec` draws a
+stem asset (`viewBox` width `(sequence.length + 1) × 80`, a dashed unknown cell) and one 80×80 option
+asset per letter. The output is deterministic; the `answer` field is never read.
 
 Rules:
 
-1. A generated SVG must be consistent with the stem, options, key, and explanation. The SVG must not
-   contradict numbers, labels, ordering, or relationships stated in the text.
-2. A question that needs an illustration but has no asset, has an invalid asset, or has an asset that
-   fails validation is **not stored as a complete question**. It is counted as `rejected` in the
-   existing generation report. There is no placeholder, fallback image, or silent repair.
-3. The AI generation UI stays hidden. The backend prompt and validator may be implemented and tested
+1. **V-16 — visual presence.** A stem that references an illustration (`gambar`, `ilustrasi`,
+   `diagram`, `grafik`, `jaring-jaring`, `[gambar …]`) or sets `needsVisual: true` must carry a stem or option
+   asset. A symbol-only sequence (`○ ● ○ ● …`) is self-contained and needs no asset (D-2). A
+   `needsVisual: true` item without `visualSpec` is refused; it is never silently downgraded to text.
+   V-16 is a validation rule, not a migration: existing rows are not rescanned (D-4). A legacy figural
+   question without an asset stays stored as text-only until it is edited; that edit's validation then
+   applies V-16.
+2. **V-17 — spec, render and key agree.** `visualSpec` must validate against the closed vocabulary;
+   its `answer` must equal the key's top option (a TKP tie cannot use a visual spec with one answer);
+   the supplied assets must be byte-identical to the server render; and re-rendering with a different
+   `answer` must change nothing. Each failure refuses the candidate.
+3. **No repair.** A missing, invalid or contradictory asset is never replaced by a placeholder,
+   fallback image, or generated prose. The candidate is counted as `rejected` in the generation report
+   and the slot regenerates ([QUESTION_GENERATION.md](../ai/QUESTION_GENERATION.md) §5).
+4. **Manual authoring keeps V-14.** The manual path may still supply inline SVG; it passes the same
+   V-14 whitelist. The v4 generation path cannot supply raw SVG at all, so V-14 on generated assets is
+   a second line of defence around the server renderer.
+5. The AI generation UI stays hidden. The backend prompt and validator may be implemented and tested
    without restoring the menu or routes to the active UI.
-4. Prompt wording and JSON shape are a new prompt version. The existing `question.twk_2026` prompt
-   version 1 is not edited.
+6. Prompt wording and JSON shape are a new prompt version (`question.twk_2026` v4); versions 1–3 are
+   retained unedited for provenance.
 
 ---
 
@@ -231,7 +268,11 @@ If an asset fails frontend sanitization, the UI renders an explicit unavailable-
 
 | Condition | Result |
 |---|---|
-| Model says an illustration is needed but returns no asset | Question rejected |
+| Model says an illustration is needed but returns no asset | Question rejected (V-16) |
+| `needsVisual: true` without a valid `visualSpec` | Question rejected (V-16/V-17) |
+| `visualSpec.answer` differs from the key's top option | Question rejected (`answer_not_keyed`) |
+| Supplied assets differ from the server render | Question rejected (`assets_do_not_match_spec`) |
+| Render changes when `answer` changes | Question rejected (`answer_leaked_into_render`) |
 | SVG fails XML parsing or V-14 | Question rejected |
 | SVG exceeds 16 KiB | Question rejected |
 | SVG contradicts text data | Question rejected when detected by validation; never knowingly stored |
@@ -252,6 +293,7 @@ The following are not decided by this document:
 - exact DOMPurify configuration object names;
 - exact column name beyond the recommended `assetJson`;
 - whether generation-job reports expose an asset-specific rejection count;
-- whether the hidden generation UI is restored.
+- whether the hidden generation UI is restored;
+- whether the `shape_sequence` vocabulary is widened (a new kind or glyph is a version change, V-17).
 
 Those decisions require a separate Product Owner or technical decision before implementation.

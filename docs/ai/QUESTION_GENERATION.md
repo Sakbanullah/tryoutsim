@@ -64,10 +64,15 @@ flowchart TD
 5. **The main process recomputes the difficulty band** from the reviewer's `k1`/`k2`/`k3` scores. The
    reviewer's own total and band are never trusted. `PASS` requires reviewer `PASS` **and**
    `band === target difficulty` **and** technical validation.
-6. **Only a fully accepted candidate is stored**, in one transaction with its first version, its
+6. **The v4 contract separates the model's material from the rendered artifact.** The generator returns
+   `optionRationale` (one rationale per `A..E`), never a free `explanation`; the server composes the
+   single `explanation` from the key plus the rationale. A visual item returns a closed-vocabulary
+   `visualSpec` (`shape_sequence`) and `needsVisual`; the server renders the SVG. Raw model SVG is
+   refused. The deterministic V-15a/b/c, V-16 and V-17 gates then run before storage (§3).
+7. **Only a fully accepted candidate is stored**, in one transaction with its first version, its
    validation record and its `stored` attempt event. A refusal writes no `question` row; it writes one
    refusal event and moves to the next attempt.
-7. **The pipeline runs without the browser.** The user may navigate away or close it; the job continues
+8. **The pipeline runs without the browser.** The user may navigate away or close it; the job continues
    on the backend and the outcome reaches the user through the notification centre
    ([GENERATION_JOBS.md](../backend/GENERATION_JOBS.md) §1,
    [NOTIFICATION_SPECIFICATION.md](../backend/NOTIFICATION_SPECIFICATION.md) §2).
@@ -78,8 +83,9 @@ Legacy jobs created before this workflow keep the old batch runner
 
 ## 2. Provenance on arrival
 
-Each stored question pins: provider, model, prompt template + version (generator v3 and reviewer v1
+Each stored question pins: provider, model, prompt template + version (generator v4 and reviewer v1
 separately), generation id, **slot index**, **attempt number**, **generating agent**, and timestamp.
+A v3 job that was in flight when v4 shipped keeps `question.twk_2026@3` and its v3 contract.
 This is the `provenance` block of
 [QUESTION_SPECIFICATION.md](../examination/QUESTION_SPECIFICATION.md) §2, stored for traceability only —
 it is never shown in the UI and never filters the bank. The provider/model values are **reported
@@ -99,7 +105,7 @@ restated here:
 |---|---|---|
 | Review (solver + auditor) | [AI_VALIDATION.md](./AI_VALIDATION.md) §1.1 | `reviewed` event with `decision = 'reject'`; regeneration |
 | Difficulty band recomputation | [QUESTION_SPECIFICATION.md](../examination/QUESTION_SPECIFICATION.md) §1.1 / §1.1.1 | treated as a review reject (band ≠ target) |
-| Technical validation run | [QUESTION_SPECIFICATION.md](../examination/QUESTION_SPECIFICATION.md) §5, AI-side view [AI_VALIDATION.md](./AI_VALIDATION.md) §3 | `technical_reject` event; regeneration |
+| Technical validation run | [QUESTION_SPECIFICATION.md](../examination/QUESTION_SPECIFICATION.md) §5, AI-side view [AI_VALIDATION.md](./AI_VALIDATION.md) §3 | `technical_reject` event; regeneration. Includes V-15a/b/c explanation self-consistency (v4), V-16 visual presence and V-17 visual-spec/render agreement |
 | Final duplicate check | [QUESTION_SPECIFICATION.md](../examination/QUESTION_SPECIFICATION.md) §7.1 (V-08) | `duplicate` event; regeneration |
 
 - A question that passes is **stored `active` and eligible at once** (FR-G3, US-B6).
@@ -132,8 +138,10 @@ technical or duplicate check counts in both `approved` and `rejected`.
 - **At most 4 attempts per slot** (`MAX_ATTEMPTS = 4`): attempt 1 is the initial generation, attempts
   2–4 are regenerations on the same agent, competency and difficulty.
 - A regeneration is a **fresh full generation**, not an edit or a paraphrase: the prompt carries the
-  reviewer's `issues` and `instructions` plus the rejected candidate as context (generator v3's
-  regeneration context).
+  reviewer's `issues` and `instructions` plus the rejected candidate as context (generator v4's
+  regeneration context; a v3 job in flight keeps v3). The deterministic V-15/V-16/V-17 refusal records
+  its failed checks, which the next attempt receives as feedback lines naming exactly what was
+  inconsistent.
 - **At most one replacement per failed original slot** (`MAX_REPLACEMENTS = 1`). When an original slot
   exhausts attempt 4, the job plans one replacement slot at `slotIndex >= count` with the **same agent,
   competency and difficulty** and `replacesSlotIndex` pointing at the original. A replacement slot gets

@@ -127,7 +127,10 @@ function candidate(marker, difficulty = 'easy') {
     stem: `Soal ${marker}: berapakah hasil penjumlahan?`,
     options: ['A', 'B', 'C', 'D', 'E'].map((key, index) => ({ key, text: `opsi ${key} ${marker} ${index}` })),
     answerKey: { optionScores: { A: 5, B: 0, C: 0, D: 0, E: 0 }, unansweredScore: 0, maxScore: 5 },
-    explanation: `Penjelasan ${marker}.`,
+    optionRationale: Object.fromEntries(
+      ['A', 'B', 'C', 'D', 'E'].map((key) => [key, `alasan ${key} ${marker}`]),
+    ),
+    needsVisual: false,
     difficultyAiInitial: difficulty,
   };
 }
@@ -224,7 +227,7 @@ test('PASS: generate, review, technical check, store — in that order', async (
   const created = fake.jobs.get(jobId);
   assert.equal(created.workflowVersion, 'reviewed_v1');
   assert.deepEqual(JSON.parse(created.difficultyPlanJson), { difficulty: 'easy' });
-  assert.equal(created.promptVersion, 'question.twk_2026@3');
+  assert.equal(created.promptVersion, 'question.twk_2026@4');
   const job = await settle(fake, jobId);
   assert.equal(job.status, 'completed');
   assert.deepEqual(kindOf(fake, jobId), ['generated', 'reviewed', 'stored']);

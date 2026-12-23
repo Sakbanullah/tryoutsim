@@ -191,6 +191,14 @@ Implementation constraint for this scope: `AGENTS.md` non-negotiables still hold
 
 ---
 
+## Deterministic generation gates (2026-12-23)
+
+| ID | Sev | Category | Docs affected | Description | Resolution | Status |
+|---|---|---|---|---|---|---|
+| AUD-111 | high | Correctness / fabrication guard | `QUESTION_SPECIFICATION.md` §5.1, `AI_VALIDATION.md` §1/§1.1/§3, `QUESTION_GENERATION.md` §1–§3/§5, `PROMPT_SPECIFICATION.md` §2/§3.1, `QUESTION_SVG_ASSET_SPECIFICATION.md` §3/§8, `backend/src/domain/question-validation.js`, `backend/src/domain/question-candidate.js`, `backend/src/domain/question-explanation.js`, `backend/src/domain/visual-presence.js`, `backend/src/domain/visual-spec.js`, `backend/src/prompts/question.v4.js` | The reviewed gate accepted any reviewer PASS, but a candidate could self-contradict: an explanation could say "maaf, kunci seharusnya B" after key A, name a different option as correct, or omit the keyed option's text; a stem could ask the reader to look at an image that did not exist; and model-authored raw SVG could encode a different answer than the key. No deterministic check refused these, so the only defence was a semantic reviewer, which is not reproducible and was observed to miss mismatches in the legacy corpus. | Added five blocking checks in four families: V-15a (self-correction marker), V-15b (exactly one keyed claim), V-15c (keyed option text quoted verbatim), V-16 (visual reference/`needsVisual` has an asset), V-17 (`visualSpec` closed vocabulary, spec answer = key top, supplied assets = server render, answer not read by render). Generation contract v4 replaces free `explanation` with `optionRationale` (server composes one `explanation`) and raw SVG with a closed-vocabulary `visualSpec` (`shape_sequence`, server-rendered). Validator version is `question/4`. V-15 runs only for v4 candidates; v3 jobs in flight keep v3; V-16/V-17 run when their fields are present. No key/explanation/asset is ever rewritten; a refusal regenerates the slot. | resolved — implemented and unit-tested |
+
+---
+
 ## Open findings
 
 | ID | Sev | Category | Docs affected | Description | Owner | Status |

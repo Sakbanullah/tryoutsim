@@ -223,6 +223,8 @@ async function writeValidatedQuestion(tx, { question, competencyId, difficulty, 
     answerKey: identity.answerKey,
     explanation: question.explanation,
     assets,
+    needsVisual: question.needsVisual,
+    visualSpec: question.visualSpec,
     // The planned difficulty, never the generator's own claim (QUESTION_GENERATION §5).
     difficultyAiInitial: difficulty,
     provenance,
@@ -230,6 +232,7 @@ async function writeValidatedQuestion(tx, { question, competencyId, difficulty, 
     // The row does not exist yet; `persist: false` runs the whole validation including the duplicate read.
     persist: false,
     candidateHash: true,
+    explanationGates: question.optionRationale !== undefined,
   });
   if (record.result !== 'pass') return { id, record, hash };
   await insertQuestion(client, {
@@ -329,11 +332,14 @@ export function createAiServices({ prisma, pool, secretStore, installId, logger 
           answerKey: identity.answerKey,
           explanation: question.explanation,
           assets: draftHashes(question).assets,
+          needsVisual: question.needsVisual,
+          visualSpec: question.visualSpec,
           difficultyAiInitial: difficulty,
           provenance,
           contentVersion: 1,
           persist: false,
           candidateHash: true,
+          explanationGates: question.optionRationale !== undefined,
         });
         return {
           ok: record.result === 'pass',

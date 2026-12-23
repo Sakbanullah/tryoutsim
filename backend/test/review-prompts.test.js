@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { QUESTION_PROMPT as QUESTION_V2, buildQuestionMessages as buildV2 } from '../src/prompts/question.v2.js';
 import { QUESTION_PROMPT, buildQuestionMessages } from '../src/prompts/question.v3.js';
+import { QUESTION_PROMPT as QUESTION_V4, buildQuestionMessages as buildV4 } from '../src/prompts/question.v4.js';
 import {
   REVIEWER_PROMPT,
   buildAuditMessages,
@@ -47,6 +48,20 @@ test('question prompt v3 is a new version; v2 is unchanged', () => {
   assert.equal(QUESTION_PROMPT.id, 'question.twk_2026');
   assert.equal(QUESTION_PROMPT.version, '3');
   assert.equal(QUESTION_V2.version, '2');
+});
+
+test('question prompt v4 requires optionRationale and a structured visualSpec', () => {
+  assert.equal(QUESTION_V4.id, 'question.twk_2026');
+  assert.equal(QUESTION_V4.version, '4');
+  const user = buildV4({
+    count: 1, test: 'TIU', label: 'Aritmetika', goal: 'Goal', difficulty: 'medium',
+  })[1].content;
+  assert.match(user, /optionRationale/);
+  assert.match(user, /TIDAK menulis "explanation"/);
+  assert.match(user, /visualSpec/);
+  assert.match(user, /shape_sequence/);
+  assert.match(user, /circle_empty/);
+  assert.match(user, /JANGAN menulis SVG/);
 });
 
 test('question prompt v3 carries the K1/K2/K3 rubric anchors, bands and SVG contract', () => {

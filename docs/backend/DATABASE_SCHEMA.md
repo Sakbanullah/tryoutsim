@@ -396,7 +396,7 @@ the durable log from which each slot's next action is derived
 | `reviewJson` | TEXT (nullable) | reviewer decision, issues and instructions |
 | `rawResponseRef` | TEXT (nullable) | scrubbed generator response |
 | `reviewerRawRef`, `solverRawRef`, `auditorRawRef` | TEXT (nullable) | scrubbed reviewer outputs (solver and auditor separately) |
-| `generatorPromptVersion`, `reviewerPromptVersion` | TEXT (nullable) | `question.twk_2026` v3, `question_review` v1 |
+| `generatorPromptVersion`, `reviewerPromptVersion` | TEXT (nullable) | `question.twk_2026` v4, `question_review` v1; a v3 job in flight keeps `question.twk_2026` v3 |
 | `modelId` | TEXT (nullable) | the global model reported by the call |
 | `questionId` | TEXT (nullable) | set on the `stored` event only |
 | `replacesSlotIndex` | INT (nullable) | set on a replacement slot's events |

@@ -1,7 +1,7 @@
 # AI Output Validation
 
 Canonical source for the **AI-output-specific** guardrails applied to provider responses before they
-enter the question data model. The question-validation rules (V-00…V-13 and the official-claim rule)
+enter the question data model. The question-validation rules (V-00…V-17 and the official-claim rule)
 are canonical in [QUESTION_SPECIFICATION.md](../examination/QUESTION_SPECIFICATION.md) §5 and are **not**
 restated here.
 
@@ -16,8 +16,8 @@ payload** (§2–§3), and the AI-text prohibition check (§4). The ordered stor
 A generated question is stored only after the ordered gate of
 [QUESTION_GENERATION.md](./QUESTION_GENERATION.md) §3: **independent review** (solver → auditor, §1.1),
 the **recomputed difficulty band** check, the **technical validation run** shared with manual questions
-([QUESTION_SPECIFICATION.md](../examination/QUESTION_SPECIFICATION.md) §5), and the final duplicate
-check. Only a pass across all four layers writes a `question` row.
+([QUESTION_SPECIFICATION.md](../examination/QUESTION_SPECIFICATION.md) §5, including V-15a/b/c,
+V-16 and V-17), and the final duplicate check. Only a pass across all layers writes a `question` row.
 
 There is still **no human approval and no human sampling** (Product Owner 2026-11-14,
 [AUDIT.md](../AUDIT.md) AUD-95). The review gate added on 2026-12-23 ([AUDIT.md](../AUDIT.md) AUD-110)
@@ -48,8 +48,9 @@ Rules:
    [QUESTION_SPECIFICATION.md](../examination/QUESTION_SPECIFICATION.md) §1.1.1). A reviewer-supplied
    total or band is never accepted.
 3. **PASS requires all layers:** reviewer `PASS` **and** recomputed band `===` the slot's target
-   difficulty **and** a passing technical validation **and** the final duplicate check
-   ([QUESTION_GENERATION.md](./QUESTION_GENERATION.md) §1).
+   difficulty **and** a passing technical validation — including the deterministic explanation
+   (V-15a/b/c), visual-presence (V-16) and visual-spec (V-17) gates — **and** the final duplicate
+   check ([QUESTION_GENERATION.md](./QUESTION_GENERATION.md) §1).
 4. **A reject is actionable.** `issues[]` and `instructions[]` are carried into the next attempt's
    generation prompt, so a regeneration is a fresh full candidate rather than a paraphrase.
 5. **The reviewer output is parsed as strictly as generation output.** A non-JSON or out-of-shape
@@ -60,6 +61,9 @@ Rules:
 7. **Review does not change scoring.** A question's stored answer key and weights are exactly the
    generator's; the reviewer accepts or refuses the candidate, it never rewrites the key or the option
    weights.
+8. **Deterministic gates do not repair.** V-15a/b/c, V-16 and V-17 refuse an inconsistent candidate;
+   they never rewrite the `explanation`, the key, the option text or an asset, and never replace a
+   missing illustration with generated markup. The refusal's issues regenerate the slot.
 
 ## 2. Parse
 
@@ -73,13 +77,22 @@ Rules:
 | ID | Check | Failure category |
 |---|---|---|
 | AI-01 | top-level object, `questions` is a non-empty array | batch `failed`, `schema_violation` |
-| AI-02 | each item has `stem`, `options` (array of `{key,text}`), `explanation`, and **exactly one** of `answerKey` (TWK/TIU: an option key) or `optionScores` (TKP: object keyed by option `key`) | item `unparsed` |
+| AI-02 | each item has `stem`, `options` (array of `{key,text}`), and **exactly one** of `answerKey` (TWK/TIU: an option key) or `optionScores` (TKP: object keyed by option `key`). A v2/v3 item also carries `explanation`; a v4 item carries `optionRationale` instead, which the server composes into one `explanation` | item `unparsed` |
 | AI-03 | the TKP `optionScores` keys equal the `options` keys; a TWK/TIU item carrying `optionScores`, or a TKP item carrying `answerKey`, fails | item `rejected` (V-06) |
 | AI-04 | option keys are a subset of `A..E`, distinct | item `rejected` (V-02) |
 | AI-05 | no `optionScores` value is negative or non-numeric | item `rejected` (V-06) |
 | AI-06 | a TKP item's `optionJustifications` keys equal its `optionScores` keys, each a non-empty string; a TWK/TIU item carries none ([QUESTION_SPECIFICATION](../examination/QUESTION_SPECIFICATION.md) §1.2, V-13) | item `rejected` (V-13) |
 | AI-07 | no official claim (§5.2), in the stem, options, explanation or justifications | item `rejected` (V-12) |
 | AI-08 | `difficultyProposal` (if present) is exactly `easy`/`medium`/`hard`, and `competencyId` is a real leaf from the requested set | item `rejected` (V-01b / V-05) |
+| AI-09 | a v4 item's `optionRationale` has exactly the five `A..E` keys, each a non-empty string; it carries no `explanation` | item `rejected` (`schema_violation`) |
+| AI-10 | a v4 item's `needsVisual` is a boolean; when `true` it carries a `visualSpec` from the closed vocabulary, and the item carries no raw `assets`/`stemAsset`/`optionAssets` SVG | item `rejected` (`schema_violation`) |
+| AI-11 | the composed explanation contains no self-correction marker (V-15a), names exactly the key's top option (V-15b), and quotes that option's text (V-15c) | item `rejected` (V-15a/b/c) |
+| AI-12 | a visual stem or `visualSpec` has the asset it claims (V-16), and a `visualSpec` agrees with the key and the server render (V-17) | item `rejected` (V-16/V-17) |
+
+AI-09…AI-12 are the **v4 contract and its deterministic follow-through**. The server, not the model,
+composes `explanation` from `optionRationale`; the renderer, not the model, produces the SVG. The
+model's raw explanation and raw SVG are never trusted. A v3 job in flight keeps the v3 contract and
+skips AI-09/AI-10 and V-15a/b/c; the v4 job uses them ([QUESTION_GENERATION.md](./QUESTION_GENERATION.md) §5).
 
 **Outcome mapping.** In the `reviewed_v1` workflow these checks are part of the technical validation that
 follows a reviewer PASS: a failure records `technical_reject` on the attempt and the slot regenerates
@@ -115,6 +128,8 @@ A failed check discards the AI text and keeps the deterministic content; it neve
   automated and internal.
 - It does **not** retune or re-weight a candidate: the reviewer's verdict gates storage only, and the
   stored key/weights are the generator's ([QUESTION_SPECIFICATION.md](../examination/QUESTION_SPECIFICATION.md) §1.2).
+  The deterministic V-15/V-16/V-17 checks also refuse, never repair: no explanation rewrite, no key
+  substitution, no generated placeholder asset.
 - It does **not** judge TKP "correctness" (attainment only, [SCORING_METHODOLOGY.md](../examination/SCORING_METHODOLOGY.md) §9).
 - It does **not** define weakness/recommendation logic ([RECOMMENDATION_ENGINE.md](./RECOMMENDATION_ENGINE.md)).
 - It does **not** retry or fail a job ([GENERATION_JOBS.md](../backend/GENERATION_JOBS.md)).

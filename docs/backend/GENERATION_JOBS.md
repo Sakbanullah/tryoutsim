@@ -28,7 +28,7 @@ sequenceDiagram
   API->>Job: create(job, difficulty or difficultyMix)
   Job->>DB: plan slots (generation_job.difficultyPlanJson)
   loop each slot until stored or exhausted
-    Job->>Gen: attempt n, generator prompt v3 (+ regeneration context)
+    Job->>Gen: attempt n, generator prompt v4 (+ regeneration context; v3 in flight)
     Gen-->>Job: candidate
     Job->>DB: generation_attempt(kind=generated, candidateJson, rawResponseRef)
     Job->>Rev: solver call (stem/options only)

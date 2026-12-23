@@ -11,11 +11,14 @@
  */
 
 import { createHash } from 'node:crypto';
+import { explanationConsistency } from './question-explanation.js';
 import { OPTION_KEYS, validateAnswerKey } from './scoring-key.js';
 import { validateQuestionAssets } from './svg-asset.js';
+import { visualPresenceCheck } from './visual-presence.js';
+import { visualSpecGate } from './visual-spec.js';
 
 /** Version of the rules in this file; stored on every record it produces. */
-export const VALIDATOR_VERSION = 'question/3';
+export const VALIDATOR_VERSION = 'question/4';
 
 /**
  * Documented checks this module does not run, with the reason. They are omitted from
@@ -117,21 +120,23 @@ function optionKeys(options) {
 }
 
 /**
- * Run V-01…V-13 (the subset with a complete rule) over one question.
+ * Run V-01…V-17 (the subset with a complete rule) over one question.
  *
  * @param {object} input
  * @param {string} input.questionId
  * @param {{test: string, competency: {id: string, tier: string} | null, stem: string, options: unknown,
- *   answerKey: unknown, explanation: string, provenance: {kind: string}, difficultyAiInitial: string}} input.question
+ *   answerKey: unknown, explanation: string, provenance: {kind: string}, difficultyAiInitial: string,
+ *   stemAsset?: object, optionAssets?: (object|null)[], needsVisual?: boolean, visualSpec?: object}} input.question
  * @param {string} input.contentHash the hash of the stored content being validated
  * @param {number} input.contentVersion
  * @param {{exactMatch: number, nearMatches: number}} input.duplicates bank facts for V-08/V-09
  * @param {boolean} [input.blockNearDuplicate] treat a number-stripped stem match (the provider's reused scene) as a
  *   blocking duplicate rather than a V-09 warning; used for AI candidates whose origin repeats scenes with new figures
+ * @param {boolean} [input.explanationGates] run V-15a/b/c for the reviewed v4 contract
  * @param {string} input.validatedAt ISO-8601 UTC
  * @returns {{contentVersion: number, contentHash: string, layers: {layer: 'T', result: string, checks: {id: string, passed: boolean, message?: string}[]}[], result: 'pass' | 'fail', warnings: string[], validatorVersion: string, validatedAt: string}}
  */
-export function runTechnicalValidation({ questionId, question, contentHash: hash, contentVersion, duplicates, blockNearDuplicate = false, validatedAt }) {
+export function runTechnicalValidation({ questionId, question, contentHash: hash, contentVersion, duplicates, blockNearDuplicate = false, explanationGates = false, validatedAt }) {
   /** @type {{id: string, passed: boolean, message?: string}[]} */
   const checks = [];
   const check = (id, passed, message) => checks.push(passed ? { id, passed } : { id, passed, message });
@@ -183,6 +188,43 @@ export function runTechnicalValidation({ questionId, question, contentHash: hash
 
   check('V-13', keyResult.ok && keyV13(question.test, keyResult.ok ? keyResult.key : null),
     'Option justifications do not match the key.');
+
+  if (explanationGates === true) {
+    const explanation = explanationConsistency({
+      test: question.test,
+      explanation: question.explanation,
+      options: Array.isArray(question.options) ? question.options : [],
+      key: keyResult.ok ? keyResult.key : null,
+      requireKeyClaim: true,
+    });
+    check('V-15a', explanation.selfCorrection === null,
+      explanation.selfCorrection === null ? undefined : `Penjelasan memuat catatan koreksi diri: "${explanation.selfCorrection}".`);
+    check('V-15b', keyResult.ok && explanation.claimOk,
+      'Klaim kunci pada penjelasan harus tepat satu dan sama dengan answerKey.');
+    check('V-15c', keyResult.ok && explanation.textOk,
+      `Teks opsi kunci tidak ditemukan verbatim di penjelasan (opsi ${explanation.missingTexts.join(', ') || '-'}).`);
+  }
+
+  const visualPresence = visualPresenceCheck({
+    stem: question.stem,
+    needsVisual: question.needsVisual,
+    stemAsset: question.stemAsset,
+    optionAssets: question.optionAssets,
+  });
+  check('V-16', visualPresence.ok,
+    visualPresence.ok ? undefined : visualPresence.reason === 'needs_visual_without_asset'
+      ? 'Soal menyatakan membutuhkan gambar tetapi tidak membawa asset.'
+      : 'Stem merujuk gambar/ilustrasi tetapi tidak ada asset.');
+
+  if (question.visualSpec !== undefined) {
+    const visual = visualSpecGate({
+      visualSpec: question.visualSpec,
+      test: question.test,
+      key: keyResult.ok ? keyResult.key : null,
+      assets: { stemAsset: question.stemAsset, optionAssets: question.optionAssets },
+    });
+    check('V-17', visual.ok, visual.ok ? undefined : `visualSpec tidak konsisten: ${visual.reason}.`);
+  }
 
   check('V-08', duplicates.exactMatch === 0, 'contentHash matches an existing non-archived question.');
 

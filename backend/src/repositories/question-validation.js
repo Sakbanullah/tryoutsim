@@ -27,6 +27,9 @@ import { insertValidation } from './question.js';
  * @param {unknown} input.answerKey
  * @param {string} input.explanation
  * @param {{stemAsset?: object, optionAssets?: (object|null)[]}} [input.assets]
+ * @param {boolean} [input.needsVisual] the candidate declares an illustration requirement
+ * @param {object} [input.visualSpec] reviewed v4 structured visual; only used by V-17
+ * @param {boolean} [input.explanationGates] run V-15a/b/c (reviewed v4 candidates)
  * @param {string} input.difficultyAiInitial
  * @param {{kind: string}} input.provenance
  * @param {number} input.contentVersion
@@ -65,6 +68,8 @@ export async function validateAndRecord(tx, input) {
         explanation: input.explanation,
         stemAsset: input.assets?.stemAsset,
         optionAssets: input.assets?.optionAssets,
+        needsVisual: input.needsVisual,
+        visualSpec: input.visualSpec,
         provenance: input.provenance,
         difficultyAiInitial: input.difficultyAiInitial,
       },
@@ -72,6 +77,7 @@ export async function validateAndRecord(tx, input) {
       contentVersion: input.contentVersion,
       duplicates,
       blockNearDuplicate: input.candidateHash === true,
+      explanationGates: input.explanationGates === true,
       validatedAt: nowIso(),
     }),
     // The run judges content only; the row it belongs to is the caller's fact, and `recordValidation` needs it.

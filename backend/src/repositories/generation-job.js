@@ -40,12 +40,28 @@ import { failureCategoryForError } from '../domain/provider-errors.js';
 import { isPairTested, resolveGlobalRoute } from '../domain/routing.js';
 import { scrub } from '../domain/scrub.js';
 import { QUESTION_PROMPT, buildQuestionMessages } from '../prompts/question.v2.js';
-import { QUESTION_PROMPT as QUESTION_PROMPT_V3, buildQuestionMessages as buildReviewedQuestionMessages } from '../prompts/question.v3.js';
+import { normalizeReviewedCandidate } from '../domain/question-candidate.js';
+import { QUESTION_PROMPT as QUESTION_PROMPT_V3, buildQuestionMessages as buildV3QuestionMessages } from '../prompts/question.v3.js';
+import { QUESTION_PROMPT as QUESTION_PROMPT_V4, buildQuestionMessages as buildV4QuestionMessages } from '../prompts/question.v4.js';
 import { REVIEWER_PROMPT, buildAuditMessages, buildSolverMessages } from '../prompts/reviewer.v1.js';
 import { raise } from './notification.js';
 
 /** How much of a provider body is kept (scrubbed) for inspection. */
 const RAW_RESPONSE_LIMIT = 20000;
+
+/**
+ * The reviewed prompt a job was created with. New jobs use v4; a job already in
+ * flight on v3 keeps v3 so a restart never changes the contract under it.
+ * @param {{promptVersion?: string | null}} job
+ * @returns {{prompt: {id: string, version: string}, build: Function, contract: 3 | 4}}
+ */
+function reviewedPrompt(job) {
+  const version = String(job.promptVersion ?? '');
+  if (version.endsWith(`@${QUESTION_PROMPT_V3.version}`)) {
+    return { prompt: QUESTION_PROMPT_V3, build: buildV3QuestionMessages, contract: 3 };
+  }
+  return { prompt: QUESTION_PROMPT_V4, build: buildV4QuestionMessages, contract: 4 };
+}
 
 /**
  * Write a batch's decided row (GENERATION_JOBS §3, DATABASE_SCHEMA `generation_batch.status`). The row is created on
@@ -362,7 +378,8 @@ export function createGenerationService({ prisma, seams, loadRouting, logger = c
   async function generateCandidate({ job, slot, attemptNo, transport, competency, previous }) {
     let raw = null;
     try {
-      const messages = buildReviewedQuestionMessages({
+      const prompt = reviewedPrompt(job);
+      const messages = prompt.build({
         count: 1,
         test: competency.test,
         label: competency.label,
@@ -385,10 +402,26 @@ export function createGenerationService({ prisma, seams, loadRouting, logger = c
         });
         return;
       }
+      let normalized = candidate;
+      if (prompt.contract === 4) {
+        const contract = normalizeReviewedCandidate({ candidate, test: competency.test });
+        if (!contract.ok) {
+          await writeSlotEvent(job, slot, attemptNo, 'failed', {
+            failureCategory: 'schema_violation',
+            reviewJson: JSON.stringify({
+              issues: [{ category: 'other', detail: `Kontrak v4 ditolak: ${contract.reason}.` }],
+              instructions: contract.instructions,
+            }),
+            rawResponseRef: raw,
+          });
+          return;
+        }
+        normalized = contract.candidate;
+      }
       await writeSlotEvent(job, slot, attemptNo, 'generated', {
-        candidateJson: JSON.stringify(candidate),
+        candidateJson: JSON.stringify(normalized),
         rawResponseRef: raw,
-        generatorPromptVersion: `${QUESTION_PROMPT_V3.id}@${QUESTION_PROMPT_V3.version}`,
+        generatorPromptVersion: `${prompt.prompt.id}@${prompt.prompt.version}`,
         modelId: job.taskModel,
       });
     } catch (error) {
@@ -527,6 +560,7 @@ export function createGenerationService({ prisma, seams, loadRouting, logger = c
       await writeSlotEvent(job, slot, attemptNo, 'failed', { failureCategory: 'malformed_json' });
       return;
     }
+    const prompt = reviewedPrompt(job);
     if (crossAgentDuplicate(events, slot, candidate)) {
       await writeSlotEvent(job, slot, attemptNo, 'duplicate', {
         failureCategory: 'duplicate',
@@ -554,8 +588,8 @@ export function createGenerationService({ prisma, seams, loadRouting, logger = c
       competencyId: competency.competencyId,
       difficulty: slot.difficulty,
       question: candidate,
-      promptTemplateId: QUESTION_PROMPT_V3.id,
-      promptVersion: QUESTION_PROMPT_V3.version,
+      promptTemplateId: prompt.prompt.id,
+      promptVersion: prompt.prompt.version,
       modelId: job.taskModel,
       replacesSlotIndex: slot.replacesSlotIndex ?? null,
     }));
@@ -767,7 +801,7 @@ export function createGenerationService({ prisma, seams, loadRouting, logger = c
           status: 'queued',
           providerId: provider.id,
           taskModel: modelId,
-          promptVersion: `${QUESTION_PROMPT_V3.id}@${QUESTION_PROMPT_V3.version}`,
+          promptVersion: `${QUESTION_PROMPT_V4.id}@${QUESTION_PROMPT_V4.version}`,
           producedCount: 0,
           quarantinedCount: 0,
           partial: 0,
