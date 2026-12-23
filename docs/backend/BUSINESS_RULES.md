@@ -47,7 +47,9 @@ changed rule keeps its ID and states what changed.
   in the UI and never filters the bank; it exists for traceability.
 - **BR-Q2 — validation gates.** A question is stored `active` only when the running checks of
   QUESTION_SPECIFICATION §5.1 pass for its content. The check is the same for a manual and an AI
-  question. **No review, approval or sampling stands between creation and use.** The legacy activation
+  question. **No human review, approval or sampling stands between creation and use.** A generated
+  candidate passes the automated reviewer gate before it is stored
+  ([QUESTION_GENERATION.md](../ai/QUESTION_GENERATION.md) §1, AUD-110). The legacy activation
   path re-validates stored content; when it fails, content and lifecycle are unchanged — the one
   exception is an inconsistent `dynamicEligible = 1`, corrected to `0` in the same transaction.
 - **BR-Q3 — lifetime.** New questions enter `active` directly. The legacy states `draft`,

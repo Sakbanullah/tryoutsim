@@ -439,6 +439,73 @@ Recorded, not decided. None changes a field above; each is a mechanism the techn
 | E78-T3 | Which HTTP status a bad id returns | **RESOLVED (PO 2026-11-09):** one `400` for every bad id — malformed, unknown, duplicate, or outside the session's roster — so the response never reveals whether a question exists outside the roster |
 | E78-T4 | How the "version identity" of an explanation is stored and compared at read time, so that strict equality with the frozen snapshot version is provable | **UNRESOLVED — TECHNICAL DESIGN REQUIRED.** The product rule is decided (strict match, mismatch hides the explanation); the mechanism is not |
 
+### 7.8 Generation jobs (`reviewed_v1`)
+
+Canonical lifecycle: [GENERATION_JOBS.md](./GENERATION_JOBS.md). Pipeline:
+[QUESTION_GENERATION.md](../ai/QUESTION_GENERATION.md) §1.
+
+**`POST /generation-jobs`**
+
+| Aspect | Contract |
+|---|---|
+| Request | `{ "competencyIds": string[], "count": number, "difficulty"?: "easy"\|"medium"\|"hard", "difficultyMix"?: { "easy"?: number, "medium"?: number, "hard"?: number } }` — **exactly one** of `difficulty` or `difficultyMix` |
+| Validation | Field rules are canonical in [VALIDATION.md](./VALIDATION.md) §2 (`generation`): `competencyIds` non-empty/distinct/leaf, `count` in range, exactly one of `difficulty`/`difficultyMix`, mix keys limited to the three labels and summing to `count` |
+| Response `202` | `GenerationJobSummary` (below) with `status: "queued"` |
+| Errors | `400 VALIDATION_FAILED`; `409 CONFLICT` `reason: "provider_untested"` \| `"task_unmapped"`; provider `502`/`504`; `429` |
+| DB effect | `generation_job` row with `workflowVersion = 'reviewed_v1'`, `difficultyPlanJson` = the planned slots; no `question` row yet |
+| Provider | the global default model (`ai_routing`), task `question`; the two generator agents are the same model with separate contexts, never two providers |
+
+**`GET /generation-jobs/:id`** — `200` with `GenerationJobSummary` + `questions[]` (stored only);
+`404`. Legacy jobs (`workflowVersion: "legacy"`) keep the batch-shaped report of
+[GENERATION_JOBS.md](./GENERATION_JOBS.md) §7.
+
+```ts
+type GenerationJobSummary = {
+  jobId: string;
+  workflowVersion: 'legacy' | 'reviewed_v1';
+  status: 'queued' | 'running' | 'completed' | 'failed' | 'interrupted';
+  requested: number; created: number; approved: number; produced: number;
+  rejected: number; failed: number; regenerationAttempts: number;
+  partial: boolean;
+  byAgent?: Record<string, number>; byCompetency?: Record<string, number>;
+  byDifficulty?: Record<string, number>;
+  difficultyPlan?: Array<{ slotIndex: number; competencyId: string; difficulty: string;
+                            agent: 'A' | 'B'; replacesSlotIndex?: number }> | null;
+  questions: Array<{ questionId: string; stem: string; lifecycle: string;
+                     slotIndex: number; attemptNo: number; agent: 'A' | 'B' }>;
+};
+```
+
+**`GET /generation-jobs/:id/attempts`** — the append-only attempt log, oldest first; `404` when the job
+is unknown, `200` with `{ attempts: GenerationAttempt[] }`.
+
+```ts
+type GenerationAttempt = {
+  id: string; slotIndex: number; attemptNo: 1 | 2 | 3 | 4;
+  kind: 'generated' | 'reviewed' | 'technical_reject' | 'duplicate' | 'failed' | 'stored';
+  agent: 'A' | 'B'; competencyId: string; difficulty: 'easy' | 'medium' | 'hard';
+  decision: 'pass' | 'reject' | null;
+  questionId: string | null; failureCategory: string | null;
+  generatorPromptVersion: string | null; reviewerPromptVersion: string | null;
+  modelId: string | null;
+  candidate?: unknown; review?: unknown;      // as stored in candidateJson/reviewJson
+  createdAt: string;
+};
+```
+
+The route returns no provider response bodies, only scrubbed refs and the parsed JSON that the pipeline
+already persisted ([GENERATION_JOBS.md](./GENERATION_JOBS.md) §4). It is read-only: there is no route
+that updates or deletes an attempt.
+
+**`POST /generation-jobs/:id/retry`** — `202` with the job summary; legal only for `interrupted` and
+`failed` jobs (`409 CONFLICT reason: "job_not_retryable"` otherwise). Each slot's next action is
+recomputed from its events; **a slot with a `stored` event is never regenerated**. Same provider and
+model, no fallback. `404` when unknown.
+
+`rejected` here is the attempt-level refusal count of
+[QUESTION_GENERATION.md](../ai/QUESTION_GENERATION.md) §4; it is **not** the retired `rejected` lifecycle
+state and it is unrelated to the `unparsed` count of legacy jobs.
+
 ## 8. Cross-references
 
 - Endpoint inventory + path/method/status tables: [API_ENDPOINTS.md](./API_ENDPOINTS.md).

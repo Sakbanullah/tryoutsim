@@ -359,21 +359,57 @@ orphaned key, which is the leak class NFR-7 forbids:
   job is `queued`/`running` (403-style `409 CONFLICT` at the endpoint). The ERD states the rule in
   one line; the schema owns the detail here.
 
-### `generation_job` / `generation_batch`
+### `generation_job` / `generation_batch` / `generation_attempt`
 
 | column | type | notes |
 |---|---|---|
 | `generation_job.id` | TEXT PK | |
-| `generation_job.competencyIdsJson`, `count`, `status` | TEXT/INT/TEXT | `status` ∈ the six statuses of [GENERATION_JOBS](./GENERATION_JOBS.md) §2 |
+| `generation_job.competencyIdsJson`, `count`, `status` | TEXT/INT/TEXT | `status` ∈ the five statuses of [GENERATION_JOBS](./GENERATION_JOBS.md) §2 |
 | `generation_job.providerId`, `taskModel`, `promptVersion` | TEXT | |
 | `generation_job.producedCount`, `quarantinedCount`, `partial` | INT | partial output is reported, never discarded (§3 there) |
-| `generation_batch.jobId` | TEXT FK | |
+| `generation_job.difficultyPlanJson` | TEXT (nullable) | the planned slots of a `reviewed_v1` job (`[{slotIndex, competencyId, difficulty, agent, replacesSlotIndex?}]`); `NULL` for legacy jobs |
+| `generation_job.workflowVersion` | TEXT NOT NULL, default `'legacy'` | `'legacy'` \| `'reviewed_v1'`; new jobs are `reviewed_v1` ([GENERATION_JOBS](./GENERATION_JOBS.md) §7) |
+| `generation_batch.jobId` | TEXT FK | legacy jobs only |
 | `generation_batch.status`, `failureCategory` | TEXT | `completed` \| `failed` \| `interrupted`; one batch → N drafts |
 | `generation_batch.rawResponseRef` | TEXT (nullable) | **scrubbed** provider response, kept for inspection |
 | `generation_batch.draftQuestionIds` | TEXT | array of `question.id` |
 
-Job persistence shape is decided ([GENERATION_JOBS](./GENERATION_JOBS.md) §4): two tables, batch is the
-atomic unit. Restart/crash recovery is [GENERATION_JOBS](./GENERATION_JOBS.md) §5.
+### `generation_attempt` (append-only, `reviewed_v1`)
+
+One row per attempt event; **append-only by rule** — no route updates or deletes an attempt, and the
+unique key below makes a crash-retry idempotent. The only removal is the job-deletion FK cascade. It is
+the durable log from which each slot's next action is derived
+([GENERATION_JOBS](./GENERATION_JOBS.md) §4).
+
+| column | type | notes |
+|---|---|---|
+| `id` | TEXT PK | |
+| `jobId` | TEXT FK → `generation_job` | `ON DELETE CASCADE` (job deletion is the only removal path) |
+| `slotIndex` | INT | `0..count-1` for original slots; `>= count` for a replacement slot |
+| `attemptNo` | INT | `1..4` (`MAX_ATTEMPTS = 4`: 1 initial + 3 regenerations) |
+| `kind` | TEXT | `generated` \| `reviewed` \| `technical_reject` \| `duplicate` \| `failed` \| `stored` |
+| `agent` | TEXT | `A` \| `B` — the generating agent, same global model, separate context |
+| `competencyId` | TEXT | the slot's planned competency |
+| `difficulty` | TEXT | `easy` \| `medium` \| `hard` — the slot's planned target |
+| `decision` | TEXT (nullable) | `pass` \| `reject`; non-null only on `reviewed` |
+| `candidateJson` | TEXT (nullable) | the generated candidate; **not** a bank row and never exposed before PASS |
+| `reviewJson` | TEXT (nullable) | reviewer decision, issues and instructions |
+| `rawResponseRef` | TEXT (nullable) | scrubbed generator response |
+| `reviewerRawRef`, `solverRawRef`, `auditorRawRef` | TEXT (nullable) | scrubbed reviewer outputs (solver and auditor separately) |
+| `generatorPromptVersion`, `reviewerPromptVersion` | TEXT (nullable) | `question.twk_2026` v3, `question_review` v1 |
+| `modelId` | TEXT (nullable) | the global model reported by the call |
+| `questionId` | TEXT (nullable) | set on the `stored` event only |
+| `replacesSlotIndex` | INT (nullable) | set on a replacement slot's events |
+| `failureCategory` | TEXT (nullable) | set on a `failed` event ([QUESTION_GENERATION](../ai/QUESTION_GENERATION.md) §6) |
+| `createdAt` | TEXT | ISO timestamp |
+
+**Unique `(jobId, slotIndex, attemptNo, kind)`** — makes a crash-retry idempotent; a second `stored` event
+for a slot is impossible. `questionId` is not a FK: a generated question may later be archived, and the
+event log is history, not a live reference.
+
+Job persistence shape ([GENERATION_JOBS](./GENERATION_JOBS.md) §6): `reviewed_v1` uses
+`generation_job` + `generation_attempt`; legacy jobs keep `generation_job` + `generation_batch`. Restart
+and crash recovery derive slot state from the attempt log ([GENERATION_JOBS](./GENERATION_JOBS.md) §5).
 
 ### `notification`
 
@@ -493,6 +529,8 @@ change together in one commit.
 | C-21 | `backup_record.mode` · `status` | 2 / 2 values |
 | C-22 | `package.mode` · `source` | 2 / 3 values |
 | C-23 | `material.contentType` · `status` | 6 / 3 values |
+| C-24 | `generation_job.workflowVersion` | `legacy` \| `reviewed_v1`, NOT NULL default `legacy` |
+| C-25 | `generation_attempt.kind` · `agent` · `difficulty` · `decision` | 6 / 2 / 3 / `pass`\|`reject`\|NULL values (§2 `generation_attempt`) |
 
 ### 3.2 Bounds and pairings
 
@@ -518,6 +556,7 @@ change together in one commit.
 | B-18 | `backup_record.fileSizeBytes >= 0`, `schemaVersion >= 0`; on `status='failed'` both path and size are NULL |
 | B-19 | `package_version.version > 0`; `material.version > 0`; `material_version.version > 0` |
 | B-20 | `material.status='approved'` ⇒ `approvalVersion` and `approvedAt` both non-null, and null together |
+| B-21 | `generation_attempt.slotIndex >= 0`; `attemptNo BETWEEN 1 AND 4`; `replacesSlotIndex IS NULL OR >= 0`; unique `(jobId, slotIndex, attemptNo, kind)` |
 
 ### 3.3 Append-only triggers
 
@@ -545,6 +584,10 @@ which a restore may set. Each forbids `UPDATE`, `DELETE` and `TRUNCATE` on its t
 `generation_batch`, `package`, `material`, `observed_question_history`, `ai_routing`, `secret_ref`,
 `competency`, `basis_ref` — these legitimately update, and their history constraints are version rows or
 business rules.
+
+**No trigger on `generation_attempt` either.** It is append-only by **application rule** (no route updates
+or deletes an attempt, and a unique key makes repetition idempotent); a trigger is deliberately not used
+because the job-deletion FK cascade must remain able to remove a job's attempts.
 
 ### 3.4 Deliberately not a database constraint
 

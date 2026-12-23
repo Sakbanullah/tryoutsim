@@ -132,13 +132,16 @@ Rules and validation: [MATERIAL_SPECIFICATION](../examination/MATERIAL_SPECIFICA
 
 | Method | Path | Success | Errors | Notes |
 |---|---|---|---|---|
-| POST | `/generation-jobs` | 202 | 400, 409, 502, 504, 429 | Enqueue N per competency set; returns job id — FR-G1. `409 reason:"provider_untested"` / `"task_unmapped"` |
-| GET | `/generation-jobs` | 200 | 400 | List jobs, newest first |
-| GET | `/generation-jobs/:id` | 200 | 404 | Status + per-batch results + the questions it stored (`produced`) with their ids and stems + `rejected`/`failed`/`unparsed` counts — FR-G2. **No token/cost fields** |
-| POST | `/generation-jobs/:id/retry` | 202 | 400, 404, 409 | Retry an `interrupted`/`failed` job on the same provider+model — FR-G8 |
+| POST | `/generation-jobs` | 202 | 400, 409, 502, 504, 429 | Plan N slots for a competency set at one `difficulty` **or** a `difficultyMix` (exactly one; mix sums to `count`); returns the job — FR-G1. `409 reason:"provider_untested"` / `"task_unmapped"`. Contract: [API_SPECIFICATION](./API_SPECIFICATION.md) §7.8 |
+| GET | `/generation-jobs` | 200 | 400 | List jobs, newest first; each carries `workflowVersion` |
+| GET | `/generation-jobs/:id` | 200 | 404 | Status + `requested`/`created`/`approved`/`produced`/`rejected`/`failed`/`regenerationAttempts` + `partial` + per-agent/competency/difficulty stored counts + the stored questions with ids and stems — FR-G2. Legacy jobs keep the batch-shaped report. **No token/cost fields** |
+| GET | `/generation-jobs/:id/attempts` | 200 | 404 | Read-only append-only attempt log (`generated`/`reviewed`/`technical_reject`/`duplicate`/`failed`/`stored`) with slot, attempt, agent, decision and prompt versions. See [API_SPECIFICATION](./API_SPECIFICATION.md) §7.8 |
+| POST | `/generation-jobs/:id/retry` | 202 | 404, 409 | Retry an `interrupted`/`failed` job on the same provider+model; recomputes each slot from its events and never re-runs a `stored` slot — FR-G8. `409 reason:"job_not_retryable"` |
 
-**No cancel, pause or resume route.** MVP generation jobs expose create, list, read and retry only
-(Product Owner decision, 2026-11-08; [GENERATION_JOBS](./GENERATION_JOBS.md) §2).
+**No cancel, pause or resume route.** MVP generation jobs expose create, list, read, retry and the
+attempt log only (Product Owner decision, 2026-11-08; [GENERATION_JOBS](./GENERATION_JOBS.md) §2).
+Generation is gated by the automated reviewer before storage ([GENERATION_JOBS](./GENERATION_JOBS.md)
+§1); no route accepts, approves or samples a candidate.
 
 | Method | Path | Success | Errors | Notes |
 |---|---|---|---|---|

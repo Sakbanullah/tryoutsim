@@ -26,8 +26,10 @@ erDiagram
   MATERIAL ||--o{ MATERIAL_VERSION : "versions"
   PROVIDER ||--o| SECRET_REF : "stores key by"
   PROVIDER ||--o{ GENERATION_JOB : "drives"
-  GENERATION_JOB ||--o{ GENERATION_BATCH : "fans out"
+  GENERATION_JOB ||--o{ GENERATION_BATCH : "fans out (legacy)"
+  GENERATION_JOB ||--o{ GENERATION_ATTEMPT : "logs"
   GENERATION_BATCH }o--o{ QUESTION : "produces"
+  GENERATION_ATTEMPT }o--o| QUESTION : "stores on PASS"
   AI_ROUTING ||--o| PROVIDER : "default"
 
   EXAM_CONFIG {
@@ -212,8 +214,20 @@ erDiagram
     text id PK
     text providerId FK
     text status "queued/running/completed/failed/interrupted"
+    text workflowVersion "legacy or reviewed_v1"
+    text difficultyPlanJson "nullable - reviewed_v1 slot plan"
     int producedCount
     int quarantinedCount
+  }
+  GENERATION_ATTEMPT {
+    text id PK
+    text jobId FK
+    int slotIndex
+    int attemptNo "1..4"
+    text kind "generated/reviewed/technical_reject/duplicate/failed/stored"
+    text agent "A or B"
+    text decision "pass/reject/null"
+    text questionId FK "nullable - stored only"
   }
 ```
 
@@ -230,15 +244,19 @@ erDiagram
   [SCORING_METHODOLOGY](../examination/SCORING_METHODOLOGY.md) §11.1.
 - `THRESHOLDS` stores the `ThresholdSet` verbatim; there are no `naik*`/`affirmation*` columns — the
   clause a number came from is `sourceJson` ([DATABASE_SCHEMA](./DATABASE_SCHEMA.md) §2).
-- `VALIDATION_RECORD` and `QUESTION_REVIEW` are append-only and are what make "no path from `draft`
-  to `active` skips the user" auditable after the fact (DB-2). `QUESTION.lifecycle` is a cache of the
-  latest state they imply.
+- `VALIDATION_RECORD` and `QUESTION_REVIEW` are append-only and are what make the path from creation to
+  `active` auditable after the fact (DB-2). `QUESTION_REVIEW` is legacy-workflow history; the
+  `reviewed_v1` reviewer decision lives on `GENERATION_ATTEMPT` instead. `QUESTION.lifecycle` is a cache
+  of the latest state they imply.
 - `QUESTION.dynamicEligible` is the eligibility flag: `active` alone is not selectable
   ([QUESTION_SPECIFICATION](../examination/QUESTION_SPECIFICATION.md) §6.3).
 - `SESSION.status` is three values; "scored vs verdict" is on the `SCORE_RESULT` row, not a fourth
   status ([DATABASE_SCHEMA](./DATABASE_SCHEMA.md) §2, FL-4).
-- `GENERATION_JOB → GENERATION_BATCH → QUESTION(draft)` is a two-step relation resolving job→batch→drafts;
-  the batch table is elided here but stated in [DATABASE_SCHEMA.md](./DATABASE_SCHEMA.md) §2.
+- `GENERATION_JOB → GENERATION_ATTEMPT` is the `reviewed_v1` relation: the attempt log records every
+  generated/reviewed/refused event, and only a `stored` event points at a `QUESTION` row
+  ([GENERATION_JOBS](./GENERATION_JOBS.md) §4). `GENERATION_JOB → GENERATION_BATCH` remains for legacy
+  jobs, which keep the job→batch→draft relation; the batch table is elided here but stated in
+  [DATABASE_SCHEMA.md](./DATABASE_SCHEMA.md) §2.
 - `SESSION_DELETION` is content-free and carries no FK back to a removed session. It is the only trace a
   deleted history leaves ([ANALYTICS_ENGINE](./ANALYTICS_ENGINE.md) §7.1, §7.7 — a tombstone is not a permanent purge).
 - `SECRET_REF` stores an OS-credential-store entry **name**, never key material ([SECRETS](./SECRETS.md) §2).

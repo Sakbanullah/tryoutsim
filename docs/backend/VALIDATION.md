@@ -133,8 +133,10 @@ because it is never read back (`keyLast4` only).
 
 | path | rule |
 |---|---|
-| `competencyIds[]` | non-empty; each a valid leaf |
+| `competencyIds[]` | non-empty, no duplicates; each a valid leaf |
 | `count` | `int_range` 1..session-max |
+| `difficulty` | `enum(easy, medium, hard)`; **exactly one** of `difficulty` and `difficultyMix` must be present |
+| `difficultyMix` | object; keys only `easy`/`medium`/`hard`; each value `int_range` 0..count; **the counts must sum to `count`** |
 
 The routed provider+model pair must have a successful connection test recorded, else
 `409 CONFLICT reason:"provider_untested"` ([AI_PROVIDER_ARCHITECTURE](../ai/AI_PROVIDER_ARCHITECTURE.md) §5).

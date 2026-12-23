@@ -129,24 +129,24 @@ sequenceDiagram
   participant DB
   UI->>API: POST /generation-jobs
   API-->>UI: 202 job id
-  Job->>AI: chat (batches)
-  AI-->>Job: raw answer per batch
-  loop each question, independently
-    Job->>Job: validation (shape, key, duplicates, official claim)
-    alt passes
-      Job->>DB: question active + dynamicEligible 1 + version + validation record (one tx)
-    else fails
-      Job->>Job: counted rejected — nothing written
-    end
+  Job->>AI: chat (one call per attempt, agent A or B)
+  AI-->>Job: candidate
+  Job->>Job: independent review — solver, then auditor; app recomputes k1+k2+k3 band
+  alt reviewer PASS and band matches and validation passes and not a duplicate
+    Job->>DB: question active + dynamicEligible 1 + version + validation + `stored` event (one tx)
+  else refused
+    Job->>DB: one refusal attempt event — no question row; next attempt, then one replacement
   end
-  Job->>DB: job completed with produced/rejected/failed/unparsed counts
+  Job->>DB: job completed with requested/created/approved/produced/rejected/failed counts
   UI->>API: GET /questions
   API-->>UI: the stored questions, indistinguishable from hand-written ones
 ```
 
-There is no review, approval or sampling step: a stored question is in the dynamic pool as soon as it is
-written ([QUESTION_SPECIFICATION.md](../examination/QUESTION_SPECIFICATION.md) §6.2). The batch sampling
-flow of earlier versions is withdrawn.
+There is no human review, approval or sampling step. A generated candidate passes an automated reviewer
+gate (solver + auditor, band recomputed) before it is stored
+([QUESTION_GENERATION.md](../ai/QUESTION_GENERATION.md) §1, AUD-110); once stored it is in the dynamic
+pool ([QUESTION_SPECIFICATION.md](../examination/QUESTION_SPECIFICATION.md) §6.2). The user-facing batch
+sampling flow of earlier versions is withdrawn.
 
 ## 7. Backup and restore
 
