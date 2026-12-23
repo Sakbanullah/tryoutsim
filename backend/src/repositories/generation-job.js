@@ -29,7 +29,10 @@ import {
 import {
   MAX_ATTEMPTS,
   REVIEWED_WORKFLOW,
+  SPECIALIST_WORKFLOW,
   deriveSlot,
+  isEventLogWorkflow,
+  judgeVerdict,
   planSlots,
   replacementSlotFor,
   scoreDifficulty,
@@ -44,6 +47,8 @@ import { normalizeReviewedCandidate } from '../domain/question-candidate.js';
 import { QUESTION_PROMPT as QUESTION_PROMPT_V3, buildQuestionMessages as buildV3QuestionMessages } from '../prompts/question.v3.js';
 import { QUESTION_PROMPT as QUESTION_PROMPT_V4, buildQuestionMessages as buildV4QuestionMessages } from '../prompts/question.v4.js';
 import { REVIEWER_PROMPT, buildAuditMessages, buildSolverMessages } from '../prompts/reviewer.v1.js';
+import { SPECIALIST_PROMPT, buildSpecialistMessages } from '../prompts/specialist.v1.js';
+import { CENTRAL_JUDGE_PROMPT, buildCentralJudgeMessages } from '../prompts/central-judge.v1.js';
 import { raise } from './notification.js';
 
 /** How much of a provider body is kept (scrubbed) for inspection. */
@@ -58,6 +63,14 @@ const RAW_RESPONSE_LIMIT = 20000;
 const SLOT_CONCURRENCY = Math.max(1, Number.parseInt(process.env.GENERATION_SLOT_CONCURRENCY ?? '1', 10) || 1);
 
 /**
+ * `specialist_v1` slots in flight. Separate from `SLOT_CONCURRENCY` because each
+ * slot now makes a generator call, a blind solver call and a judge call, so the
+ * provider sees three requests per slot. Slots of different tests share the pool,
+ * so the three specialists run in parallel and the backend owns the bound.
+ */
+const SPECIALIST_CONCURRENCY = Math.max(1, Number.parseInt(process.env.GENERATION_SPECIALIST_CONCURRENCY ?? '4', 10) || 1);
+
+/**
  * The reviewed prompt a job was created with. New jobs use v4; a job already in
  * flight on v3 keeps v3 so a restart never changes the contract under it.
  * @param {{promptVersion?: string | null}} job
@@ -69,6 +82,36 @@ function reviewedPrompt(job) {
     return { prompt: QUESTION_PROMPT_V3, build: buildV3QuestionMessages, contract: 3 };
   }
   return { prompt: QUESTION_PROMPT_V4, build: buildV4QuestionMessages, contract: 4 };
+}
+
+/** Whether a job runs the specialist-generators/central-judge experiment. */
+function isSpecialistJob(job) {
+  return job?.workflowVersion === SPECIALIST_WORKFLOW;
+}
+
+/**
+ * Call the provider with its token counts when the transport offers them. The
+ * plain `chat` seam (tests, older fakes) keeps working unchanged.
+ * @param {{chat: Function, chatWithUsage?: Function}} transport
+ * @param {object} req
+ */
+function chatCall(transport, req) {
+  return typeof transport.chatWithUsage === 'function' ? transport.chatWithUsage(req) : transport.chat(req);
+}
+
+/**
+ * Provider token counts for one call, or null when the provider omits usage.
+ * Counts are metrics only, never part of a scoring or quality decision.
+ * @param {{usage?: unknown}} answer
+ */
+function usageOf(answer) {
+  const usage = answer?.usage;
+  if (usage === null || typeof usage !== 'object' || Array.isArray(usage)) return null;
+  const promptTokens = usage.prompt_tokens;
+  const completionTokens = usage.completion_tokens;
+  const totalTokens = usage.total_tokens;
+  if (![promptTokens, completionTokens, totalTokens].every((value) => Number.isSafeInteger(value) && value >= 0)) return null;
+  return { promptTokens, completionTokens, totalTokens };
 }
 
 /**
@@ -300,7 +343,19 @@ export function createGenerationService({ prisma, seams, loadRouting, logger = c
     if (event?.reviewJson) {
       try {
         const parsed = /** @type {{instructions?: unknown, issues?: unknown, checks?: unknown}} */ (JSON.parse(event.reviewJson));
-        if (Array.isArray(parsed.instructions) && parsed.instructions.length > 0) return parsed.instructions.map(String);
+        // Repair instructions first, then the diagnosis behind them; a specialist
+        // generator needs both the fix and the reason to avoid repeating it.
+        if (Array.isArray(parsed.instructions) && parsed.instructions.length > 0) {
+          const lines = parsed.instructions.map(String);
+          if (Array.isArray(parsed.issues)) {
+            for (const issue of parsed.issues) {
+              if (issue === null || typeof issue !== 'object' || !('detail' in issue)) continue;
+              const detail = String(issue.detail);
+              if (!lines.includes(detail)) lines.push(detail);
+            }
+          }
+          return lines;
+        }
         if (Array.isArray(parsed.issues) && parsed.issues.length > 0) {
           return parsed.issues.map((issue) =>
             issue !== null && typeof issue === 'object' && 'detail' in issue ? String(issue.detail) : String(issue));
@@ -386,7 +441,9 @@ export function createGenerationService({ prisma, seams, loadRouting, logger = c
   async function generateCandidate({ job, slot, attemptNo, transport, competency, previous }) {
     let raw = null;
     try {
-      const prompt = reviewedPrompt(job);
+      const prompt = isSpecialistJob(job)
+        ? { prompt: SPECIALIST_PROMPT, build: buildSpecialistMessages, contract: 4 }
+        : reviewedPrompt(job);
       const messages = prompt.build({
         count: 1,
         test: competency.test,
@@ -398,7 +455,8 @@ export function createGenerationService({ prisma, seams, loadRouting, logger = c
       });
       // No max_tokens cap: reasoning + JSON body varies by question, and a low cap
       // truncated responses before content appeared.
-      const answer = await transport.chat({ modelId: job.taskModel, messages });
+      const answer = await chatCall(transport, { modelId: job.taskModel, messages });
+      const usage = usageOf(answer);
       raw = scrub(answer.content).slice(0, RAW_RESPONSE_LIMIT);
       const parsed = parseJsonOutput(answer.content);
       const entries = parsed === null ? null : extractQuestions(parsed);
@@ -431,7 +489,12 @@ export function createGenerationService({ prisma, seams, loadRouting, logger = c
       await writeSlotEvent(job, slot, attemptNo, 'generated', {
         candidateJson: JSON.stringify(normalized),
         rawResponseRef: raw,
-        generatorPromptVersion: `${prompt.prompt.id}@${prompt.prompt.version}`,
+        reviewJson: usage === null ? null : JSON.stringify({ usage }),
+        generatorPromptVersion: `${
+          isSpecialistJob(job)
+            ? `${SPECIALIST_PROMPT.id}_${String(competency.test).toLowerCase()}`
+            : prompt.prompt.id
+        }@${prompt.prompt.version}`,
         modelId: job.taskModel,
       });
     } catch (error) {
@@ -465,7 +528,7 @@ export function createGenerationService({ prisma, seams, loadRouting, logger = c
     let solverRaw = null;
     let auditorRaw = null;
     try {
-      const solverAnswer = await transport.chat({
+      const solverAnswer = await chatCall(transport, {
         modelId: job.taskModel,
         messages: buildSolverMessages({
           question: candidate,
@@ -474,6 +537,7 @@ export function createGenerationService({ prisma, seams, loadRouting, logger = c
           targetDifficulty: slot.difficulty,
         }),
       });
+      const solverUsage = usageOf(solverAnswer);
       solverRaw = scrub(solverAnswer.content).slice(0, RAW_RESPONSE_LIMIT);
       const solver = parseJsonOutput(solverAnswer.content);
       if (solver === null || typeof solver !== 'object' || Array.isArray(solver)) {
@@ -495,36 +559,69 @@ export function createGenerationService({ prisma, seams, loadRouting, logger = c
       } catch {
         throw new ReviewedFailure('reviewer_error');
       }
-      const auditAnswer = await transport.chat({
+      const specialist = isSpecialistJob(job);
+      const auditAnswer = await chatCall(transport, {
         modelId: job.taskModel,
-        messages: buildAuditMessages({
-          question: candidate,
-          test: competency.test,
-          competency: { id: competency.competencyId, label: competency.label, goal: competency.goal },
-          targetDifficulty: slot.difficulty,
-          solver,
-        }),
+        messages: specialist
+          ? buildCentralJudgeMessages({
+            question: candidate,
+            test: competency.test,
+            competency: { id: competency.competencyId, label: competency.label, goal: competency.goal },
+            targetDifficulty: slot.difficulty,
+            solver,
+          })
+          : buildAuditMessages({
+            question: candidate,
+            test: competency.test,
+            competency: { id: competency.competencyId, label: competency.label, goal: competency.goal },
+            targetDifficulty: slot.difficulty,
+            solver,
+          }),
       });
+      const judgeUsage = usageOf(auditAnswer);
       auditorRaw = scrub(auditAnswer.content).slice(0, RAW_RESPONSE_LIMIT);
       const audit = parseJsonOutput(auditAnswer.content);
-      const decision = typeof audit?.decision === 'string' ? audit.decision.toUpperCase() : null;
-      if (decision !== 'PASS' && decision !== 'REJECT') throw new ReviewedFailure('malformed_json');
-      if (audit.issues !== undefined && !Array.isArray(audit.issues)) throw new ReviewedFailure('malformed_json');
-      if (audit.instructions !== undefined && !Array.isArray(audit.instructions)) throw new ReviewedFailure('malformed_json');
-      const issues = Array.isArray(audit.issues) ? audit.issues : [];
-      const instructions = Array.isArray(audit.instructions) ? audit.instructions.map(String) : [];
-      // Any recorded issue blocks storage; the audit contract reserves PASS for a clean candidate.
-      const bandMatches = band.band === slot.difficulty;
-      if (!bandMatches) {
-        instructions.push(
-          `Kesulitan hasil review ${band.total} (${band.band}); target ${slot.difficulty}. `
-          + 'Tulis ulang agar band hasil review sama dengan target, tanpa mengubah fakta soal.',
-        );
+      let decision;
+      let issues;
+      let instructions;
+      let checks;
+      if (specialist) {
+        // The central judge only decides PASS/REJECT; the server recomputes the
+        // difficulty band and gates on every dimension's per-check verdict.
+        let verdict;
+        try {
+          verdict = judgeVerdict({
+            test: competency.test, audit, solver, optionKeys, targetDifficulty: slot.difficulty,
+          });
+        } catch {
+          throw new ReviewedFailure('malformed_json');
+        }
+        decision = verdict.decision;
+        issues = verdict.issues;
+        instructions = verdict.instructions;
+        checks = verdict.checks;
+      } else {
+        decision = typeof audit?.decision === 'string' ? audit.decision.toUpperCase() : null;
+        if (decision !== 'PASS' && decision !== 'REJECT') throw new ReviewedFailure('malformed_json');
+        if (audit.issues !== undefined && !Array.isArray(audit.issues)) throw new ReviewedFailure('malformed_json');
+        if (audit.instructions !== undefined && !Array.isArray(audit.instructions)) throw new ReviewedFailure('malformed_json');
+        issues = Array.isArray(audit.issues) ? audit.issues : [];
+        instructions = Array.isArray(audit.instructions) ? audit.instructions.map(String) : [];
+        // Any recorded issue blocks storage; the audit contract reserves PASS for a clean candidate.
+        const bandMatches = band.band === slot.difficulty;
+        if (!bandMatches) {
+          instructions.push(
+            `Kesulitan hasil review ${band.total} (${band.band}); target ${slot.difficulty}. `
+            + 'Tulis ulang agar band hasil review sama dengan target, tanpa mengubah fakta soal.',
+          );
+        }
+        if (decision === 'REJECT' && instructions.length === 0) {
+          instructions.push('Perbaiki seluruh masalah yang tercatat pada review sebelumnya.');
+        }
       }
-      if (decision === 'REJECT' && instructions.length === 0) {
-        instructions.push('Perbaiki seluruh masalah yang tercatat pada review sebelumnya.');
-      }
-      const pass = decision === 'PASS' && issues.length === 0 && bandMatches;
+      const pass = decision === 'PASS' && issues.length === 0 && band.band === slot.difficulty
+        && (!specialist || Object.values(checks).every((value) => value !== 'fail'));
+      const reviewerPrompt = specialist ? CENTRAL_JUDGE_PROMPT : REVIEWER_PROMPT;
       await writeSlotEvent(job, slot, attemptNo, 'reviewed', {
         decision: pass ? 'pass' : 'reject',
         reviewJson: JSON.stringify({
@@ -533,11 +630,14 @@ export function createGenerationService({ prisma, seams, loadRouting, logger = c
           targetDifficulty: slot.difficulty,
           issues,
           instructions,
+          ...(checks === undefined ? {} : { checks }),
+          ...(solverUsage === null ? {} : { solverUsage }),
+          ...(judgeUsage === null ? {} : { judgeUsage }),
         }),
         solverRawRef: solverRaw,
         auditorRawRef: auditorRaw,
         reviewerRawRef: auditorRaw,
-        reviewerPromptVersion: `${REVIEWER_PROMPT.id}@${REVIEWER_PROMPT.version}`,
+        reviewerPromptVersion: `${reviewerPrompt.id}@${reviewerPrompt.version}`,
       });
     } catch (error) {
       await writeSlotEvent(job, slot, attemptNo, 'failed', {
@@ -568,7 +668,9 @@ export function createGenerationService({ prisma, seams, loadRouting, logger = c
       await writeSlotEvent(job, slot, attemptNo, 'failed', { failureCategory: 'malformed_json' });
       return;
     }
-    const prompt = reviewedPrompt(job);
+    const prompt = isSpecialistJob(job)
+      ? { prompt: SPECIALIST_PROMPT, version: SPECIALIST_PROMPT.version }
+      : reviewedPrompt(job);
     if (crossAgentDuplicate(events, slot, candidate)) {
       await writeSlotEvent(job, slot, attemptNo, 'duplicate', {
         failureCategory: 'duplicate',
@@ -611,11 +713,61 @@ export function createGenerationService({ prisma, seams, loadRouting, logger = c
   }
 
   /**
+   * `specialist_v1` review stage: deterministic validation first, then the blind
+   * solver and the one central judge. A deterministic refusal writes
+   * `technical_reject`/`duplicate` and spends no provider token on review; a
+   * generated candidate that passes goes to `reviewCandidate`, which runs the
+   * blind solve and the central judge for this workflow.
+   */
+  async function judgeCandidate({ job, slot, attemptNo, transport, competency }) {
+    const events = await loadAttempts(job.id);
+    const generated = events
+      .filter((event) => event.slotIndex === slot.slotIndex && event.attemptNo === attemptNo && event.kind === 'generated')
+      .at(-1);
+    let candidate;
+    try {
+      candidate = JSON.parse(generated?.candidateJson ?? 'null');
+    } catch {
+      candidate = null;
+    }
+    if (candidate === null || typeof candidate !== 'object' || Array.isArray(candidate)) {
+      await writeSlotEvent(job, slot, attemptNo, 'failed', { failureCategory: 'malformed_json' });
+      return;
+    }
+    if (crossAgentDuplicate(events, slot, candidate)) {
+      await writeSlotEvent(job, slot, attemptNo, 'duplicate', {
+        failureCategory: 'duplicate',
+        reviewJson: JSON.stringify({ duplicate: 'cross_agent', agent: slot.agent }),
+      });
+      return;
+    }
+    let prepared;
+    try {
+      prepared = await seams.prepareDraft(prisma, {
+        question: candidate,
+        competencyId: competency.competencyId,
+        difficulty: slot.difficulty,
+      });
+    } catch (error) {
+      await writeSlotEvent(job, slot, attemptNo, 'failed', { failureCategory: failureCategoryForError(error) });
+      return;
+    }
+    if (prepared.ok !== true) {
+      await writeSlotEvent(job, slot, attemptNo, prepared.duplicate ? 'duplicate' : 'technical_reject', {
+        failureCategory: prepared.duplicate ? 'duplicate' : 'technical',
+        reviewJson: JSON.stringify({ checks: prepared.checks }),
+      });
+      return;
+    }
+    await reviewCandidate({ job, slot, attemptNo, transport, competency });
+  }
+
+  /**
    * Drive one slot to `stored` or `exhausted`, resuming from its own events.
    * The next action is always `deriveSlot`'s: a generated candidate is reviewed,
    * an approved one finalized, a refused one regenerated (until `MAX_ATTEMPTS`).
    */
-  async function advanceSlot({ job, slot, transport, competencyFor }) {
+  async function advanceSlot({ job, slot, transport, competencyFor, review }) {
     for (let round = 0; round < MAX_ATTEMPTS * 4 + 4; round += 1) {
       const events = (await loadAttempts(job.id)).filter((event) => event.slotIndex === slot.slotIndex);
       const state = deriveSlot(events);
@@ -623,7 +775,7 @@ export function createGenerationService({ prisma, seams, loadRouting, logger = c
       if (state.status === 'exhausted') return 'exhausted';
       const competency = await competencyFor(slot.competencyId);
       if (state.needsReview) {
-        await reviewCandidate({ job, slot, attemptNo: state.attemptNo, transport, competency });
+        await review({ job, slot, attemptNo: state.attemptNo, transport, competency });
         continue;
       }
       if (state.needsFinalization) {
@@ -654,11 +806,13 @@ export function createGenerationService({ prisma, seams, loadRouting, logger = c
   }
 
   /**
-   * Run a `reviewed_v1` job: deterministic slot plan, sequential slots, events
-   * persisted as they happen, replacements after exhausted originals.
+   * Run an event-log job (`reviewed_v1` or the `specialist_v1` experiment):
+   * deterministic slot plan, bounded worker pool, events persisted as they
+   * happen, replacements after exhausted originals.
    * @param {object} job
+   * @param {{review: Function, concurrency: number}} options
    */
-  async function runReviewedJob(job) {
+  async function runEventLogJob(job, { review, concurrency }) {
     // Terminal jobs are never re-run; a retried or restarted job is `queued` or `running`.
     if (job.status === 'completed' || job.status === 'failed') return;
     const provider = await prisma.provider.findUnique({ where: { id: job.providerId } });
@@ -698,17 +852,27 @@ export function createGenerationService({ prisma, seams, loadRouting, logger = c
         const slot = queue[nextIndex];
         if (slot === undefined) return;
         nextIndex += 1;
-        const outcome = await advanceSlot({ job, slot, transport, competencyFor });
+        const outcome = await advanceSlot({ job, slot, transport, competencyFor, review });
         if (outcome === 'exhausted') onExhausted(slot);
       }
     };
     do {
       await Promise.all(Array.from(
-        { length: Math.min(SLOT_CONCURRENCY, queue.length - nextIndex) },
+        { length: Math.min(concurrency, queue.length - nextIndex) },
         worker,
       ));
     } while (nextIndex < queue.length);
     await closeReviewedJob(job.id);
+  }
+
+  /** The reviewed workflow's slot runner. */
+  function runReviewedJob(job) {
+    return runEventLogJob(job, { review: reviewCandidate, concurrency: SLOT_CONCURRENCY });
+  }
+
+  /** The specialist experiment's slot runner: deterministic gates, then the central judge. */
+  function runSpecialistJob(job) {
+    return runEventLogJob(job, { review: judgeCandidate, concurrency: SPECIALIST_CONCURRENCY });
   }
 
   /**
@@ -799,17 +963,16 @@ export function createGenerationService({ prisma, seams, loadRouting, logger = c
   /**
    * Create a job, then run it (API_ENDPOINTS §8, 202).
    *
-   * A request carrying a difficulty plan is a `reviewed_v1` job: its slots are
-   * fixed at creation (`difficultyPlanJson`), no batch rows exist, and the
-   * runner processes it with the two-generator/one-reviewer gate. A request
-   * without one keeps the legacy batch workflow, so an already-integrated caller
-   * and the jobs it creates are unchanged.
+   * A request carrying a difficulty plan is an event-log job: its slots are
+   * fixed at creation (`difficultyPlanJson`) and no batch rows exist. `workflow`
+   * selects `reviewed_v1` (default) or the `specialist_v1` experiment; a request
+   * without a difficulty plan keeps the legacy batch workflow.
    *
    * @param {{competencyIds: string[], count: number, difficulty?: string,
-   *   difficultyMix?: {easy: number, medium: number, hard: number}}} input
+   *   difficultyMix?: {easy: number, medium: number, hard: number}, workflow?: string}} input
    * @returns {Promise<{jobId: string}>}
    */
-  async function createJob({ competencyIds, count, difficulty, difficultyMix }) {
+  async function createJob({ competencyIds, count, difficulty, difficultyMix, workflow }) {
     const { provider, modelId } = await resolveGlobalModel();
     const jobId = newId();
 
@@ -832,7 +995,7 @@ export function createGenerationService({ prisma, seams, loadRouting, logger = c
           quarantinedCount: 0,
           partial: 0,
           difficultyPlanJson: JSON.stringify(plan),
-          workflowVersion: REVIEWED_WORKFLOW,
+          workflowVersion: workflow === SPECIALIST_WORKFLOW ? SPECIALIST_WORKFLOW : REVIEWED_WORKFLOW,
         },
       });
       schedule(jobId);
@@ -877,6 +1040,10 @@ export function createGenerationService({ prisma, seams, loadRouting, logger = c
     try {
       const job = await prisma.generationJob.findUnique({ where: { id: jobId } });
       if (job === null) return;
+      if (job.workflowVersion === SPECIALIST_WORKFLOW) {
+        await runSpecialistJob(job);
+        return;
+      }
       if (job.workflowVersion === REVIEWED_WORKFLOW) {
         await runReviewedJob(job);
         return;
@@ -885,7 +1052,7 @@ export function createGenerationService({ prisma, seams, loadRouting, logger = c
     } catch (error) {
       // A crash outside the per-slot handling must leave the job terminal and retryable, not `running` forever.
       const job = await prisma.generationJob.findUnique({ where: { id: jobId } });
-      if (job?.workflowVersion === REVIEWED_WORKFLOW) await markReviewedFailed(jobId);
+      if (isEventLogWorkflow(job?.workflowVersion)) await markReviewedFailed(jobId);
       else await markFailed(jobId, error);
       throw error;
     } finally {
@@ -1115,7 +1282,7 @@ export function createGenerationService({ prisma, seams, loadRouting, logger = c
     if (provider === null || !isPairTested(provider, job.taskModel)) {
       throw conflict('generation_job', 'provider_untested', 'Test this provider and model before retrying.');
     }
-    if (job.workflowVersion === REVIEWED_WORKFLOW) {
+    if (isEventLogWorkflow(job.workflowVersion)) {
       // A reviewed job's events are append-only, so a retry cannot delete failed attempts the way a
       // batch retry does. It only re-queues a non-terminal job that already wrote events (the run was
       // cut short); stored slots are skipped by the runner, and every event stays. A job whose slots
@@ -1157,7 +1324,7 @@ export function createGenerationService({ prisma, seams, loadRouting, logger = c
     /** @type {string[]} */
     const interrupted = [];
     for (const job of leftovers) {
-      if (job.workflowVersion === REVIEWED_WORKFLOW) {
+      if (isEventLogWorkflow(job.workflowVersion)) {
         // The event log is the restore point: a reviewed job re-derives its next action per slot, so
         // every leftover is resumed and no stored question can be re-generated.
         resumed.push(job.id);
@@ -1203,7 +1370,7 @@ export function createGenerationService({ prisma, seams, loadRouting, logger = c
   async function getReport(jobId) {
     const job = await prisma.generationJob.findUnique({ where: { id: jobId }, include: { batches: { orderBy: { id: 'asc' } } } });
     if (job === null) throw notFound('generation_job', jobId);
-    if (job.workflowVersion === REVIEWED_WORKFLOW) {
+    if (isEventLogWorkflow(job.workflowVersion)) {
       const events = await loadAttempts(jobId);
       let originals;
       try {

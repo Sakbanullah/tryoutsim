@@ -25,13 +25,21 @@ const DIFFICULTIES = ['easy', 'medium', 'hard'];
  * (counts per label, summing to `count`) is accepted. `reviewed_v1` plans its
  * slots from this field, so the plan is fixed at creation time.
  *
+ * `workflow` selects the experiment's `specialist_v1` runner; omitting it keeps
+ * the `reviewed_v1` contract unchanged for existing callers.
+ *
  * @param {Record<string, unknown>} body
  * @returns {{competencyIds: string[], count: number, difficulty?: string,
- *   difficultyMix?: {easy: number, medium: number, hard: number}}}
+ *   difficultyMix?: {easy: number, medium: number, hard: number}, workflow?: string}}
  */
 export function parseGenerationRequest(body) {
   const errors = new FieldErrors();
-  rejectUnknownFields(errors, body, ['competencyIds', 'count', 'difficulty', 'difficultyMix']);
+  rejectUnknownFields(errors, body, ['competencyIds', 'count', 'difficulty', 'difficultyMix', 'workflow']);
+
+  const workflow = body.workflow ?? 'reviewed_v1';
+  if (workflow !== 'reviewed_v1' && workflow !== 'specialist_v1') {
+    errors.add('workflow', 'workflow must be reviewed_v1 or specialist_v1.', 'enum');
+  }
 
   const competencyIds = uniqueStringArray(errors, body.competencyIds, 'competencyIds', MAX_COMPETENCY_IDS);
   if (Array.isArray(body.competencyIds) && body.competencyIds.length === 0) {
@@ -88,12 +96,19 @@ export function parseGenerationRequest(body) {
   }
 
   errors.throwIfAny();
+  const selected = body.workflow === undefined || body.workflow === null ? {} : { workflow };
   if (hasMix) {
-    return { competencyIds: /** @type {string[]} */ (competencyIds), count: /** @type {number} */ (count), difficultyMix };
+    return {
+      competencyIds: /** @type {string[]} */ (competencyIds),
+      count: /** @type {number} */ (count),
+      difficultyMix,
+      ...selected,
+    };
   }
   return {
     competencyIds: /** @type {string[]} */ (competencyIds),
     count: /** @type {number} */ (count),
     difficulty: /** @type {string} */ (body.difficulty),
+    ...selected,
   };
 }

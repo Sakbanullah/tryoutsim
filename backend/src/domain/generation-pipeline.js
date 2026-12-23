@@ -12,6 +12,12 @@
  */
 
 export const REVIEWED_WORKFLOW = 'reviewed_v1';
+/**
+ * Experiment workflow: three test-specialised generators and one central judge
+ * (`prompts/specialist.v1.js`, `prompts/central-judge.v1.js`). It shares this
+ * slot state machine, event log and deterministic gates with `reviewed_v1`.
+ */
+export const SPECIALIST_WORKFLOW = 'specialist_v1';
 export const MAX_ATTEMPTS = 4;
 export const MAX_REPLACEMENTS = 1;
 export const AGENTS = Object.freeze(['A', 'B']);
@@ -21,6 +27,11 @@ export const EVENT_KINDS = Object.freeze([
 export const DIFFICULTIES = Object.freeze(['easy', 'medium', 'hard']);
 
 const REVIEW_DECISIONS = Object.freeze(['pass', 'reject']);
+
+/** The workflows whose progress is derived from the append-only attempt log. */
+export function isEventLogWorkflow(workflowVersion) {
+  return workflowVersion === REVIEWED_WORKFLOW || workflowVersion === SPECIALIST_WORKFLOW;
+}
 
 /** Stage rank inside one attempt: the later stage describes the attempt's outcome. */
 const STAGE_RANK = Object.freeze({
@@ -43,6 +54,9 @@ function assertSlotIndex(value, name = 'slotIndex') {
 function assertDifficulty(value, name = 'difficulty') {
   if (!DIFFICULTIES.includes(value)) throw new Error(`${name} must be easy, medium or hard.`);
 }
+
+/** The dimensions the central judge must report, one verdict each. */
+const JUDGE_CHECKS = Object.freeze(['answer_key', 'explanation', 'options', 'competency', 'difficulty', 'language', 'visual']);
 
 function validateEvent(event) {
   if (event === null || typeof event !== 'object' || Array.isArray(event)) {
@@ -137,6 +151,77 @@ export function scoreDifficulty({ k1, k2, k3 } = {}) {
   const total = component(k1, 'k1') + component(k2, 'k2') + component(k3, 'k3');
   const band = total <= 2 ? 'easy' : total <= 4 ? 'medium' : 'hard';
   return { total, band };
+}
+
+/**
+ * Turn one central-judge verdict into the runner's decision.
+ *
+ * The judge only says PASS/REJECT, per-dimension checks, issues and repair
+ * instructions; it never supplies a replacement key, explanation or asset. The
+ * difficulty band is recomputed here from the blind solver's K1/K2/K3, so a
+ * judge cannot accept a band the item does not earn.
+ *
+ * Throws when the judge output is malformed (the attempt is `failed`, not a
+ * rejection with feedback).
+ *
+ * @param {{test: string, audit: object, solver: object, optionKeys: string[],
+ *   targetDifficulty: 'easy'|'medium'|'hard'}} input
+ * @returns {{decision: 'PASS'|'REJECT', pass: boolean, band: {total: number, band: string},
+ *   checks: Record<string, string>, issues: {category: string, detail: string}[],
+ *   instructions: string[]}}
+ */
+export function judgeVerdict({ test, audit, solver, optionKeys, targetDifficulty }) {
+  if (!['TWK', 'TIU', 'TKP'].includes(test)) throw new Error('test must be TWK, TIU or TKP.');
+  assertDifficulty(targetDifficulty, 'targetDifficulty');
+  if (!Array.isArray(optionKeys) || optionKeys.length === 0) throw new Error('optionKeys must be a non-empty array.');
+  if (audit === null || typeof audit !== 'object' || Array.isArray(audit)) throw new Error('Judge output must be an object.');
+
+  const decision = typeof audit.decision === 'string' ? audit.decision.toUpperCase() : null;
+  if (decision !== 'PASS' && decision !== 'REJECT') throw new Error('Judge decision must be PASS or REJECT.');
+
+  if (solver === null || typeof solver !== 'object' || Array.isArray(solver)) throw new Error('The blind solver result is required.');
+  const band = scoreDifficulty({ k1: solver.k1, k2: solver.k2, k3: solver.k3 });
+
+  const checks = audit.checks;
+  if (checks === null || typeof checks !== 'object' || Array.isArray(checks)) throw new Error('Judge checks must be an object.');
+  for (const name of JUDGE_CHECKS) {
+    const value = checks[name];
+    if (value !== 'pass' && value !== 'fail' && !(name === 'visual' && value === 'not_applicable')) {
+      throw new Error(`Judge check ${name} must be pass, fail or not_applicable.`);
+    }
+  }
+  const failedChecks = JUDGE_CHECKS.filter((name) => checks[name] === 'fail');
+
+  if (!Array.isArray(audit.issues)) throw new Error('Judge issues must be an array.');
+  const issues = audit.issues.map((issue) => {
+    if (issue === null || typeof issue !== 'object' || Array.isArray(issue)) throw new Error('Every judge issue must be an object.');
+    if (typeof issue.detail !== 'string' || issue.detail.trim() === '') throw new Error('Every judge issue needs a detail.');
+    return {
+      category: typeof issue.category === 'string' && issue.category.trim() !== '' ? issue.category.trim() : 'other',
+      detail: issue.detail.trim(),
+    };
+  });
+  if (!Array.isArray(audit.instructions)) throw new Error('Judge instructions must be an array.');
+  const instructions = audit.instructions.map((line, index) => {
+    if (typeof line !== 'string' || line.trim() === '') throw new Error(`instructions[${index}] must be a non-empty string.`);
+    return line.trim();
+  });
+
+  const bandMatches = band.band === targetDifficulty;
+  if (!bandMatches) {
+    instructions.push(
+      `Kesulitan hasil hitung ${band.total} (${band.band}); target ${targetDifficulty}. `
+      + 'Tulis ulang agar band hasil hitung sama dengan target, tanpa mengubah fakta soal.',
+    );
+  }
+  if (failedChecks.length > 0) {
+    instructions.push(`Perbaiki pemeriksaan yang gagal: ${failedChecks.join(', ')}.`);
+  }
+  const pass = decision === 'PASS' && issues.length === 0 && failedChecks.length === 0 && bandMatches;
+  if (!pass && instructions.length === 0) {
+    instructions.push('Perbaiki seluruh masalah yang tercatat pada review sebelumnya.');
+  }
+  return { decision, pass, band, checks, issues, instructions };
 }
 
 /**

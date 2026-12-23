@@ -211,6 +211,31 @@ export function createProviderClient({
     }
   }
 
+  /**
+   * One chat completion, normalized. `usage` is passed through untouched when
+   * the provider sends it; the caller decides what (if anything) to keep.
+   * @param {object} req
+   */
+  async function complete(req) {
+    const body = {
+      ...extraParams,
+      ...buildChatBody({ ...req, model: req.modelId, capabilities: capabilitiesFor(req.modelId) }),
+    };
+    const answer = await withRetry((key) => send('/chat/completions', { method: 'POST', body, key }));
+    const choice = /** @type {{choices?: {message?: {content?: unknown}, finish_reason?: string}[]}} */ (answer)?.choices?.[0];
+    if (typeof choice?.message?.content !== 'string') {
+      throw new ProviderFailure('provider_error', 'PROVIDER_UNAVAILABLE', 'The provider returned no message content.', {
+        reason: 'malformed_response',
+      });
+    }
+    const usage = /** @type {{usage?: unknown}} */ (answer)?.usage;
+    return {
+      content: choice.message.content,
+      finishReason: choice.finish_reason ?? 'stop',
+      usage: usage === null || typeof usage !== 'object' || Array.isArray(usage) ? null : usage,
+    };
+  }
+
   return {
     /** `GET /models` → ids. A convenience list, never an allow-list (§5). */
     async listModels() {
@@ -228,23 +253,25 @@ export function createProviderClient({
 
     /**
      * `POST /chat/completions`. Returns raw content; parsing and validation are
-     * the caller's job (§2). `usage` is read and discarded (§9).
+     * the caller's job (§2).
      * @param {{modelId: string, messages: {role: string, content: string}[], temperature?: number, maxTokens?: number}} req
      * @returns {Promise<{content: string, finishReason: string}>}
      */
     async chat(req) {
-      const body = {
-        ...extraParams,
-        ...buildChatBody({ ...req, model: req.modelId, capabilities: capabilitiesFor(req.modelId) }),
-      };
-      const answer = await withRetry((key) => send('/chat/completions', { method: 'POST', body, key }));
-      const choice = /** @type {{choices?: {message?: {content?: unknown}, finish_reason?: string}[]}} */ (answer)?.choices?.[0];
-      if (typeof choice?.message?.content !== 'string') {
-        throw new ProviderFailure('provider_error', 'PROVIDER_UNAVAILABLE', 'The provider returned no message content.', {
-          reason: 'malformed_response',
-        });
-      }
-      return { content: choice.message.content, finishReason: choice.finish_reason ?? 'stop' };
+      const answer = await complete(req);
+      return { content: answer.content, finishReason: answer.finishReason };
+    },
+
+    /**
+     * The same call plus the provider's token counts. Only the generation
+     * experiment reads them for its comparison metrics; the job report never
+     * carries usage, tokens or cost (§9).
+     * @param {{modelId: string, messages: {role: string, content: string}[], temperature?: number, maxTokens?: number}} req
+     * @returns {Promise<{content: string, finishReason: string,
+     *   usage: {promptTokens: unknown, completionTokens: unknown, totalTokens: unknown} | null}>}
+     */
+    async chatWithUsage(req) {
+      return complete(req);
     },
 
     /**
