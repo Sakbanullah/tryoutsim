@@ -13,6 +13,7 @@ import { nowIso } from '../db/ids.js';
 import { conflict, validationError } from '../errors.js';
 import { parseBody } from '../domain/validate.js';
 import { buildAnalyticsSnapshot, buildTrendSeries } from '../repositories/analytics.js';
+import { createAnalyticsCache } from '../repositories/analytics-cache.js';
 import { createSession } from '../repositories/session.js';
 import { isTaxonomyIdFormat, findNode } from '../repositories/competency.js';
 
@@ -97,10 +98,14 @@ const DRILL_ITEM_COUNT = 10;
  * @param {ReturnType<import('../http/router.js').createRouter>} router
  * @param {{prisma: any, pool: import('pg').Pool, nowIso: () => string}} deps
  */
-export function registerAnalyticsRoutes(router, { prisma, pool, nowIso: clock }) {
-  /** The whole-set snapshot (200; 200 with empty cells when nothing has been scored yet). */
+export function registerAnalyticsRoutes(router, { prisma, pool, nowIso: clock, analyticsCache = createAnalyticsCache() }) {
+  /** The identity an analytics entry belongs to; `owner` is the unscoped admin view. */
+  const who = (req) => /** @type {any} */ (req)?.participantId ?? 'owner';
+
+  /** The whole-set snapshot (200; 200 with empty cells when nothing has been scored yet), cached briefly. */
   router.add('GET', '/analytics', async ({ req }) => ({
-    data: await buildAnalyticsSnapshot(prisma, /** @type {any} */ (req)?.participantId ?? null),
+    data: await analyticsCache.get(`${who(req)}:analytics`, () =>
+      buildAnalyticsSnapshot(prisma, /** @type {any} */ (req)?.participantId ?? null)),
   }));
 
   /** One competency's trend series (200, 400). */
@@ -109,7 +114,10 @@ export function registerAnalyticsRoutes(router, { prisma, pool, nowIso: clock })
     if (competencyId === null || !isTaxonomyIdFormat(competencyId)) {
       throw validationError([{ path: 'competencyId', message: 'competencyId is required.', rule: 'format' }]);
     }
-    return { data: await buildTrendSeries(prisma, competencyId, /** @type {any} */ (req)?.participantId ?? null) };
+    return {
+      data: await analyticsCache.get(`${who(req)}:trend:${competencyId}`, () =>
+        buildTrendSeries(prisma, competencyId, /** @type {any} */ (req)?.participantId ?? null)),
+    };
   });
 
   /** The material offer for one competency (200, 400). */

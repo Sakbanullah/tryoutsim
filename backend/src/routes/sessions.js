@@ -90,9 +90,16 @@ export function decodeAnswerBody(body, { allowElapsed }) {
  * @param {ReturnType<import('../http/router.js').createRouter>} router
  * @param {{prisma: object, now: () => number, nowIso: () => string}} deps
  */
-export function registerSessionRoutes(router, { prisma, now, nowIso }) {
+export function registerSessionRoutes(router, { prisma, now, nowIso, analyticsCache }) {
   /** The participant behind this request; `null` only on the owner surface, which sees every session. */
   const participantOf = (req) => /** @type {any} */ (req)?.participantId ?? null;
+
+  /** A stored result changed: drop this learner's cached analytics, and the unscoped admin view (AUD-138). */
+  const forgetAnalytics = (req) => {
+    if (analyticsCache === undefined) return;
+    analyticsCache.invalidatePrefix(`${participantOf(req) ?? 'owner'}:`);
+    analyticsCache.invalidatePrefix('owner:');
+  };
 
   /** History, newest first; filters `mode`, `status`, `from`, `to` (200, 400). One learner's entries only. */
   router.add('GET', '/sessions', async ({ query, req }) => {
@@ -175,13 +182,17 @@ export function registerSessionRoutes(router, { prisma, now, nowIso }) {
     await requireSession(prisma, params.id, participantOf(req));
     const hasBody = body !== null && body !== undefined && Object.keys(/** @type {object} */ (body)).length > 0;
     const sheets = hasBody ? decodeAnswerBody(body, { allowElapsed: false }).answers : null;
-    return { data: await submitSession(prisma, params.id, sheets, now(), nowIso()) };
+    const data = await submitSession(prisma, params.id, sheets, now(), nowIso());
+    forgetAnalytics(req);
+    return { data };
   });
 
   /** Re-score on the same snapshot, or add a withheld verdict (200, 404, 409, 422). */
   router.add('POST', '/sessions/:id/score', async ({ params, req }) => {
     await requireSession(prisma, params.id, participantOf(req));
-    return { data: await rescoreSession(prisma, params.id, now(), nowIso()) };
+    const data = await rescoreSession(prisma, params.id, now(), nowIso());
+    forgetAnalytics(req);
+    return { data };
   });
 
   /** Stored result, never recomputed (200, 404). */

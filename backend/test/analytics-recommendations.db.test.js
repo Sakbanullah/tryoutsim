@@ -316,7 +316,14 @@ test('recommendations: drill creates a startable latihan submateri package + ses
   const { registerAnalyticsRoutes } = await import('../src/routes/analytics.js');
   const { createRouter } = await import('../src/http/router.js');
   const router = createRouter();
-  registerAnalyticsRoutes(router, { prisma, pool: db.pool, nowIso: () => new Date().toISOString() });
+  // TTL 0: this test inserts rows directly, so nothing would invalidate a warm entry (AUD-138).
+  const { createAnalyticsCache } = await import('../src/repositories/analytics-cache.js');
+  registerAnalyticsRoutes(router, {
+    prisma,
+    pool: db.pool,
+    nowIso: () => new Date().toISOString(),
+    analyticsCache: createAnalyticsCache({ ttlMs: 0 }),
+  });
   const call = async (method, path, body) => {
     const match = router.match(method, path);
     assert.ok(match && 'handler' in match, `no route for ${method} ${path}`);

@@ -34,6 +34,7 @@ import { registerAnalyticsRoutes } from './analytics.js';
 import { registerBootstrapRoutes } from './bootstrap.js';
 import { registerPurgeRoutes } from './purge.js';
 import { registerAuthRoutes } from './auth.js';
+import { createAnalyticsCache } from '../repositories/analytics-cache.js';
 
 /**
  * Build the router with every domain mounted.
@@ -49,6 +50,8 @@ export function buildRouter(deps) {
   const prisma = deps.prisma ?? lazyPrisma();
   const now = deps.now ?? Date.now;
   const clock = deps.nowIso ?? (() => new Date().toISOString());
+  // One cache per process, shared by the reads that fill it and the writes that invalidate it (AUD-138).
+  const analyticsCache = deps.analyticsCache ?? createAnalyticsCache();
 
   registerHealthRoutes(router, pool);
   if (deps.ownerAuth !== undefined) registerAuthRoutes(router, { auth: deps.ownerAuth, secureCookie: deps.cookieSecure === true });
@@ -56,10 +59,10 @@ export function buildRouter(deps) {
   registerTaxonomyRoutes(router, { pool });
   registerExamConfigRoutes(router, { prisma, nowIso: clock });
   registerPackageRoutes(router, { prisma, pool, now, nowIso: clock, isJobRunning: deps.isJobRunning });
-  registerSessionRoutes(router, { prisma, now, nowIso: clock });
+  registerSessionRoutes(router, { prisma, now, nowIso: clock, analyticsCache });
   registerQuestionRoutes(router, { pool, isJobRunning: deps.isJobRunning });
   registerMaterialRoutes(router, { pool });
-  registerAnalyticsRoutes(router, { prisma, pool, nowIso: clock });
+  registerAnalyticsRoutes(router, { prisma, pool, nowIso: clock, analyticsCache });
   registerNotificationRoutes(router, { prisma });
 
   // Optional seams: a module is wired only when its collaborator exists, so a missing provider
