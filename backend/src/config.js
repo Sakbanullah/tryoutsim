@@ -19,6 +19,25 @@ function required(name) {
   return value;
 }
 
+/** The only bind addresses the product supports: loopback, no remote access (AUTHENTICATION.md §3, SECURITY §2). */
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost']);
+
+/**
+ * Read `HOST`, refusing anything but loopback. Remote access requires an access token and a host allowlist first
+ * (AUTHENTICATION.md §3); until those exist, binding to `0.0.0.0` would publish the unauthenticated API to the LAN.
+ * @returns {string}
+ */
+function loopbackHost() {
+  const value = process.env.HOST ?? '127.0.0.1';
+  if (!LOOPBACK_HOSTS.has(value)) {
+    throw new Error(
+      `HOST must be 127.0.0.1 or localhost until remote access is controlled by a token and host allowlist ` +
+        `(docs/backend/AUTHENTICATION.md §3); got ${JSON.stringify(value)}.`,
+    );
+  }
+  return value;
+}
+
 /** Read an optional integer environment variable with a documented default. */
 function integer(name, fallback) {
   const raw = process.env[name];
@@ -44,7 +63,7 @@ function integer(name, fallback) {
  */
 export function loadConfig() {
   return {
-    host: process.env.HOST ?? '127.0.0.1',
+    host: loopbackHost(),
     port: integer('PORT', 4317),
     // The role is the operator's choice (SECRETS.md §2): `tryoutsim_app` for the normal least-privilege run; the
     // table owner is needed only for the one operation that must suspend an append-only guard, the bulk purge.
