@@ -55,11 +55,11 @@ export function entryName(installId, providerId) {
  * from the key itself, so `hasKey` — never this value — decides whether a key exists.
  *
  * @param {string} key
- * @returns {string} the last 4 characters, or the whole key when shorter
+ * @returns {string} the last 4 characters, or a full mask when the key is short enough to be exposed whole
  */
 export function keyLast4(key) {
   if (typeof key !== 'string' || key.length === 0) throw new Error('A non-empty key is required.');
-  return key.slice(-4);
+  return key.length <= 4 ? '••••' : key.slice(-4);
 }
 
 /**

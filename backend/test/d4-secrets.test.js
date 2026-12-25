@@ -15,10 +15,11 @@ import { entryName, keyLast4, createMemorySecretStore, createWindowsCredentialSt
 
 const KEY = 'sk-live-abcdefghijklmnopQRST';
 
-test('keyLast4 is the last four characters and nothing more', () => {
+test('keyLast4 is the last four characters, masked when the key is short', () => {
   assert.equal(keyLast4(KEY), 'QRST');
   assert.equal(keyLast4(KEY).length, 4);
-  assert.equal(keyLast4('abc'), 'abc');
+  assert.equal(keyLast4('abc'), '••••');
+  assert.equal(keyLast4('abcd'), '••••', 'a four-character key must not be shown whole');
   assert.throws(() => keyLast4(''));
 });
 
