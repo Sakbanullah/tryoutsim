@@ -19,6 +19,8 @@ import { createShutdown } from './shutdown.js';
 import { createOwnerAuth, OWNER_COOKIE, parseCookies } from './auth/owner.js';
 import { createParticipantStore } from './auth/participant.js';
 import { isAdminPath } from './auth/access.js';
+import { AppError } from './errors.js';
+import { createWriteThrottle } from './http/rate-limit.js';
 import { buildRouter, createAiServices } from './routes/index.js';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from './generated/prisma/client.ts';
@@ -135,6 +137,7 @@ async function main() {
 
   const ownerAuth = createOwnerAuth({ prisma });
   const participants = createParticipantStore({ prisma, secure: config.cookieSecure });
+  const writes = createWriteThrottle();
   const router = buildRouter({
     pool,
     prisma,
@@ -156,6 +159,10 @@ async function main() {
         const { participantId, setCookie } = await participants.resolve(req.headers.cookie);
         if (setCookie !== null) res.setHeader('set-cookie', setCookie);
         /** @type {any} */ (req).participantId = participantId;
+        // Reads stay free; a write from one learner is capped so a retry loop cannot starve the pool (AUD-139).
+        if (method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS' && !writes.take(participantId)) {
+          throw new AppError('RATE_LIMITED', 'Too many writes from this learner. Retry shortly.', { retryAfterMs: 1_000 });
+        }
       }
       return true;
     },

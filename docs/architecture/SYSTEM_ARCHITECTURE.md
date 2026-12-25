@@ -97,3 +97,21 @@ backend data access is decided: **Prisma ORM** ([ADR-011](../decisions/ADR-011-o
 - This file names components and their seams; it does not restate scoring rules, API paths, or schema.
 - Frontend-internal architecture is [FRONTEND_COMPONENT_ARCHITECTURE.md](../frontend/FRONTEND_COMPONENT_ARCHITECTURE.md).
 - Backend-internal execution is the `docs/backend/*` set.
+## 7. Capacity target
+
+The Product Owner target (2026-12-26) is **500 concurrent learners on one deployment**: one serving process, one
+PostgreSQL 18, loopback-to-reverse-proxy. The controls that make that target a design bound:
+
+| Control | Value | Where |
+|---|---|---|
+| Connection pool | 20 connections (operator can raise `PGPOOL_MAX`) | `backend/src/config.js` |
+| History read | one bounded page: `limit` 1–200 (default 100), `offset` | `backend/src/routes/sessions.js` |
+| Analytics read | 15-second per-identity cache, single-flight, invalidated on submit/re-score | `backend/src/repositories/analytics-cache.js` |
+| Learner writes | token bucket: 10 writes/s sustained, burst 30, per participant | `backend/src/http/rate-limit.js` |
+| Learner identity | one opaque cookie; every session/analytics read is scoped to it | [AUTHENTICATION.md](../backend/AUTHENTICATION.md) §3 |
+
+**Not measured**: no load test has been run against this bound, so these are design limits, not demonstrated capacity.
+**Not supported at this target**: more than one serving process. The single-instance lock, the in-process generation
+jobs, and the per-process cache and throttle all assume one process; running two would double-serve jobs and split the
+cache. Going beyond 500 learners or adding a second instance requires the outbox/queue, a shared cache, and a shared
+rate-limit store — none of which exist yet.

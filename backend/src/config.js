@@ -71,7 +71,8 @@ export function loadConfig() {
     // table owner is needed only for the one operation that must suspend an append-only guard, the bulk purge.
     databaseUrl: process.env.DATABASE_URL_SERVE ?? required('DATABASE_URL_APP'),
     pool: {
-      max: integer('PGPOOL_MAX', 5),
+      // 20 connections serves the 500-learner target with short transactions; the operator can raise it (PGPOOL_MAX).
+      max: integer('PGPOOL_MAX', 20),
       connectionTimeoutMillis: integer('PGPOOL_CONNECT_TIMEOUT_MS', 5000),
       statementTimeoutMs: integer('PG_STATEMENT_TIMEOUT_MS', 30000),
       idleInTransactionTimeoutMs: integer('PG_IDLE_IN_TX_TIMEOUT_MS', 15000),
