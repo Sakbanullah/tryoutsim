@@ -69,6 +69,9 @@ test('server writes the envelope and a 500 for an unhandled throw', async () => 
   try {
     const ok = await fetch(`${base}/ok`);
     assert.equal(ok.status, 200);
+    assert.equal(ok.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(ok.headers.get('x-frame-options'), 'DENY');
+    assert.equal(ok.headers.get('content-security-policy'), "default-src 'none'; frame-ancestors 'none'");
     assert.deepEqual(await ok.json(), { data: { fine: true }, meta: { version: CONTRACT_VERSION } });
 
     const boom = await fetch(`${base}/boom`);

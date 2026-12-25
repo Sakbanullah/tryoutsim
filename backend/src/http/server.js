@@ -29,6 +29,14 @@ const LOOPBACK_HOSTNAMES = new Set(['127.0.0.1', 'localhost']);
 /** Methods that cannot change state, so the client header is not required for them. */
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
+/** Response headers on every API answer: no sniffing, no framing, no subresources (AUD-127). */
+const SECURITY_HEADERS = Object.freeze({
+  'x-content-type-options': 'nosniff',
+  'x-frame-options': 'DENY',
+  'referrer-policy': 'no-referrer',
+  'content-security-policy': "default-src 'none'; frame-ancestors 'none'",
+});
+
 /**
  * Refuse a request whose `Host` is not the loopback origin. A hostile page can make its own
  * domain resolve to `127.0.0.1:4317`; the browser then sends that domain as `Host`, which this
@@ -141,7 +149,8 @@ function send(res, status, body) {
     'content-type': 'application/json; charset=utf-8',
     'content-length': Buffer.byteLength(text),
     'cache-control': 'no-store',
-        });
+    ...SECURITY_HEADERS,
+  });
   res.end(text);
 }
 
@@ -181,7 +190,7 @@ export function createHttpServer({ router, logger = console }) {
       const body = method === 'GET' || method === 'HEAD' ? undefined : await readJson(req);
       const { status = 200, data } = await match.handler({ params: match.params, body, query: url.searchParams });
       if (status === 204) {
-        res.writeHead(204, { 'cache-control': 'no-store' });
+        res.writeHead(204, { 'cache-control': 'no-store', ...SECURITY_HEADERS });
         res.end();
       } else {
         send(res, status, success(data));

@@ -9,8 +9,21 @@ const proxy = {
   '/api/v1': { target: 'http://127.0.0.1:4317', changeOrigin: true },
 }
 
+// The production shell gets a CSP; the dev server is excluded because Vite's HMR preamble is inline.
+const productionCsp = {
+  name: 'tryoutsim-production-csp',
+  apply: 'build' as const,
+  transformIndexHtml(html: string) {
+    const meta =
+      '<meta http-equiv="Content-Security-Policy" content="default-src \'self\'; ' +
+      "script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; " +
+      "font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'\">"
+    return html.replace('</head>', `    ${meta}\n  </head>`)
+  },
+}
+
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), productionCsp],
   server: { host: '127.0.0.1', port: 5173, strictPort: true, proxy },
   preview: { host: '127.0.0.1', port: 4173, strictPort: true, proxy },
 })
