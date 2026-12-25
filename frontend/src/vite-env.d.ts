@@ -1,6 +1,6 @@
 /// <reference types="vite/client" />
 
-/** `VITE_API_MODE=http` selects the HTTP client (`src/data/httpClient.ts`); anything else keeps the mock. */
+/** `VITE_API_MODE=mock` selects the fixture client; unset (the default) talks to the backend over `/api/v1`. */
 interface ImportMetaEnv {
   readonly VITE_API_MODE?: string
 }

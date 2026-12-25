@@ -121,11 +121,11 @@ follows the code in the repository.
 - **Frontend application** — React SPA with the learner screens and the management screens:
   Beranda, Tryout, Latihan, Progres, and Kelola (questions, generation, AI settings, exam configs,
   review, materials, packages, settings, notifications).
-- **Mock data mode** — the frontend runs without a backend by default. This is the Gate 2 mock data
-  set, including fixtures and runnable self-checks.
-- **HTTP mode** — set `VITE_API_MODE=http` to send requests through the Vite proxy to the backend.
+- **HTTP mode (default)** — the frontend sends requests through the Vite proxy to the backend.
   Screens whose backend route does not exist yet show an explicit "not available" outcome rather
   than fabricated data.
+- **Mock data mode (opt-in)** — set `VITE_API_MODE=mock` to run without a backend. This is the
+  Gate 2 mock data set, including fixtures and runnable self-checks.
 - **Backend API** on `127.0.0.1:4317`, under `/api/v1`:
   - health and bootstrap,
   - taxonomy and Latihan sub-material listing,
@@ -407,11 +407,11 @@ npm run dev
 
 Open **http://127.0.0.1:5173**.
 
-By default the frontend uses the mock data client. To use the backend through the Vite proxy,
-create `frontend/.env.local` (git-ignored) with:
+By default the frontend uses the backend through the Vite proxy, so start the backend first. To run
+without a backend, create `frontend/.env.local` (git-ignored) with:
 
 ```ini
-VITE_API_MODE=http
+VITE_API_MODE=mock
 ```
 
 Then restart `npm run dev`. The proxy sends `/api/v1` to `http://127.0.0.1:4317`, so the backend must
