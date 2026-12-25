@@ -208,12 +208,47 @@ Recommendation: keep `reviewed_v1` as the production path, and port only the che
 experiment into it (the judge's language/stem rule and the swappable-TKP-weights rule). Merging
 `specialist_v1` as a second runner is not justified by these numbers.
 
+## Run 4: reviewer v2 validation (2026-12-25)
+
+The port was executed: `question_review@2` adds the language rule (full-sentence stem with an
+explicit question, no telegram style, standard spelling in stem/options/explanation/justifications)
+and the TKP adjacent-weight differentiator rule (swappable weights are `answer_key` + `option`
+failures). Job `030d36f2…`, same corpus and concurrency, produced 30/30 and its questions were
+deleted after measurement.
+
+| Measure | `question_review@1` (run 3) | `question_review@2` (run 4) |
+|---|---|---|
+| Wall-clock | 659.5 s (11.0 min) | 1 097.2 s (18.3 min) |
+| Generator calls | 41 (1.37/soal) | 54 (1.80/soal) |
+| First-attempt PASS | 20/30 | 11/30 |
+| Reviewer rejects | 11 | 22 |
+| Rejects citing language | 0 (no such category) | 12 |
+| Rejects citing answer_key / difficulty / option | 3 / 8 / 5 | 11 / 10 / 7 |
+| Deterministic refusals | 0 | 1 (`schema_violation`) |
+| Provider failures | 0 | 1 |
+| Generator tokens | ≥282 914 | 383 527 (12 784/soal) |
+| Stems under 60 chars | 1 | 0 |
+| Stems ending in `?` | 14 | 20 |
+
+The language defect is closed: no stored stem is a telegram fragment, and 12 candidates were
+rejected purely for language before storage. The price is visible: rejects doubled, generator
+calls rose 32%, wall-clock rose 66% because regeneration now happens for a quality reason the old
+reviewer ignored.
+
+Even so, the ported reviewer stays cheaper than the specialist pipeline per candidate: one
+reviewer call per attempt instead of a blind solver plus a judge, and 12.8k generator tokens per
+stored item against 39.9k. The conclusion stands — keep `reviewed_v1` as the production path with
+`question_review@2`, and keep `specialist_v1` as an experiment branch.
+
 ## Verification
 
 `node --test test/specialist-generation.test.js` (7 tests): judge verdict rules,
 both prompt sets, deterministic gate before judge, regeneration feedback,
 no re-run of a stored PASS. Related suites: `generation-pipeline.test.js`,
-`generation-reviewed.test.js` (57 pass), `generation-recovery.test.js`,
-`generation-reviewed-db.test.js` (9 pass), `d4-generation.test.js`,
+`generation-reviewed.test.js`, `generation-recovery.test.js`,
+`generation-reviewed-db.test.js`, `d4-generation.test.js`,
 `d4-provider-client.test.js`, `question-candidate.test.js`,
-`review-prompts.test.js` (18 pass).
+`review-prompts.test.js`. The reviewer-v2 change ran 69 tests across
+`review-prompts`, `generation-reviewed`, `generation-reviewed-db`,
+`generation-pipeline`, `generation-recovery`, `specialist-generation` and
+`d4-generation`; all pass.
