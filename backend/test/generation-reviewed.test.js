@@ -38,6 +38,15 @@ function fakePrisma() {
       },
       findUnique: async ({ where }) => (jobs.has(where.id) ? { ...jobs.get(where.id), batches: [] } : null),
       findMany: async () => [...jobs.values()].map((job) => ({ ...job })),
+      // The quota reads (AUD-14): status membership and a `createdAt` lower bound, which is all `assertJobQuota` asks.
+      count: async ({ where = {} } = {}) => [...jobs.values()].filter((job) => {
+        if (where.status?.in !== undefined && !where.status.in.includes(job.status)) return false;
+        if (where.createdAt?.gte !== undefined && !(job.createdAt >= where.createdAt.gte)) return false;
+        return true;
+      }).length,
+      findFirst: async ({ where = {} } = {}) => [...jobs.values()]
+        .filter((job) => where.createdAt?.gte === undefined || job.createdAt >= where.createdAt.gte)
+        .sort((left, right) => left.createdAt.localeCompare(right.createdAt))[0] ?? null,
       update: async ({ where, data }) => {
         const row = { ...jobs.get(where.id), ...data };
         jobs.set(where.id, row);
@@ -221,6 +230,31 @@ test('pure report: counts come from the event log, one slot view per planned slo
   assert.equal(report.slots[0].lastDecision, 'pass');
   assert.equal(report.slots[1].lastDecision, null);
   assert.equal(JSON.stringify(report).toLowerCase().includes('candidatejson'), false, 'the report never returns the candidate');
+});
+
+test('quota: five jobs in flight refuse a sixth, and a full day refuses another start', async () => {
+  const fake = fakePrisma();
+  const { generation } = service(fake, { candidates: [], audits: [] });
+  const now = new Date().toISOString();
+  for (let i = 0; i < 5; i += 1) fake.jobs.set(`busy-${i}`, { id: `busy-${i}`, status: 'queued', createdAt: now });
+
+  await assert.rejects(generation.createJob({ competencyIds: ['c1'], count: 1, difficulty: 'easy' }), (error) => {
+    assert.equal(error.code, 'RATE_LIMITED');
+    assert.equal(error.status, 429);
+    assert.equal(error.details.reason, 'active_job_limit');
+    return true;
+  });
+
+  // Terminal jobs free the in-flight slots but still count against the rolling day.
+  const dailyFake = fakePrisma();
+  for (let i = 0; i < 40; i += 1) dailyFake.jobs.set(`done-${i}`, { id: `done-${i}`, status: 'completed', createdAt: now });
+  const { generation: daily } = service(dailyFake, { candidates: [], audits: [] });
+  await assert.rejects(daily.createJob({ competencyIds: ['c1'], count: 1, difficulty: 'easy' }), (error) => {
+    assert.equal(error.code, 'RATE_LIMITED');
+    assert.equal(error.details.reason, 'daily_job_limit');
+    assert.ok(error.details.retryAfterMs > 0);
+    return true;
+  });
 });
 
 test('PASS: generate, review, technical check, store — in that order', async () => {

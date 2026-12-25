@@ -43,6 +43,7 @@ async function providerWithJob(prisma, store, tag, status) {
     data: {
       id: jobId, competencyIdsJson: '[]', count: 1, status, providerId: provider.id,
       taskModel: 'm', promptVersion: 'test', producedCount: 0, quarantinedCount: 0, partial: 0,
+      createdAt: new Date().toISOString(),
     },
   });
   await prisma.generationBatch.create({

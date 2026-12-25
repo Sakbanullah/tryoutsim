@@ -14,7 +14,7 @@
  * The provider response is stored only through the SEC-2 scrubber.
  */
 
-import { conflict, notFound } from '../errors.js';
+import { AppError, conflict, notFound } from '../errors.js';
 import { newId, nowIso } from '../db/ids.js';
 import {
   aggregateJob,
@@ -45,6 +45,13 @@ import { QUESTION_PROMPT as QUESTION_PROMPT_V3, buildQuestionMessages as buildV3
 import { QUESTION_PROMPT as QUESTION_PROMPT_V4, buildQuestionMessages as buildV4QuestionMessages } from '../prompts/question.v4.js';
 import { REVIEWER_PROMPT, buildAuditMessages, buildSolverMessages } from '../prompts/reviewer.v1.js';
 import { raise } from './notification.js';
+
+/**
+ * The generation allowance a single deployment accepts (AUD-14). Chosen for one owner on one machine: five jobs in
+ * flight keeps the provider and the pool busy without a queue of unbounded spend, and forty starts a day is well above
+ * normal authoring while still capping a runaway loop.
+ */
+export const JOB_QUOTA = Object.freeze({ MAX_ACTIVE: 5, MAX_PER_DAY: 40 });
 
 /** How much of a provider body is kept (scrubbed) for inspection. */
 const RAW_RESPONSE_LIMIT = 20000;
@@ -168,6 +175,8 @@ function compactRaw(raw, rejected, unparsed = 0, outcome = null) {
 export function createGenerationService({ prisma, seams, loadRouting, logger = console }) {
   /** Jobs this process runs now, so a retry or a second start cannot double-run one. */
   const active = new Set();
+  /** Creation is serialized so the quota read and the insert cannot interleave (AUD-14, single-process target). */
+  let createChain = Promise.resolve();
   /** Set by `stopScheduling` on shutdown: a queued callback must not start a job the pool is about to close. */
   let stopping = false;
 
@@ -802,19 +811,58 @@ export function createGenerationService({ prisma, seams, loadRouting, logger = c
   }
 
   /**
+   * The stated generation allowance (AUD-14): at most five jobs in flight and forty starts per rolling day. Both are
+   * counted from rows, so a restart does not reset them, and both answer `429 RATE_LIMITED`.
+   * @param {any} tx
+   * @param {number} nowMs
+   * @returns {Promise<void>}
+   */
+  async function assertJobQuota(tx, nowMs) {
+    const dayAgo = new Date(nowMs - 24 * 60 * 60 * 1000).toISOString();
+    const [inFlight, today, oldest] = await Promise.all([
+      tx.generationJob.count({ where: { status: { in: ['queued', 'running'] } } }),
+      tx.generationJob.count({ where: { createdAt: { gte: dayAgo } } }),
+      tx.generationJob.findFirst({ where: { createdAt: { gte: dayAgo } }, orderBy: { createdAt: 'asc' }, select: { createdAt: true } }),
+    ]);
+    if (inFlight >= JOB_QUOTA.MAX_ACTIVE) {
+      throw new AppError('RATE_LIMITED', `${JOB_QUOTA.MAX_ACTIVE} generation jobs are already queued or running.`, {
+        reason: 'active_job_limit',
+        retryAfterMs: 5_000,
+      });
+    }
+    if (today >= JOB_QUOTA.MAX_PER_DAY) {
+      const oldestStart = oldest === null ? nowMs : Date.parse(oldest.createdAt);
+      throw new AppError('RATE_LIMITED', `The daily generation allowance of ${JOB_QUOTA.MAX_PER_DAY} jobs is spent.`, {
+        reason: 'daily_job_limit',
+        retryAfterMs: Math.max(1_000, oldestStart + 24 * 60 * 60 * 1000 - nowMs),
+      });
+    }
+  }
+
+  /**
+   * Create a job behind the allowance check, one creation at a time in this process.
+   * @param {object} input
+   * @returns {Promise<{jobId: string}>}
+   */
+  async function createJob(input) {
+    const run = createChain.then(() => createJobNow(input), () => createJobNow(input));
+    createChain = run.then(() => undefined, () => undefined);
+    return run;
+  }
+
+  /**
    * Create a job, then run it (API_ENDPOINTS §8, 202).
    *
-   * A request carrying a difficulty plan is a `reviewed_v1` job: its slots are
-   * fixed at creation (`difficultyPlanJson`), no batch rows exist, and the
-   * runner processes it with the two-generator/one-reviewer gate. A request
-   * without one keeps the legacy batch workflow, so an already-integrated caller
-   * and the jobs it creates are unchanged.
+   * A request carrying a difficulty plan is a `reviewed_v1` job: its slots are fixed at creation (`difficultyPlanJson`),
+   * no batch rows exist, and the runner processes it with the two-generator/one-reviewer gate. A request without one
+   * keeps the legacy batch workflow, so an already-integrated caller and the jobs it creates are unchanged.
+   * `createJob` serializes callers around this path so the quota check and the insert cannot race.
    *
    * @param {{competencyIds: string[], count: number, difficulty?: string,
    *   difficultyMix?: {easy: number, medium: number, hard: number}}} input
    * @returns {Promise<{jobId: string}>}
    */
-  async function createJob({ competencyIds, count, difficulty, difficultyMix }) {
+  async function createJobNow({ competencyIds, count, difficulty, difficultyMix }) {
     const { provider, modelId } = await resolveGlobalModel();
     const jobId = newId();
 
@@ -824,21 +872,25 @@ export function createGenerationService({ prisma, seams, loadRouting, logger = c
         : { difficulty };
       // The plan is validated here so an incoherent mix never reaches the runner.
       planSlots({ competencyIds, count, ...plan });
-      await prisma.generationJob.create({
-        data: {
-          id: jobId,
-          competencyIdsJson: JSON.stringify(competencyIds),
-          count,
-          status: 'queued',
-          providerId: provider.id,
-          taskModel: modelId,
-          promptVersion: `${QUESTION_PROMPT_V4.id}@${QUESTION_PROMPT_V4.version}`,
-          producedCount: 0,
-          quarantinedCount: 0,
-          partial: 0,
-          difficultyPlanJson: JSON.stringify(plan),
-          workflowVersion: REVIEWED_WORKFLOW,
-        },
+      await prisma.$transaction(async (tx) => {
+        await assertJobQuota(tx, Date.now());
+        await tx.generationJob.create({
+          data: {
+            id: jobId,
+            competencyIdsJson: JSON.stringify(competencyIds),
+            count,
+            status: 'queued',
+            providerId: provider.id,
+            taskModel: modelId,
+            promptVersion: `${QUESTION_PROMPT_V4.id}@${QUESTION_PROMPT_V4.version}`,
+            producedCount: 0,
+            quarantinedCount: 0,
+            partial: 0,
+            difficultyPlanJson: JSON.stringify(plan),
+            workflowVersion: REVIEWED_WORKFLOW,
+            createdAt: new Date().toISOString(),
+          },
+        });
       });
       schedule(jobId);
       return { jobId };
@@ -848,6 +900,7 @@ export function createGenerationService({ prisma, seams, loadRouting, logger = c
     const sizes = planBatches({ count, maxContext: typeof maxContext === 'number' ? maxContext : null });
 
     await prisma.$transaction(async (tx) => {
+      await assertJobQuota(tx, Date.now());
       await tx.generationJob.create({
         data: {
           id: jobId,
@@ -860,6 +913,7 @@ export function createGenerationService({ prisma, seams, loadRouting, logger = c
           producedCount: 0,
           quarantinedCount: 0,
           partial: 0,
+          createdAt: new Date().toISOString(),
         },
       });
       // A batch row exists only once it has an outcome (GENERATION_JOBS §3, DATABASE_SCHEMA: `completed` | `failed` |

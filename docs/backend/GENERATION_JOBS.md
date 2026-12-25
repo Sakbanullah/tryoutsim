@@ -182,12 +182,18 @@ Rules:
 
 ## 6. Persistence shape
 
-`generation_job` (job row, status, counters, `workflowVersion`, `difficultyPlanJson`) and
+`generation_job` (job row, status, counters, `workflowVersion`, `difficultyPlanJson`, `createdAt`) and
 `generation_attempt` (the event log above). The legacy tables `generation_batch` remain for legacy jobs
 (§7). The shape is owned by [DATABASE_SCHEMA.md](./DATABASE_SCHEMA.md); the logical requirement here is
 that **each slot is its own unit** — a question's row, its first version, its validation record and its
 `stored` event commit together, and a refused attempt leaves no question row behind. One slot's failure
 never rolls back another's.
+
+Creation is capped (AUD-14): at most **five** jobs may be `queued` or `running` at once, and at most **forty**
+starts are accepted in a rolling 24 hours counted from `createdAt`. Both refusals are `429 RATE_LIMITED` with
+`reason: "active_job_limit" | "daily_job_limit"` and a `retryAfterMs`; they are counted from rows, so a restart
+does not reset the allowance, and creation is serialized in the serving process so a double submit cannot slip
+between the count and the insert.
 
 ## 7. Legacy jobs (`workflowVersion = 'legacy'`)
 

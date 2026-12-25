@@ -186,6 +186,7 @@ test('provider delete is refused with 409 while a job is queued', { skip: !proce
     data: {
       id: `d4-${Date.now()}`, competencyIdsJson: '[]', count: 1, status: 'queued', providerId: provider.id,
       taskModel: 'm', promptVersion: 'test', producedCount: 0, quarantinedCount: 0, partial: 0,
+      createdAt: new Date().toISOString(),
     },
   });
   await assert.rejects(store.remove(provider.id), (error) => error instanceof AppError && error.code === 'CONFLICT');

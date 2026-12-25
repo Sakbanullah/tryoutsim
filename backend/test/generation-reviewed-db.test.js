@@ -116,6 +116,7 @@ test('reviewed_v1: PASS stores the planned difficulty, logs events, and refuses 
       providerId: provider.id, taskModel: 'm', promptVersion: 'question.twk_2026@3',
       producedCount: 0, quarantinedCount: 0, partial: 0,
       difficultyPlanJson: JSON.stringify({ difficulty: 'easy' }), workflowVersion: 'reviewed_v1',
+      createdAt: new Date().toISOString(),
     },
   });
   await generation.runJob(jobId);
@@ -159,6 +160,7 @@ test('reviewed_v1: PASS stores the planned difficulty, logs events, and refuses 
       providerId: provider.id, taskModel: 'm', promptVersion: 'question.twk_2026@3',
       producedCount: 0, quarantinedCount: 0, partial: 0,
       difficultyPlanJson: JSON.stringify({ difficulty: 'easy' }), workflowVersion: 'reviewed_v1',
+      createdAt: new Date().toISOString(),
     },
   });
   await second.generation.runJob(againId);

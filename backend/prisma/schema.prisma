@@ -387,11 +387,13 @@ model GenerationJob {
   partial             Int
   difficultyPlanJson  String?
   workflowVersion     String @default("legacy")
+  createdAt           String
 
   provider Provider @relation(fields: [providerId], references: [id], onDelete: Restrict)
   batches  GenerationBatch[]
   attempts GenerationAttempt[]
 
+  @@index([createdAt])
   @@map("generation_job")
 }
 
