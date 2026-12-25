@@ -93,6 +93,70 @@ One TIU / `TIU.NUMERIK.BERHITUNG` / medium job, `workflow: "specialist_v1"`:
 | Tokens | generator 5 311; solver 4 508; judge 10 024; total 19 843 |
 | Stored | `q-6f646699…`, `difficultyAiInitial` = medium, `lifecycle` = active |
 
+## Run 1 findings and prompt v2
+
+The 3-question run (one per test, 2026-12-25) produced 3/3 but exposed two defects:
+
+- **TKP option gradient.** All four attempts were rejected on `answer_key`: the blind solver
+  ordered the options differently at the bottom of the 1–5 scale (D/E or C/D swapped), which is
+  a real ambiguity, not judge noise. A replacement slot then passed.
+- **TIU stem style.** The stored TIU item ended with the one-word question "Kembalian?" and needed
+  one operation, yet the judge accepted it as `medium`. Its `optionJustifications` spelling was
+  never checked either.
+
+Prompt v2 (`question_specialist@2`, `central_quality_judge@2`) addresses both:
+
+- TKP doctrine: each adjacent weight pair needs one checkable differentiator; two options a
+  reasonable assessor could swap are a defect; weights 1 and 2 must differ clearly; justification
+  text is plain standard Indonesian.
+- TIU doctrine: full-sentence stem with an explicit question, units and context, no telegram
+  style, and `medium`/`hard` may not be reached with a single arithmetic operation.
+- Judge: `language` now covers stem completeness plus spelling and word formation in
+  `optionRationale`/`optionJustifications`; for TKP, swappable adjacent weights are `options`
+  and `answer_key` failures.
+
+## Run 2: 30-question comparison (2026-12-25)
+
+One job, 10 TWK + 10 TIU + 10 TKP, `medium`, `specialist_v1`, concurrency 4.
+Job `75884b4a…`: `completed`, `partial: false`, 30 stored, 30/30 at `medium`.
+
+| Measure | `specialist_v1` (run 2) | `reviewed_v1` (baseline) |
+|---|---|---|
+| Wall-clock | 846.8 s (14.1 min) | 11.2 min for 31 soal |
+| Concurrency | 4 | 6 |
+| Throughput | 2.13 soal/min · 0.53 per slot/min | 2.77 soal/min · 0.46 per slot/min |
+| Stored | 30/30 | 31/31 |
+| Generator calls | 58 (1.93 per soal) | not recorded |
+| First-attempt PASS | 14/30 (47%) | not recorded |
+| Judge rejects | 25 | 7/7/15 per original job |
+| Deterministic refusals | 2 `technical_reject` | not recorded |
+| Provider failures | 1 `reviewer_error` | not recorded |
+| Malformed JSON | 0 | not recorded |
+| Tokens | 1 198 060 total (39 935 per soal) | not recorded |
+
+Attempt depth (how many generator calls a slot needed): 1 → 14 slots, 2 → 7, 3 → 6, 4 → 3.
+No slot exhausted its four attempts, so no replacement was needed.
+
+Per test (generator calls / judge rejects / produced):
+
+| Test | Calls | Rejects | Stored | Rejects per soal |
+|---|---|---|---|---|
+| TWK | 17 | 7 | 10 | 0.70 |
+| TIU | 17 | 5 | 10 | 0.50 |
+| TKP | 24 | 13 | 10 | 1.30 |
+
+Reject reasons by dimension (a reject may cite more than one): `options` 10, `language` 10,
+`answer_key` 9, `difficulty` 8, `explanation` 5.
+
+Prompt v2 effect on the two run-1 defects:
+- TIU stems are now full sentences with an explicit question and units (samples: discount-then-tax,
+  three-sack profit, reverse percentage). No one-word stems survived.
+- TKP still draws most rejects, but every slot passed within its four attempts; the judge keeps
+  finding swappable adjacent weights, which is the intended behaviour rather than noise.
+
+Caveat: the baseline ran with concurrency 6 and was not re-run on this corpus, so wall-clock is
+reported normalised per slot; token and attempt baselines were not measured when it ran.
+
 ## Verification
 
 `node --test test/specialist-generation.test.js` (7 tests): judge verdict rules,
