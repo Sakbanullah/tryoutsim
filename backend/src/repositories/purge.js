@@ -167,7 +167,13 @@ export function createPurgeService({ pool, isJobRunning = () => false, logger = 
      * carry into other rows is gone: `delete_session` deletes `answer_sheet` rows, and those reference `question`.
      */
     const deleteSessions = async (tx) => {
-      const w = where('id');
+      // The scope ids are package ids or answer-sheet question ids, never session ids; the session rows are derived
+      // from the scope column (AUD-130).
+      const w = scope === 'package'
+        ? where('"packageId"')
+        : targetSql
+          ? { sql: '"id" IN (SELECT "sessionId" FROM "answer_sheet" WHERE "questionId" = ANY($1::text[]))', params }
+          : { sql: 'TRUE', params: [] };
       const sessionIds = await ids(tx, `SELECT id FROM "session" WHERE ${w.sql} ORDER BY id`, w.params);
       let removed = 0;
       for (const sessionId of sessionIds) {
@@ -220,7 +226,31 @@ export function createPurgeService({ pool, isJobRunning = () => false, logger = 
       },
     });
 
-    // ── questions ───────────────────────────────────────────────────────────────────────────────────────
+    // ── sessions (before questions: `answer_sheet` references both, and holds a question's only reference) ─
+    if (scope === 'all' || scope === 'package') {
+      phases.push({
+        key: 'sessions',
+        label: 'Sesi tryout dan latihan (jawaban, snapshot, hasil)',
+        async count() {
+          const w = where('"packageId"');
+          return scalar(pool, `SELECT count(*) AS n FROM "session" WHERE ${w.sql}`, w.params);
+        },
+        remove: deleteSessions,
+      });
+    }
+    if (scope === 'question') {
+      phases.push({
+        key: 'sessions',
+        label: 'Sesi tryout dan latihan yang memakai soal terpilih',
+        async count() {
+          const w = where('"questionId"');
+          return scalar(pool, `SELECT count(DISTINCT "sessionId") AS n FROM "answer_sheet" WHERE ${w.sql}`, w.params);
+        },
+        remove: deleteSessions,
+      });
+    }
+
+    // ── questions (after sessions: `answer_sheet` is gone, so no question is still referenced) ──────────
     if (scope === 'all' || scope === 'question') {
       const questionWhere = scope === 'question' ? { sql: '"id" = ANY($1::text[])', params } : { sql: 'TRUE', params: [] };
       phases.push({
@@ -254,30 +284,6 @@ export function createPurgeService({ pool, isJobRunning = () => false, logger = 
           await remove(tx, `DELETE FROM "question_review" WHERE "questionId" = ANY($1::text[])`, [questionIds]);
           return remove(tx, `DELETE FROM "question" WHERE id = ANY($1::text[])`, [questionIds]);
         },
-      });
-    }
-
-    // ── sessions (after questions: `answer_sheet` references both) ──────────────────────────────────────
-    if (scope === 'all' || scope === 'package') {
-      phases.push({
-        key: 'sessions',
-        label: 'Sesi tryout dan latihan (jawaban, snapshot, hasil)',
-        async count() {
-          const w = where('"packageId"');
-          return scalar(pool, `SELECT count(*) AS n FROM "session" WHERE ${w.sql}`, w.params);
-        },
-        remove: deleteSessions,
-      });
-    }
-    if (scope === 'question') {
-      phases.push({
-        key: 'sessions',
-        label: 'Sesi tryout dan latihan yang memakai soal terpilih',
-        async count() {
-          const w = where('"questionId"');
-          return scalar(pool, `SELECT count(DISTINCT "sessionId") AS n FROM "answer_sheet" WHERE ${w.sql}`, w.params);
-        },
-        remove: deleteSessions,
       });
     }
 

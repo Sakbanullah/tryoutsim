@@ -15,19 +15,19 @@ import { createRouter } from '../src/http/router.js';
 /** A service whose phases are never executed here; `pool` is only read by `count`, which these tests do not call. */
 const service = createPurgeService({ pool: /** @type {any} */ ({ query: async () => ({ rows: [] }) }) });
 
-test('a fresh start removes jobs, then questions, then sessions, then packages (FK order)', () => {
+test('a fresh start removes jobs, then sessions, then questions, then packages (FK order)', () => {
   assert.deepEqual(service.plan({ scope: 'all', targetIds: null }), [
     'generation_jobs',
-    'questions',
     'sessions',
+    'questions',
     'packages',
   ]);
 });
 
-test('a question purge removes the answering sessions after the questions, never a package', () => {
-  // `questions` first: `answer_sheet.questionId` is RESTRICT and the session delete removes the sheets. The package
+test('a question purge removes the answering sessions before the questions, never a package', () => {
+  // `sessions` first: `answer_sheet.questionId` is RESTRICT and the session delete removes the sheets. The package
   // a deleted question was used by is not deleted with it: a package is a user record, not question data.
-  assert.deepEqual(service.plan({ scope: 'question', targetIds: ['q-1'] }), ['generation_jobs', 'questions', 'sessions']);
+  assert.deepEqual(service.plan({ scope: 'question', targetIds: ['q-1'] }), ['generation_jobs', 'sessions', 'questions']);
 });
 
 test('a package purge does not touch the bank: packages and their sessions only', () => {
