@@ -113,7 +113,7 @@ test('question prompt v3 without regeneration context has no repair block', () =
 });
 
 test('reviewer prompt is versioned and stays separate from the generator prompt', () => {
-  assert.deepEqual(REVIEWER_PROMPT, { id: 'question_review', version: '1' });
+  assert.deepEqual(REVIEWER_PROMPT, { id: 'question_review', version: '2' });
 });
 
 test('solver call is blind to the key, explanation, difficulty claim and generator identity', () => {

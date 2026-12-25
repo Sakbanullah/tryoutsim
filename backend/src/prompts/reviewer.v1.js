@@ -12,7 +12,7 @@
  * own total/band must never be trusted. Both outputs are strict JSON.
  */
 
-export const REVIEWER_PROMPT = Object.freeze({ id: 'question_review', version: '1' });
+export const REVIEWER_PROMPT = Object.freeze({ id: 'question_review', version: '2' });
 
 const DIFFICULTIES = Object.freeze(['easy', 'medium', 'hard']);
 
@@ -36,7 +36,7 @@ const SOLVER_SCHEMA = `{
 
 const AUDIT_SCHEMA = `{
   "decision": "PASS" | "REJECT",
-  "issues": [{"category": "answer_key" | "explanation" | "option" | "ambiguity" | "difficulty" | "other", "detail": "..."}],
+  "issues": [{"category": "answer_key" | "explanation" | "option" | "ambiguity" | "difficulty" | "language" | "other", "detail": "..."}],
   "instructions": ["instruksi perbaikan yang spesifik", "..."]
 }`;
 
@@ -194,8 +194,15 @@ Periksa satu per satu:
   lengkap).
 - Penjelasan: apakah explanation benar, konsisten dengan kunci, dan menjelaskan mengapa pengecoh salah.
 - Setiap opsi: apakah teksnya valid dan tidak ada opsi yang salah karena ambiguitas atau informasi
-  yang hilang. Untuk TWK/TIU, tidak boleh ada opsi lain yang juga benar atau dua opsi setara; untuk
-  TKP, bobot boleh sama selama justifikasi tiap opsi masuk akal.
+  yang hilang. Untuk TWK/TIU, tidak boleh ada opsi lain yang juga benar atau dua opsi setara.
+  Untuk TKP, bobot boleh sama selama justifikasi tiap opsi masuk akal, tetapi setiap pasangan
+  bobot yang bersebelahan wajib dibedakan oleh satu alasan yang dapat diperiksa (dampak ke warga,
+  ke antrean/prosedur, atau ke penyelesaian masalah). Bila dua opsi wajar ditukar bobotnya, itu
+  cacat "answer_key" dan "option", bukan soal selera; kategori "difficulty" tidak dipakai untuk ini.
+- Bahasa: stem wajib berupa kalimat lengkap dengan pertanyaan eksplisit. Gaya telegram, misalnya
+  menutup stem dengan satu kata seperti "Kembalian?" atau "Hasilnya?", adalah cacat "language".
+  Periksa juga ejaan dan kata baku pada stem, opsi, explanation/optionRationale, dan
+  optionJustifications TKP; kata bentukan yang tidak baku adalah cacat "language".
 - Ambiguitas: apakah stem dan opsi menimbulkan tafsir ganda, asumsi tersembunyi, atau jawaban yang
   bergantung pada pengetahuan di luar kompetensi.
 - Kesulitan: hitung K1+K2+K3 (K3' untuk TKP). Band 0-2 mudah, 3-4 sedang, 5-6 susah. Tolak bila band
