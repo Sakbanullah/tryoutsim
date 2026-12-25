@@ -4,8 +4,8 @@
  * Order follows DEPLOYMENT_AND_BACKUP §1.2: read configuration (a missing value
  * is a start failure with a stated remedy), take the single-instance lock, prove
  * the database answers, then serve on loopback and report ready. The start path
- * runs `prisma migrate status` — never a migration: migrations are an operator
- * step under the migration role (MIGRATION_STRATEGY §7).
+ * compares the applied migrations with this checkout — it never runs one:
+ * migrations are an operator step under the migration role (MIGRATION_STRATEGY §7).
  */
 
 import { mkdir, open, readFile, rm, writeFile } from 'node:fs/promises';
@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { loadConfig } from './config.js';
 import { createPool, ping } from './db/pool.js';
+import { assertMigrationsApplied } from './db/migrations.js';
 import { createHttpServer } from './http/server.js';
 import { createShutdown } from './shutdown.js';
 import { buildRouter, createAiServices } from './routes/index.js';
@@ -80,6 +81,15 @@ async function main() {
       `Cannot reach the database as the application role. Is PostgreSQL 18 running and ` +
         `tryoutsim provisioned (DEPLOYMENT_AND_BACKUP §1.5)? Cause: ${error instanceof Error ? error.message : String(error)}`,
     );
+  }
+
+  // Fail fast on schema drift; migrations stay an operator step under the migration role.
+  try {
+    await assertMigrationsApplied(pool, new URL('../prisma/migrations/', import.meta.url));
+  } catch (error) {
+    await releaseLock();
+    await pool.end();
+    throw error;
   }
 
   // The AI domains need a Prisma client and the OS secret store; a machine whose store cannot be
