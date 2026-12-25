@@ -145,7 +145,10 @@ function service(fake, script, overrides = {}) {
     readKey: async () => null,
     transportFor: () => fakeTransport(script),
     loadCompetency: async (id) => ({ competencyId: id, test: 'TWK', label: 'label', goal: 'goal' }),
-    findQuestionBrief: async (id) => ({ questionId: id, stem: 's', lifecycle: 'active' }),
+    findQuestionBriefs: async (ids) => {
+      calls.push({ seam: 'brief', ids });
+      return new Map(ids.map((id) => [id, { questionId: id, stem: 's', lifecycle: 'active' }]));
+    },
     prepareDraft: async (_prisma, input) => {
       calls.push({ seam: 'prepare', input });
       return overrides.prepare ? overrides.prepare(input) : { ok: true, duplicate: false, checks: [] };
@@ -239,6 +242,8 @@ test('PASS: generate, review, technical check, store — in that order', async (
   assert.equal(report.requested, 1);
   assert.equal(report.partial, false);
   assert.equal(report.slots[0].status, 'stored');
+  assert.equal(calls.filter((call) => call.seam === 'brief').length, 1, 'the stored questions are read in one call (AUD-28)');
+  assert.deepEqual(calls.find((call) => call.seam === 'brief').ids, ['q-0']);
 });
 
 test('a reviewer REJECT regenerates, and only the second candidate is stored', async () => {

@@ -135,7 +135,7 @@ test('generation: batches, partial output and the report', { skip: !process.env.
       }),
       loadCompetency: async (id) => ({ id, test: 'TWK', label: 'l', goal: 'g' }),
       // The report's draft list reads each stem through this seam (a drafted question's text must reach the list).
-      findQuestionBrief: async (questionId) => ({ questionId, stem: 'Soal', lifecycle: 'active' }),
+      findQuestionBriefs: async (questionIds) => new Map(questionIds.map((id) => [id, { questionId: id, stem: 'Soal', lifecycle: 'active' }])),
       insertDraft: async (_tx, input) => {
         inserted.push({ tx: _tx, input });
         return `${input.batchId}-q${input.index}`;

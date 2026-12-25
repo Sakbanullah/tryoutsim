@@ -150,7 +150,8 @@ function compactRaw(raw, rejected, unparsed = 0, outcome = null) {
  * @property {(row: object) => Promise<{chat: (req: object) => Promise<{content: string}>}>} transportFor
  * @property {(competencyId: string) => Promise<{competencyId: string, test: string, label: string, goal: string}>} loadCompetency taxonomy row for the prompt's `{{goal}}` slot
  * @property {(tx: unknown, input: {jobId: string, batchId: string, question: Record<string, unknown>, competencyId: string, index: number}) => Promise<string | null>} insertDraft validates and writes one question `active` in the caller's transaction; `null` when the validation refuses it (D3, AUD-95)
- * @property {(questionId: string) => Promise<{questionId: string, stem: string, lifecycle: string} | null>} findQuestionBrief for the job report's drafts
+ * @property {(questionIds: string[]) => Promise<Map<string, {questionId: string, stem: string, lifecycle: string}>>} findQuestionBriefs
+ *   the job report's drafts in one read
  * @property {(prisma: unknown, input: {question: Record<string, unknown>, competencyId: string, difficulty: string}) => Promise<{ok: boolean, duplicate: boolean, checks: object[]}>} prepareDraft runs the technical validation without writing; the reviewed runner turns a refusal into an event
  * @property {(tx: unknown, input: object) => Promise<{ok: boolean, duplicate?: boolean, checks: object[], questionId?: string}>} storeDraft re-validates and writes question + validation + `stored` event in one transaction
  */
@@ -1205,6 +1206,19 @@ export function createGenerationService({ prisma, seams, loadRouting, logger = c
    * @returns {Promise<object>}
    */
   async function getReport(jobId) {
+    /**
+     * Every stored question's brief, in one read (AUD-28). A failed read leaves the ids with empty stems, so the list
+     * still opens the question instead of failing the report.
+     * @param {string[]} questionIds
+     * @returns {Promise<Map<string, {questionId: string, stem: string, lifecycle: string}>>}
+     */
+    async function briefs(questionIds) {
+      try {
+        return await seams.findQuestionBriefs(questionIds);
+      } catch {
+        return new Map();
+      }
+    }
     const job = await prisma.generationJob.findUnique({ where: { id: jobId }, include: { batches: { orderBy: { id: 'asc' } } } });
     if (job === null) throw notFound('generation_job', jobId);
     if (job.workflowVersion === REVIEWED_WORKFLOW) {
@@ -1228,27 +1242,17 @@ export function createGenerationService({ prisma, seams, loadRouting, logger = c
           agent: event.agent,
         });
       }
-      report.questions = await Promise.all([...stored.values()].map(async (row) => {
-        try {
-          const brief = await seams.findQuestionBrief(row.questionId);
-          return brief === null ? { ...row, stem: '', lifecycle: 'active' } : { ...row, ...brief };
-        } catch {
-          return { ...row, stem: '', lifecycle: 'active' };
-        }
-      }));
+      const briefById = await briefs([...stored.keys()]);
+      report.questions = [...stored.values()].map((row) => ({ ...row, ...briefById.get(row.questionId) ?? { stem: '', lifecycle: 'active' } }));
       return report;
     }
     const storedIds = /** @type {string[]} */ (job.batches.flatMap((batch) => JSON.parse(batch.draftQuestionIds)));
-    // The stems are read one by one so the report can name each stored question. A question that cannot be read
-    // keeps its id and an empty stem — the list still opens it.
-    const questions = await Promise.all(storedIds.map(async (questionId) => {
-      try {
-        const brief = await seams.findQuestionBrief(questionId);
-        return brief === null ? { questionId, stem: '', lifecycle: 'active' } : { ...brief, questionId };
-      } catch {
-        return { questionId, stem: '', lifecycle: 'active' };
-      }
-    }));
+    // One read for every stored question (AUD-28). A question that cannot be read keeps its id and an empty stem —
+    // the list still opens it.
+    const briefById = await briefs(storedIds);
+    const questions = storedIds.map((questionId) => (
+      briefById.get(questionId) ?? { questionId, stem: '', lifecycle: 'active' }
+    ));
     const rejected = job.batches.reduce((sum, batch) => sum + rejectedCount(batch.rawResponseRef), 0);
     // `created` and `failed` are derived from the batch rows rather than stored: the schema has one spare counter
     // (`quarantinedCount`, now holding `rejected`) and inventing a second encoding would make the row unreadable

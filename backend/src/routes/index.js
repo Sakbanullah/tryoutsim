@@ -13,7 +13,7 @@ import { loadConfig } from '../config.js';
 import { connect } from '../db/client.js';
 import { candidateHash, contentHash } from '../domain/question-validation.js';
 import { assetBundleFrom } from '../domain/svg-asset.js';
-import { insertQuestion, findQuestion, serializeAssets } from '../repositories/question.js';
+import { insertQuestion, serializeAssets } from '../repositories/question.js';
 import { createProviderStore, transportFor } from '../repositories/provider.js';
 import { loadRouting } from '../repositories/routing.js';
 import { createGenerationService } from '../repositories/generation-job.js';
@@ -395,9 +395,13 @@ export function createAiServices({ prisma, pool, secretStore, installId, logger 
         });
         return { ok: true, questionId: written.id, checks: validationChecks(written.record) };
       },
-      findQuestionBrief: async (questionId) => {
-        const row = await findQuestion(pool, questionId);
-        return row === null ? null : { questionId: row.id, stem: row.stem, lifecycle: row.lifecycle };
+      findQuestionBriefs: async (questionIds) => {
+        if (questionIds.length === 0) return new Map();
+        const { rows } = await pool.query(
+          'SELECT "id", "stem", "lifecycle" FROM "question" WHERE "id" = ANY($1::text[])',
+          [questionIds],
+        );
+        return new Map(rows.map((row) => [row.id, { questionId: row.id, stem: row.stem, lifecycle: row.lifecycle }]));
       },
     },
   });
