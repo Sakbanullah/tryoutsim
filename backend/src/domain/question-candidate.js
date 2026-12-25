@@ -129,7 +129,20 @@ export function normalizeReviewedCandidate({ candidate, test }) {
     return { ok: false, reason: 'option_rationale_text', instructions: ['Setiap rationale opsi harus berupa teks tidak kosong.'] };
   }
 
-  const key = canonicalKey(test, candidate.answerKey, optionKeys);
+  // A TKP key carries one justification per option, and `optionRationale` already
+  // says why each option holds its weight. Deriving the key text from the
+  // rationale keeps one source of truth: the generator writes `optionRationale`,
+  // the server copies it into the key, and any key text the model supplied is
+  // ignored for TKP.
+  const suppliedKey = candidate.answerKey;
+  const answerKey = test === 'TKP' && suppliedKey !== null && typeof suppliedKey === 'object' && !Array.isArray(suppliedKey)
+    ? {
+      ...suppliedKey,
+      optionJustifications: Object.fromEntries(OPTION_KEYS.map((option) => [option, rationale[option]])),
+    }
+    : suppliedKey;
+
+  const key = canonicalKey(test, answerKey, optionKeys);
   if (!key.ok) {
     return {
       ok: false,
@@ -176,7 +189,7 @@ export function normalizeReviewedCandidate({ candidate, test }) {
     top: key.top,
     rationale,
   });
-  const normalized = { ...candidate, options: cleanOptions, explanation, needsVisual };
+  const normalized = { ...candidate, answerKey, options: cleanOptions, explanation, needsVisual };
   if (assets !== undefined) normalized.assets = assets;
   else delete normalized.assets;
   if (visualSpec !== undefined) normalized.visualSpec = visualSpec;

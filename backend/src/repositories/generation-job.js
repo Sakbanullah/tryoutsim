@@ -47,6 +47,7 @@ import { normalizeReviewedCandidate } from '../domain/question-candidate.js';
 import { QUESTION_PROMPT as QUESTION_PROMPT_V3, buildQuestionMessages as buildV3QuestionMessages } from '../prompts/question.v3.js';
 import { QUESTION_PROMPT as QUESTION_PROMPT_V4, buildQuestionMessages as buildV4QuestionMessages } from '../prompts/question.v4.js';
 import { QUESTION_PROMPT as QUESTION_PROMPT_V5, buildQuestionMessages as buildV5QuestionMessages } from '../prompts/question.v5.js';
+import { QUESTION_PROMPT as QUESTION_PROMPT_V6, buildQuestionMessages as buildV6QuestionMessages } from '../prompts/question.v6.js';
 import { REVIEWER_PROMPT, buildAuditMessages, buildSolverMessages } from '../prompts/reviewer.v1.js';
 import { SPECIALIST_PROMPT, buildSpecialistMessages } from '../prompts/specialist.v1.js';
 import { CENTRAL_JUDGE_PROMPT, buildCentralJudgeMessages } from '../prompts/central-judge.v1.js';
@@ -72,8 +73,8 @@ const SLOT_CONCURRENCY = Math.max(1, Number.parseInt(process.env.GENERATION_SLOT
 const SPECIALIST_CONCURRENCY = Math.max(1, Number.parseInt(process.env.GENERATION_SPECIALIST_CONCURRENCY ?? '4', 10) || 1);
 
 /**
- * The reviewed prompt a job was created with. New jobs use v5; a job already in
- * flight on v3 or v4 keeps its own version so a restart never changes the contract
+ * The reviewed prompt a job was created with. New jobs use v6; a job already in
+ * flight keeps the version recorded on it so a restart never changes the contract
  * under it.
  * @param {{promptVersion?: string | null}} job
  * @returns {{prompt: {id: string, version: string}, build: Function, contract: 3 | 4}}
@@ -86,7 +87,10 @@ function reviewedPrompt(job) {
   if (version.endsWith(`@${QUESTION_PROMPT_V4.version}`)) {
     return { prompt: QUESTION_PROMPT_V4, build: buildV4QuestionMessages, contract: 4 };
   }
-  return { prompt: QUESTION_PROMPT_V5, build: buildV5QuestionMessages, contract: 4 };
+  if (version.endsWith(`@${QUESTION_PROMPT_V5.version}`)) {
+    return { prompt: QUESTION_PROMPT_V5, build: buildV5QuestionMessages, contract: 4 };
+  }
+  return { prompt: QUESTION_PROMPT_V6, build: buildV6QuestionMessages, contract: 4 };
 }
 
 /** Whether a job runs the specialist-generators/central-judge experiment. */
@@ -995,7 +999,7 @@ export function createGenerationService({ prisma, seams, loadRouting, logger = c
           status: 'queued',
           providerId: provider.id,
           taskModel: modelId,
-          promptVersion: `${QUESTION_PROMPT_V5.id}@${QUESTION_PROMPT_V5.version}`,
+          promptVersion: `${QUESTION_PROMPT_V6.id}@${QUESTION_PROMPT_V6.version}`,
           producedCount: 0,
           quarantinedCount: 0,
           partial: 0,

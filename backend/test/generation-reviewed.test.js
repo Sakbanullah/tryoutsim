@@ -227,7 +227,7 @@ test('PASS: generate, review, technical check, store — in that order', async (
   const created = fake.jobs.get(jobId);
   assert.equal(created.workflowVersion, 'reviewed_v1');
   assert.deepEqual(JSON.parse(created.difficultyPlanJson), { difficulty: 'easy' });
-  assert.equal(created.promptVersion, 'question.twk_2026@5');
+  assert.equal(created.promptVersion, 'question.twk_2026@6');
   const job = await settle(fake, jobId);
   assert.equal(job.status, 'completed');
   assert.deepEqual(kindOf(fake, jobId), ['generated', 'reviewed', 'stored']);

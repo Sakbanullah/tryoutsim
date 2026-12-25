@@ -34,11 +34,11 @@ function candidate(extra = {}) {
   };
 }
 
-function validate(normalized) {
+function validate(normalized, test = 'TIU') {
   return runTechnicalValidation({
     questionId: 'q1',
     question: {
-      test: 'TIU',
+      test,
       competency: { id: 'TIU.1', tier: 'VERIFIED' },
       stem: normalized.stem,
       options: normalized.options,
@@ -87,6 +87,33 @@ test('contract v4 refuses a missing rationale, a non-canonical key and an extra 
     candidate: candidate({ optionRationale: { ...candidate().optionRationale, F: 'extra' } }),
     test: 'TIU',
   }).ok, false);
+});
+
+const TKP_KEY = {
+  questionId: 'q1',
+  scoringVersion: 1,
+  optionScores: { A: 5, B: 4, C: 3, D: 2, E: 1 },
+  unansweredScore: 0,
+  maxScore: 5,
+};
+const TKP_RATIONALE = { A: 'a', B: 'b', C: 'c', D: 'd', E: 'e' };
+
+function tkp(extra = {}) {
+  return candidate({ answerKey: TKP_KEY, optionRationale: TKP_RATIONALE, ...extra });
+}
+
+test('contract v4 derives TKP key justifications from optionRationale', () => {
+  const derived = normalizeReviewedCandidate({ candidate: tkp(), test: 'TKP' });
+  assert.equal(derived.ok, true);
+  assert.deepEqual(derived.candidate.answerKey.optionJustifications, TKP_RATIONALE);
+  assert.equal(validate(derived.candidate, 'TKP').result, 'pass', 'V-13 accepts the derived key');
+
+  const supplied = normalizeReviewedCandidate({
+    candidate: tkp({ answerKey: { ...TKP_KEY, optionJustifications: { A: 'x', B: 'x', C: 'x', D: 'x', E: 'x' } } }),
+    test: 'TKP',
+  });
+  assert.equal(supplied.ok, true);
+  assert.deepEqual(supplied.candidate.answerKey.optionJustifications, TKP_RATIONALE, 'the rationale wins over key text the model wrote');
 });
 
 test('contract v4 refuses raw SVG, a free explanation and needsVisual without a spec', () => {

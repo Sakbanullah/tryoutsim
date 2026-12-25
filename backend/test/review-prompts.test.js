@@ -9,6 +9,7 @@ import { QUESTION_PROMPT as QUESTION_V2, buildQuestionMessages as buildV2 } from
 import { QUESTION_PROMPT, buildQuestionMessages } from '../src/prompts/question.v3.js';
 import { QUESTION_PROMPT as QUESTION_V4, buildQuestionMessages as buildV4 } from '../src/prompts/question.v4.js';
 import { QUESTION_PROMPT as QUESTION_V5, buildQuestionMessages as buildV5 } from '../src/prompts/question.v5.js';
+import { QUESTION_PROMPT as QUESTION_V6, buildQuestionMessages as buildV6 } from '../src/prompts/question.v6.js';
 import {
   REVIEWER_PROMPT,
   buildAuditMessages,
@@ -75,6 +76,17 @@ test('question prompt v5 requires optionRationale for TKP together with key just
   assert.match(user, /answerKey\.optionJustifications/);
   assert.match(user, /kalimat yang sama/);
   assert.match(user, /Jangan menulis huruf opsi/);
+});
+
+test('question prompt v6 stops asking for TKP key justifications', () => {
+  assert.equal(QUESTION_V6.id, 'question.twk_2026');
+  assert.equal(QUESTION_V6.version, '6');
+  const user = buildV6({
+    count: 1, test: 'TKP', label: 'Pelayanan publik', goal: 'Goal', difficulty: 'medium',
+  })[1].content;
+  assert.match(user, /JANGAN menulis "optionJustifications"/);
+  assert.match(user, /server menyalinnya ke kunci/);
+  assert.match(user, /tanpa "optionJustifications"/);
 });
 
 test('question prompt v3 carries the K1/K2/K3 rubric anchors, bands and SVG contract', () => {
