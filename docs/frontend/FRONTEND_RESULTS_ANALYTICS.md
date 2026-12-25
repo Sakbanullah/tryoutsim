@@ -329,6 +329,7 @@ rendered anywhere on this screen.
 | 10 | Tren | per submateri where `state === 'reportable'`; otherwise "Butuh {n} sesi lagi" | `trends` |
 | 11 | Riwayat dihapus | when `history.deletedSessionCount > 0`: "{n} riwayat dihapus — analisis hanya dari data yang tersisa." | `history` |
 | 12 | Urutan belajar | the ordered weakness list with the AI-written reason for the order, rendered inline; **no link to a separate plan screen** (none exists in MVP) | recommendations contract |
+| 13 | Riwayat sesi | `GET /sessions` rows newest first: mode, start time, `earned/possible` (or "Belum dikirim"). Each closed row offers **Lihat hasil**; an `open` **tryout** row offers **Lanjutkan** → `/tryout/sesi/:id`, which re-arms the clock (FRONTEND_EXAM_FLOW §6); an `open` Latihan row offers neither, since no runner route exists for Latihan. **Hapus** opens the consequences dialog (§5.3). The block sits on `/progres`, whose route is registered in `App.tsx` | `sessions` |
 
 **Ranking rule.** The backend ranks; the UI renders the received order. Sorting client-side by `percent`
 would be a re-implementation of the deficit metric and is forbidden by BR-X2.

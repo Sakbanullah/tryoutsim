@@ -35,6 +35,9 @@ Accessibility contract for the UI. Baseline, not optional.
 | Autosave | "Tersimpan" / "Belum tersimpan" text, `aria-live` |
 | Ujian tanpa waktu | when the bound config asserts no duration, the start screen must *say* the session has no time limit — absence of a timer is not silently hidden |
 | Submit confirm | lists the unanswered count in text, with the count also read to screen readers |
+| Paused (Jeda) | the question area and the "Daftar soal" rail are one `inert` region (`aria-hidden`) and focus moves to the overlay — `role="group"`, labelled by the heading "Ujian dijeda", `tabIndex={-1}` — so no focus is ever left inside the locked area. "Lanjutkan" is the first control in it |
+| Pause status | the frozen time is text and the clock keeps its "· dijeda" note; the overlay states that saved answers are safe |
+| Auto-jeda | hiding the tab or app pauses with no dialog; on return that same overlay already holds focus, so the first thing read is why the exam stopped and how to continue |
 
 ## 4. TKP disclosure
 

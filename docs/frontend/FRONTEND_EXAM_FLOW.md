@@ -104,14 +104,25 @@ The timer shows **accumulated active time**, not calendar time. Canonical rules:
 |---|---|
 | `durationMs` is `null` (all Latihan, and any config without an asserted duration) | Show elapsed active time and the words "tanpa batas waktu". No countdown, no auto-submit |
 | `durationMs` is set | Show remaining = `durationMs − activeMs`, as text, with a pause indicator when `runningSince` is null |
-| User leaves the runner (navigation, tab hidden, browser closed, app closed) | Clock pauses: the last autosave stores `activeMs` and clears `runningSince` |
-| User returns (route entry or "Lanjutkan sesi") | Clock resumes from the stored `activeMs` |
+| User presses **Jeda** | `POST /sessions/:id/pause` stores `activeMs` and clears `runningSince`. The question area and the "Daftar soal" rail lock under one overlay: options, marking and navigation are inert, the stem blurs, and the clock reads "· dijeda" |
+| Tab or app hidden | Auto-jeda, the same call. Returning to the tab never resumes on its own — the overlay waits for "Lanjutkan" |
+| User presses **Lanjutkan** on the overlay | `POST /sessions/:id/resume` re-arms the clock from the stored `activeMs`; a failed resume keeps the exam paused and says so |
+| Pauses per session | not limited; every pause is the same call, and pausing a closed session is `409` |
+| "Keluar" or "Selesai & kirim" while paused | still offered — leaving pauses first, submitting is always allowed |
+| User leaves the runner (exit confirm, navigation) | The runner pauses before it navigates; a closed tab or app is covered by the last autosave storing `activeMs` and clearing `runningSince` |
+| User returns (history row **Lanjutkan**, or route entry) | Clock resumes from the stored `activeMs` |
 | `activeMs ≥ durationMs` on resume | Server marks the session expired and submits it with the saved answers; the client renders the result, never a silent loss |
 | Submit before expiry | Always allowed |
 
 **The client never decides expiry from its own wall clock.** It renders the server's returned
-`activeMs`/`expired` and shows a one-line notice when the clock is paused
-("Waktu berhenti saat kamu meninggalkan ujian.").
+`activeMs`/`expired`, prints "· dijeda" beside a stopped clock, and shows the pause overlay — heading
+"Ujian dijeda", "Waktu berhenti dan soal dikunci. Jawaban yang sudah tersimpan tetap ada.", the frozen
+time, and one primary action, "Lanjutkan". Reloading the runner resumes the session by the rule above,
+so the overlay belongs to a visit and is never stored state.
+
+**The joke is one line, and it is earned.** The fourth time the tab or app is hidden in a single visit,
+the overlay adds: "Aowakaowk, mau lihat AI ya? Jawabannya tetap tidak ada di sini." It sits on top of the
+lock and never replaces it; the counter is not persisted, so a reload resets it.
 
 ## 7. Submission
 
@@ -136,7 +147,7 @@ Submit is **irreversible** and is labelled so: "Setelah dikirim, jawaban tidak b
 | Session still `open` | yes — `GET /sessions/:id` returns `status` |
 | Flag state survives | yes — saved with the answer |
 | Remaining time restored | yes — from `activeMs`, which did not advance while away |
-| Resume after the app was closed | yes — Beranda offers "Lanjutkan sesi" |
+| Resume after the app was closed | yes — an `open` tryout row in the Riwayat list (Progres) offers **Lanjutkan** → `/tryout/sesi/:id`. The Progres routes were registered in `App.tsx` for this (links from Latihan already pointed at `/progres`, which had no route). The Beranda resume card ([PAGE_SPECIFICATIONS](FRONTEND_PAGE_SPECIFICATIONS.md) §1.2 item 2) is still an open gap |
 
 Nothing is promised that the contract does not carry; the start screen states that the timer only counts
 active time.
