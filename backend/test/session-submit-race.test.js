@@ -80,7 +80,7 @@ async function fixture(prisma, tag) {
       data: {
         id: `q-${tag}-${i}`, test: 'TWK', competencyId: `TWK.${tag}`, stimulus: '', stem: `s${i}`,
         optionsJson: JSON.stringify({ options: ['A', 'B', 'C', 'D', 'E'].map((key) => ({ key, text: key })) }),
-        answerKeyJson: JSON.stringify({ optionScores: { A: 0, B: 0, C: 0, D: 0, E: 0 }, unansweredScore: 0, maxScore: 5, scoringVersion: 1 }),
+        answerKeyJson: JSON.stringify({ optionScores: { A: 0, B: 5, C: 0, D: 0, E: 0 }, unansweredScore: 0, maxScore: 5, scoringVersion: 1 }),
         explanation: 'e', difficultyAiInitial: 'easy', lifecycle: 'active', dynamicEligible: 1,
         provenanceJson: JSON.stringify({ kind: 'human' }), contentHash: `h-${tag}-${i}`, taxonomyVersion: '2026', contentVersion: 1,
       },
@@ -102,7 +102,8 @@ async function fixture(prisma, tag) {
   const version = await prisma.packageVersion.create({
     data: {
       packageId: `pkg-${tag}`, version: 1, titleId: `paket ${tag}`, createdAt: new Date().toISOString(),
-      definitionJson: JSON.stringify({ kind: 'subtest', test: 'TWK', itemCount: 3 }),
+      // Pinned: a shared test database may hold other TWK questions, and the race must be about this fixture's roster.
+      definitionJson: JSON.stringify({ kind: 'subtest', test: 'TWK', itemCount: 3, questionIds: [0, 1, 2].map((i) => `q-${tag}-${i}`) }),
       examConfigId: `cfg-${tag}`, examConfigVersion: configVersion,
     },
   });
