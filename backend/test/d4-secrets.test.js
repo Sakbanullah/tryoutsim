@@ -82,9 +82,16 @@ test('create input keeps the key only in the returned value, never in a field er
   }
 });
 
-test('an Authorization header cannot be stored; a stored header is kept', () => {
+test('a credential header cannot be stored; an ordinary header is kept', () => {
   const input = parseCreateProvider({ preset: 'custom', baseUrl: 'https://x.test/v1', headers: { 'x-app': 'tryoutsim' } });
   assert.deepEqual(input.headers, { 'x-app': 'tryoutsim' });
+  for (const name of ['Authorization', 'proxy-authorization', 'x-api-key', 'api-key', 'x-goog-api-key', 'cookie', 'x-auth-token']) {
+    assert.throws(
+      () => parseCreateProvider({ preset: 'custom', baseUrl: 'https://x.test/v1', key: KEY, headers: { [name]: KEY } }),
+      (error) => error.code === 'VALIDATION_FAILED',
+      name,
+    );
+  }
 });
 
 test('an Ollama preset needs no key; OpenRouter does', () => {

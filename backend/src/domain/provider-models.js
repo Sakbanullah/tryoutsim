@@ -84,9 +84,32 @@ export function checkBaseUrl(value, errors, path) {
   return `${url.origin}${url.pathname.replace(/\/+$/, '').replace(/\/chat\/completions$/, '')}`;
 }
 
+/** Header names that carry a credential; they are built from the stored key at send time, never stored. */
+export const CREDENTIAL_HEADERS = Object.freeze([
+  'authorization',
+  'proxy-authorization',
+  'cookie',
+  'set-cookie',
+  'x-api-key',
+  'api-key',
+  'x-goog-api-key',
+  'x-auth-token',
+  'x-access-token',
+]);
+
 /**
- * Reject a stored header that would carry credentials: the `Authorization` header
- * is materialised from the secret at send time, never stored (SECRETS §3, SEC-3).
+ * Whether a header carries a credential. Such a header is built from the stored key at send time; storing or
+ * returning it would put the key in the database, a backup or a response (SECRETS §3, SEC-3).
+ * @param {string} name
+ * @returns {boolean}
+ */
+export function isCredentialHeader(name) {
+  return CREDENTIAL_HEADERS.includes(name.toLowerCase());
+}
+
+/**
+ * Reject a stored header that would carry credentials: every credential header is materialised from the secret
+ * at send time, never stored (SECRETS §3, SEC-3).
  *
  * @param {unknown} headers
  * @param {import('../http/validation.js').FieldErrors} errors
@@ -101,8 +124,8 @@ export function checkHeaders(headers, errors) {
   /** @type {Record<string, string>} */
   const out = {};
   for (const [name, value] of Object.entries(/** @type {Record<string, unknown>} */ (headers))) {
-    if (name.toLowerCase() === 'authorization' || name.toLowerCase() === 'proxy-authorization') {
-      errors.add(`headers.${name}`, 'The Authorization header is set from the stored key and cannot be stored.', 'credential_header');
+    if (isCredentialHeader(name)) {
+      errors.add(`headers.${name}`, 'A credential header is built from the stored key and cannot be stored.', 'credential_header');
     } else if (typeof value !== 'string') {
       errors.add(`headers.${name}`, 'Header values must be strings.', 'type');
     } else {

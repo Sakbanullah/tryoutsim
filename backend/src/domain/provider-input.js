@@ -8,7 +8,7 @@
  */
 
 import { FieldErrors, rejectUnknownFields } from '../http/validation.js';
-import { DEFAULT_TIMEOUT_MS, PRESETS, checkBaseUrl, checkHeaders, presetBaseUrl } from './provider-models.js';
+import { DEFAULT_TIMEOUT_MS, PRESETS, checkBaseUrl, checkHeaders, isCredentialHeader, presetBaseUrl } from './provider-models.js';
 
 /**
  * Upper bound on `timeoutMs`. Not a canonical value: it exists so a typo cannot
@@ -207,7 +207,8 @@ export function toProviderView(row, secret) {
     keyRef: secret !== null && secret.hasKey === 1 ? 'os-credential-store' : '',
     keyLast4: secret?.keyLast4 ?? '',
     hasKey: secret !== null && secret.hasKey === 1,
-    headers: parsed(row.headersJson) ?? {},
+    // A credential header stored before the write path rejected it is never echoed; the key is not re-derivable here.
+    headers: Object.fromEntries(Object.entries(parsed(row.headersJson) ?? {}).filter(([name]) => !isCredentialHeader(name))),
     extraParams: parsed(row.extraParamsJson) ?? {},
     testedAt: row.testedAt,
     // Last `POST …/models` result, so a reload shows the list again instead of an empty one.
