@@ -105,8 +105,13 @@ export function registerSessionRoutes(router, { prisma, now, nowIso }) {
     if (status !== null && !['open', 'submitted', 'blocked'].includes(status)) {
       fields.push({ path: 'status', message: 'status must be open, submitted or blocked.', rule: 'enum' });
     }
+    const limit = boundedInt(query.get('limit'), 'limit', 1, 200, 100, fields);
+    const offset = boundedInt(query.get('offset'), 'offset', 0, 100_000, 0, fields);
     if (fields.length > 0) throw validationError(fields);
-    return { data: (await listSessions(prisma, { mode, status, from, to, participantId: participantOf(req) })).map(toSessionSummary) };
+    return {
+      data: (await listSessions(prisma, { mode, status, from, to, participantId: participantOf(req), limit, offset }))
+        .map(toSessionSummary),
+    };
   });
 
   /**
@@ -205,6 +210,30 @@ export function registerSessionRoutes(router, { prisma, now, nowIso }) {
     if (!(await deleteSession(prisma, params.id))) throw notFound('session', params.id);
     return { status: 204, data: null };
   });
+}
+
+/**
+ * Parse an optional integer query value inside `[min, max]`, recording a field error otherwise. Absent means `fallback`.
+ * @param {string | null} value
+ * @param {string} path
+ * @param {number} min
+ * @param {number} max
+ * @param {number} fallback
+ * @param {{path: string, message: string, rule: string}[]} fields
+ * @returns {number}
+ */
+function boundedInt(value, path, min, max, fallback, fields) {
+  if (value === null) return fallback;
+  if (!/^\d+$/.test(value)) {
+    fields.push({ path, message: `${path} must be a non-negative integer.`, rule: 'finite_integer' });
+    return fallback;
+  }
+  const parsed = Number(value);
+  if (parsed < min || parsed > max) {
+    fields.push({ path, message: `${path} must be between ${min} and ${max}.`, rule: 'range' });
+    return fallback;
+  }
+  return parsed;
 }
 
 /**

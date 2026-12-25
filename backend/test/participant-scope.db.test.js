@@ -64,6 +64,14 @@ test('a participant sees only their own history; another learner gets not-found'
   const foreign = await listSessions(prisma, { mode: null, status: null, from: null, to: null, participantId: fixtureIds.b });
   assert.deepEqual(foreign, [], 'the other learner sees nothing');
 
+  // The page is bounded and stable (AUD-137): limit/offset slice the same order the full read returns.
+  const firstPage = await listSessions(prisma, { mode: null, status: null, from: null, to: null, participantId: fixtureIds.a, limit: 1, offset: 0 });
+  const secondPage = await listSessions(prisma, { mode: null, status: null, from: null, to: null, participantId: fixtureIds.a, limit: 1, offset: 1 });
+  assert.equal(firstPage.length, 1);
+  assert.equal(secondPage.length, 1);
+  assert.notEqual(firstPage[0].id, secondPage[0].id);
+  assert.equal(secondPage[0].id, own[1].id, 'offset 1 continues the same order');
+
   const admin = await listSessions(prisma, { mode: null, status: null, from: null, to: null });
   assert.equal(admin.length >= 2, true, 'the owner surface still sees every session');
 

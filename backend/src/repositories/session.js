@@ -410,10 +410,11 @@ async function requireSnapshot(prisma, sessionId) {
 
 /**
  * Session history (GET /sessions, API_ENDPOINTS §4), newest first, with each row's stored result total.
- * @param {{mode: string | null, status: string | null, from: string | null, to: string | null}} filter
+ * @param {{mode: string | null, status: string | null, from: string | null, to: string | null, participantId?: string | null,
+ *   limit?: number, offset?: number}} filter `limit` bounds the page (default 100); `offset` pages through history
  * @returns {Promise<object[]>} rows of `toSessionSummary`
  */
-export async function listSessions(prisma, { mode, status, from, to, participantId = null }) {
+export async function listSessions(prisma, { mode, status, from, to, participantId = null, limit = 100, offset = 0 }) {
   return prisma.$queryRaw`
     SELECT s."id", s."mode", s."status", s."packageId", s."packageVersion", s."examConfigId", s."startedAt",
            s."submittedAt", r."totalJson"
@@ -424,7 +425,8 @@ export async function listSessions(prisma, { mode, status, from, to, participant
       AND (${status}::text IS NULL OR s."status" = ${status}::text)
       AND (${from}::text IS NULL OR s."startedAt" >= ${from}::text)
       AND (${to}::text IS NULL OR s."startedAt" <= ${to}::text)
-    ORDER BY s."startedAt" DESC, s."id" DESC`;
+    ORDER BY s."startedAt" DESC, s."id" DESC
+    LIMIT ${limit}::int OFFSET ${offset}::int`;
 }
 
 /**

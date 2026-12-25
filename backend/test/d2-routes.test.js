@@ -339,6 +339,11 @@ test('GET /sessions: filters, derived status and the summary shape', async () =>
     assert.deepEqual(envelope.data.map((row) => [row.id, row.status, row.totalEarned]), [['s1', 'scored', 293], ['s2', 'open', null]]);
     assert.equal((await call(base, 'GET', '/sessions?mode=practice')).status, 400);
     assert.equal((await call(base, 'GET', '/sessions?from=nope')).status, 400);
+    // The page is bounded (AUD-137): an unbounded or nonsensical page is refused at the boundary.
+    for (const query of ['limit=0', 'limit=201', 'limit=abc', 'offset=-1', 'offset=abc']) {
+      assert.equal((await call(base, 'GET', `/sessions?${query}`)).status, 400, query);
+    }
+    assert.equal((await call(base, 'GET', '/sessions?limit=50&offset=100')).status, 200);
   } finally {
     await close();
   }
