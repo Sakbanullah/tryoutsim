@@ -68,10 +68,11 @@ function tripleKey(session) {
  * @param {import('../generated/prisma/client.ts').PrismaClient} prisma
  * @returns {Promise<object>}
  */
-export async function buildAnalyticsSnapshot(prisma) {
+export async function buildAnalyticsSnapshot(prisma, participantId = null) {
   const [sessions, competencies, deletions, answers] = await Promise.all([
     prisma.session.findMany({
-      where: { status: 'submitted', result: { isNot: null } },
+      // One learner's progress only; the admin view calls this without a participant (AUD-136).
+      where: { status: 'submitted', result: { isNot: null }, ...(participantId === null ? {} : { participantId }) },
       select: {
         id: true, submittedAt: true, examConfigId: true, configVersion: true, scoringVersion: true,
         result: { select: { byTestJson: true, byCompetencyJson: true, byQuestionJson: true } },
@@ -217,9 +218,10 @@ function medianResponseSeconds(elapsedMs) {
  * @param {string} competencyId
  * @returns {Promise<object>} TrendSeries
  */
-export async function buildTrendSeries(prisma, competencyId) {
+export async function buildTrendSeries(prisma, competencyId, participantId = null) {
   const sessions = await prisma.session.findMany({
-    where: { status: 'submitted', result: { isNot: null } },
+    // One learner's trend only; the admin view passes no participant (AUD-136).
+    where: { status: 'submitted', result: { isNot: null }, ...(participantId === null ? {} : { participantId }) },
     select: {
       id: true, submittedAt: true, examConfigId: true, configVersion: true, scoringVersion: true,
       result: { select: { byCompetencyJson: true } },

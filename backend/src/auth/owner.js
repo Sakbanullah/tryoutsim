@@ -9,6 +9,7 @@
 import { createHash, randomBytes, scrypt as scryptCallback, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
 import { AppError } from '../errors.js';
+import { sessionCookie } from './cookie.js';
 
 const scrypt = promisify(scryptCallback);
 
@@ -88,8 +89,7 @@ export function parseCookies(header) {
  * @returns {string}
  */
 export function ownerCookie(token, { secure = false, maxAgeSeconds = Math.floor(SESSION_TTL_MS / 1000) } = {}) {
-  const value = token === '' ? '' : encodeURIComponent(token);
-  return `${OWNER_COOKIE}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${token === '' ? 0 : maxAgeSeconds}${secure ? '; Secure' : ''}`;
+  return sessionCookie(OWNER_COOKIE, token, { secure, maxAgeSeconds });
 }
 
 /**

@@ -291,7 +291,7 @@ export async function planRoster(prisma, definition, config) {
  * @returns {Promise<{session: object, snapshotVersion: string, configResolution: 'pinned' | 'fallback' | 'resolved'}>}
  *   see `resolveConfig`
  */
-export async function createSession(prisma, { pkg, version }, mode, nowIso) {
+export async function createSession(prisma, { pkg, version }, mode, nowIso, participantId = null) {
   if (pkg.retiredAt !== null) throw conflict('package', 'package_retired', 'This package has been retired.');
   if (pkg.mode !== mode) throw conflict('session', 'mode_mismatch', 'The session mode must match the package mode.');
 
@@ -371,6 +371,7 @@ export async function createSession(prisma, { pkg, version }, mode, nowIso) {
           durationMs,
           startedAt: nowIso,
           submittedAt: null,
+          participantId,
         },
       });
       await tx.sessionSnapshot.create({ data: { sessionId, ...snapshot } });
@@ -387,8 +388,12 @@ export async function createSession(prisma, { pkg, version }, mode, nowIso) {
  * One session or `NOT_FOUND`.
  * @returns {Promise<object>}
  */
-export async function requireSession(prisma, sessionId) {
-  const session = await prisma.session.findUnique({ where: { id: sessionId } });
+export async function requireSession(prisma, sessionId, participantId = null) {
+  // With a participant, a foreign session is reported as missing: existence is never confirmed to another learner
+  // (AUD-136). The admin surface calls this without one and sees every session.
+  const session = participantId === null
+    ? await prisma.session.findUnique({ where: { id: sessionId } })
+    : await prisma.session.findFirst({ where: { id: sessionId, participantId } });
   if (!session) throw notFound('session', sessionId);
   return session;
 }
@@ -408,13 +413,14 @@ async function requireSnapshot(prisma, sessionId) {
  * @param {{mode: string | null, status: string | null, from: string | null, to: string | null}} filter
  * @returns {Promise<object[]>} rows of `toSessionSummary`
  */
-export async function listSessions(prisma, { mode, status, from, to }) {
+export async function listSessions(prisma, { mode, status, from, to, participantId = null }) {
   return prisma.$queryRaw`
     SELECT s."id", s."mode", s."status", s."packageId", s."packageVersion", s."examConfigId", s."startedAt",
            s."submittedAt", r."totalJson"
     FROM "session" s
     LEFT JOIN "score_result" r ON r."sessionId" = s."id"
-    WHERE (${mode}::text IS NULL OR s."mode" = ${mode}::text)
+    WHERE (${participantId}::text IS NULL OR s."participantId" = ${participantId}::text)
+      AND (${mode}::text IS NULL OR s."mode" = ${mode}::text)
       AND (${status}::text IS NULL OR s."status" = ${status}::text)
       AND (${from}::text IS NULL OR s."startedAt" >= ${from}::text)
       AND (${to}::text IS NULL OR s."startedAt" <= ${to}::text)

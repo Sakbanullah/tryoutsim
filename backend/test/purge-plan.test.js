@@ -19,6 +19,7 @@ test('a fresh start removes jobs, then sessions, then questions, then packages (
   assert.deepEqual(service.plan({ scope: 'all', targetIds: null }), [
     'generation_jobs',
     'sessions',
+    'participants',
     'questions',
     'packages',
   ]);
@@ -42,7 +43,7 @@ test('the plan never names a configuration phase: exam configs, providers, routi
   for (const scope of /** @type {const} */ (['all', 'package', 'question', 'job'])) {
     const phases = service.plan({ scope, targetIds: null });
     for (const phase of phases) {
-      assert.ok(['generation_jobs', 'questions', 'sessions', 'packages'].includes(phase), `${scope} plans an unknown phase ${phase}`);
+      assert.ok(['generation_jobs', 'questions', 'sessions', 'packages', 'participants'].includes(phase), `${scope} plans an unknown phase ${phase}`);
     }
   }
 });

@@ -26,13 +26,18 @@ Canonical authentication and identity posture. Product Owner decision 2026-12-26
 - The admin boundary is server-side (`src/auth/access.js`): management routes require the session, learner routes do
   not, and an unknown route defaults to admin. The client-side gate in Kelola is convenience, never the control.
 
-## 3. Participant identity (decided; implementation tracked as AUD-136)
+## 3. Participant identity
 
-- Separate cookie (`tryoutsim_participant`), separate table, `HttpOnly; SameSite=Lax`. It is not authentication: it
-  identifies one anonymous learner so their sessions belong to them and to no one else.
-- The token is random and only its hash is stored; it is rotated on a new browser profile and cannot be transferred
-  into an owner session.
-- Every session read/write will be scoped to the participant that owns it (today only the admin boundary is enforced). Session ids are never the only authorization.
+- Separate cookie (`tryoutsim_participant`), separate table, `HttpOnly; SameSite=Lax`, one year. It is not
+  authentication: it identifies one anonymous learner so their sessions belong to them and to no one else.
+- The token is a random 256-bit value; only its SHA-256 is stored. A missing, unknown or forged token is replaced by a
+  freshly issued participant, never reused. `lastSeenAt` is touched at most hourly.
+- The server issues the cookie on the first learner request and puts the participant id on the request. Every session
+  read, write, delete and both analytics reads (snapshot and trend) are filtered by it; a session owned by another
+  participant answers `404`, so existence is never confirmed. The owner surface passes no participant and still sees
+  every row.
+- A fresh start removes participant rows that no session points at; sessions themselves go through the sanctioned
+  delete path first. Session ids are never the only authorization.
 
 ## 4. Why learners never log in
 

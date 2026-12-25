@@ -49,7 +49,7 @@ async function serve({ secureCookie = false } = {}) {
   const server = createHttpServer({
     router,
     logger: silent,
-    authorize: async (req, method, path) =>
+    authorize: async (req, _res, method, path) =>
       !isAdminPath(method, path) || auth.authenticate(parseCookies(req.headers.cookie)[OWNER_COOKIE] ?? null),
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));

@@ -14,8 +14,8 @@
 import { AppError, notFound, validationError } from '../errors.js';
 import { parseBody } from '../domain/validate.js';
 import {
-  deleteSession, deletionImpact, listSessions, loadResult, loadReview, loadRunner, pauseSession, rescoreSession,
-  resumeSession, saveAnswer, submitSession, toSessionSummary,
+  deleteSession, deletionImpact, listSessions, loadResult, loadReview, loadRunner, pauseSession, requireSession,
+  rescoreSession, resumeSession, saveAnswer, submitSession, toSessionSummary,
 } from '../repositories/session.js';
 
 const OPTION_KEYS = Object.freeze(['A', 'B', 'C', 'D', 'E']);
@@ -91,8 +91,11 @@ export function decodeAnswerBody(body, { allowElapsed }) {
  * @param {{prisma: object, now: () => number, nowIso: () => string}} deps
  */
 export function registerSessionRoutes(router, { prisma, now, nowIso }) {
-  /** History, newest first; filters `mode`, `status`, `from`, `to` (200, 400). */
-  router.add('GET', '/sessions', async ({ query }) => {
+  /** The participant behind this request; `null` only on the owner surface, which sees every session. */
+  const participantOf = (req) => /** @type {any} */ (req)?.participantId ?? null;
+
+  /** History, newest first; filters `mode`, `status`, `from`, `to` (200, 400). One learner's entries only. */
+  router.add('GET', '/sessions', async ({ query, req }) => {
     const fields = [];
     const mode = query.get('mode');
     const status = query.get('status');
@@ -103,18 +106,19 @@ export function registerSessionRoutes(router, { prisma, now, nowIso }) {
       fields.push({ path: 'status', message: 'status must be open, submitted or blocked.', rule: 'enum' });
     }
     if (fields.length > 0) throw validationError(fields);
-    return { data: (await listSessions(prisma, { mode, status, from, to })).map(toSessionSummary) };
+    return { data: (await listSessions(prisma, { mode, status, from, to, participantId: participantOf(req) })).map(toSessionSummary) };
   });
 
   /**
    * Delete several entries. Per-session atomic: the delete function is called once per id (SCHEMA_CONTRACT_REVIEW
    * §1.3), and each outcome is reported instead of aborting the batch.
    */
-  router.add('POST', '/sessions/bulk-delete', async ({ body }) => {
+  router.add('POST', '/sessions/bulk-delete', async ({ body, req }) => {
     const input = parseBody(body, [{ name: 'sessionIds', required: true, kind: 'stringArray', minItems: 1, itemMax: 200 }]);
     const outcomes = [];
     for (const sessionId of /** @type {string[]} */ (input.sessionIds)) {
       try {
+        await requireSession(prisma, sessionId, participantOf(req));
         outcomes.push({ sessionId, deleted: await deleteSession(prisma, sessionId) });
       } catch (error) {
         if (!(error instanceof AppError)) throw error;
@@ -125,10 +129,14 @@ export function registerSessionRoutes(router, { prisma, now, nowIso }) {
   });
 
   /** Runner payload: frozen content, saved answers, clock state (200, 404, 409). */
-  router.add('GET', '/sessions/:id', async ({ params }) => ({ data: await loadRunner(prisma, params.id, now()) }));
+  router.add('GET', '/sessions/:id', async ({ params, req }) => {
+    await requireSession(prisma, params.id, participantOf(req));
+    return { data: await loadRunner(prisma, params.id, now()) };
+  });
 
   /** Autosave one answer, its flag and the clock in one write (200, 400, 404, 409). */
-  router.add('PATCH', '/sessions/:id/answers', async ({ params, body }) => {
+  router.add('PATCH', '/sessions/:id/answers', async ({ params, body, req }) => {
+    await requireSession(prisma, params.id, participantOf(req));
     const { answers, elapsedActiveMs } = decodeAnswerBody(body, { allowElapsed: true });
     const [answer] = answers;
     if (answers.length !== 1) throw validationError([{ path: 'answers', message: 'Autosave carries exactly one answer.', rule: 'max_items' }]);
@@ -145,43 +153,55 @@ export function registerSessionRoutes(router, { prisma, now, nowIso }) {
   });
 
   /** Persist active time, stop the clock (200, 404, 409). */
-  router.add('POST', '/sessions/:id/pause', async ({ params }) => {
+  router.add('POST', '/sessions/:id/pause', async ({ params, req }) => {
+    await requireSession(prisma, params.id, participantOf(req));
     const outcome = await pauseSession(prisma, params.id, now());
     return { data: { activeMs: outcome.activeMs, runningSince: outcome.runningSince } };
   });
 
   /** Re-arm the clock; reports expiry (200, 404, 409). */
-  router.add('POST', '/sessions/:id/resume', async ({ params }) => ({
-    data: await resumeSession(prisma, params.id, now(), nowIso()),
-  }));
+  router.add('POST', '/sessions/:id/resume', async ({ params, req }) => {
+    await requireSession(prisma, params.id, participantOf(req));
+    return { data: await resumeSession(prisma, params.id, now(), nowIso()) };
+  });
 
   /** Submit: score the frozen snapshot, freeze the answers (200, 400, 404, 409, 422). */
-  router.add('POST', '/sessions/:id/submit', async ({ params, body }) => {
+  router.add('POST', '/sessions/:id/submit', async ({ params, body, req }) => {
+    await requireSession(prisma, params.id, participantOf(req));
     const hasBody = body !== null && body !== undefined && Object.keys(/** @type {object} */ (body)).length > 0;
     const sheets = hasBody ? decodeAnswerBody(body, { allowElapsed: false }).answers : null;
     return { data: await submitSession(prisma, params.id, sheets, now(), nowIso()) };
   });
 
   /** Re-score on the same snapshot, or add a withheld verdict (200, 404, 409, 422). */
-  router.add('POST', '/sessions/:id/score', async ({ params }) => ({
-    data: await rescoreSession(prisma, params.id, now(), nowIso()),
-  }));
+  router.add('POST', '/sessions/:id/score', async ({ params, req }) => {
+    await requireSession(prisma, params.id, participantOf(req));
+    return { data: await rescoreSession(prisma, params.id, now(), nowIso()) };
+  });
 
   /** Stored result, never recomputed (200, 404). */
-  router.add('GET', '/sessions/:id/result', async ({ params }) => ({ data: await loadResult(prisma, params.id) }));
+  router.add('GET', '/sessions/:id/result', async ({ params, req }) => {
+    await requireSession(prisma, params.id, participantOf(req));
+    return { data: await loadResult(prisma, params.id) };
+  });
 
   /** Frozen content + matched explanation for up to 20 roster ids (200, 400, 404, 409). */
-  router.add('GET', '/sessions/:id/questions', async ({ params, query }) => ({
+  router.add('GET', '/sessions/:id/questions', async ({ params, query, req }) => {
+    await requireSession(prisma, params.id, participantOf(req));
     // `ids` is a comma-separated list (§7.7). Repeated `?ids=a&ids=b` is joined the same way so one reader
     // (`parseReviewIds`) validates both spellings.
-    data: await loadReview(prisma, params.id, query.getAll('ids').join(',')),
-  }));
+    return { data: await loadReview(prisma, params.id, query.getAll('ids').join(',')) };
+  });
 
   /** What deleting this entry changes (200, 404). */
-  router.add('GET', '/sessions/:id/deletion-impact', async ({ params }) => ({ data: await deletionImpact(prisma, params.id) }));
+  router.add('GET', '/sessions/:id/deletion-impact', async ({ params, req }) => {
+    await requireSession(prisma, params.id, participantOf(req));
+    return { data: await deletionImpact(prisma, params.id) };
+  });
 
   /** Delete one history entry through `tryoutsim.delete_session` (204, 404). */
-  router.add('DELETE', '/sessions/:id', async ({ params }) => {
+  router.add('DELETE', '/sessions/:id', async ({ params, req }) => {
+    await requireSession(prisma, params.id, participantOf(req));
     if (!(await deleteSession(prisma, params.id))) throw notFound('session', params.id);
     return { status: 204, data: null };
   });

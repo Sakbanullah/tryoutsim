@@ -346,6 +346,8 @@ test('GET /sessions: filters, derived status and the summary shape', async () =>
 
 test('DELETE /sessions/:id: 204 through the delete function, 404 when it reports nothing', async () => {
   const prisma = fakePrisma();
+  // The route checks ownership first, so the entry the test deletes must exist (AUD-136).
+  prisma.state.sessions.push({ id: 's1', mode: 'tryout', status: 'submitted', participantId: null });
   const { base, close } = await serve(routerWith(prisma));
   try {
     assert.equal((await call(base, 'DELETE', '/sessions/s1')).status, 204);
@@ -358,13 +360,21 @@ test('DELETE /sessions/:id: 204 through the delete function, 404 when it reports
 
 test('POST /sessions/bulk-delete: per-session outcomes', async () => {
   const prisma = fakePrisma();
+  // Ownership is checked per id before the delete, so the two deletable entries must exist (AUD-136).
+  prisma.state.sessions.push(
+    { id: 's1', mode: 'tryout', status: 'submitted', participantId: null },
+    { id: 's3', mode: 'latihan', status: 'submitted', participantId: null },
+  );
   const { base, close } = await serve(routerWith(prisma));
   try {
     const { status, envelope } = await call(base, 'POST', '/sessions/bulk-delete', { sessionIds: ['s1', 'missing', 's3'] });
     assert.equal(status, 200);
     assert.equal(envelope.data.deletedCount, 2);
     assert.deepEqual(envelope.data.outcomes, [
-      { sessionId: 's1', deleted: true }, { sessionId: 'missing', deleted: false }, { sessionId: 's3', deleted: true },
+      { sessionId: 's1', deleted: true },
+      // A missing id is refused by the ownership check, so the outcome names that cause (AUD-136).
+      { sessionId: 'missing', deleted: false, error: { code: 'NOT_FOUND', reason: null } },
+      { sessionId: 's3', deleted: true },
     ]);
     assert.equal((await call(base, 'POST', '/sessions/bulk-delete', { sessionIds: ['s1', 'missing', 's3'] })).status, 200);
     for (const body of [{ sessionIds: [] }, {}, { sessionIds: 's1' }, { sessionIds: ['a', 'a'] }]) {

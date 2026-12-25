@@ -17,6 +17,7 @@ import { assertMigrationsApplied } from './db/migrations.js';
 import { createHttpServer } from './http/server.js';
 import { createShutdown } from './shutdown.js';
 import { createOwnerAuth, OWNER_COOKIE, parseCookies } from './auth/owner.js';
+import { createParticipantStore } from './auth/participant.js';
 import { isAdminPath } from './auth/access.js';
 import { buildRouter, createAiServices } from './routes/index.js';
 import { PrismaPg } from '@prisma/adapter-pg';
@@ -133,6 +134,7 @@ async function main() {
   }
 
   const ownerAuth = createOwnerAuth({ prisma });
+  const participants = createParticipantStore({ prisma, secure: config.cookieSecure });
   const router = buildRouter({
     pool,
     prisma,
@@ -145,9 +147,17 @@ async function main() {
   });
   const server = createHttpServer({
     router,
-    authorize: async (req, method, path) => {
-      if (!isAdminPath(method, path)) return true;
-      return ownerAuth.authenticate(parseCookies(req.headers.cookie)[OWNER_COOKIE] ?? null);
+    authorize: async (req, res, method, path) => {
+      if (isAdminPath(method, path)) {
+        return ownerAuth.authenticate(parseCookies(req.headers.cookie)[OWNER_COOKIE] ?? null);
+      }
+      // A learner is identified, never authenticated (AUD-136): the cookie is issued on the first learner request.
+      if (!path.startsWith('/auth/')) {
+        const { participantId, setCookie } = await participants.resolve(req.headers.cookie);
+        if (setCookie !== null) res.setHeader('set-cookie', setCookie);
+        /** @type {any} */ (req).participantId = participantId;
+      }
+      return true;
     },
   });
   await new Promise((resolve, reject) => {

@@ -160,8 +160,9 @@ function send(res, status, body) {
  * @param {object} options
  * @param {ReturnType<import('./router.js').createRouter>} options.router
  * @param {{info: Function, error: Function}} [options.logger]
- * @param {(req: import('node:http').IncomingMessage, method: string, path: string) => Promise<boolean>} [options.authorize]
- *   the admin boundary; omitted only by tests that exercise a router in isolation
+ * @param {(req: import('node:http').IncomingMessage, res: import('node:http').ServerResponse, method: string, path: string) => Promise<boolean>} [options.authorize]
+ *   the auth boundary; it may set response headers (the participant cookie) before the handler runs. Omitted only by
+ *   tests that exercise a router in isolation
  * @returns {import('node:http').Server}
  */
 export function createHttpServer({ router, logger = console, authorize = async () => true }) {
@@ -181,7 +182,7 @@ export function createHttpServer({ router, logger = console, authorize = async (
       if (match === null) {
         throw new AppError('NOT_FOUND', 'No such route.', { resource: 'route', id: url.pathname });
       }
-      if (!(await authorize(req, method, url.pathname.slice('/api/v1'.length)))) {
+      if (!(await authorize(req, res, method, url.pathname.slice('/api/v1'.length)))) {
         throw new AppError('UNAUTHENTICATED', 'Sign in as the owner to use this route.');
       }
       if ('allowed' in match) {

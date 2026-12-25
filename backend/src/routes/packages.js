@@ -42,7 +42,7 @@ export function registerPackageRoutes(router, { prisma, pool, now, nowIso, isJob
   });
 
   /** Start a session: roster, config binding and snapshot in one transaction (201, 400, 404, 409). */
-  router.add('POST', '/packages/:id/sessions', async ({ params, body }) => {
+  router.add('POST', '/packages/:id/sessions', async ({ params, body, req }) => {
     const input = parseBody(body, [
       { name: 'mode', required: true, kind: 'enum', values: ['tryout', 'latihan'] },
       { name: 'packageVersion', kind: 'int', min: 1 },
@@ -54,7 +54,13 @@ export function registerPackageRoutes(router, { prisma, pool, now, nowIso, isJob
     const found = await findPackage(prisma, params.id, version);
     if (!found) throw notFound('package_version', `${params.id}@${version ?? 'current'}`);
 
-    const { session, configResolution } = await createSession(prisma, found, /** @type {'tryout' | 'latihan'} */ (input.mode), nowIso());
+    const { session, configResolution } = await createSession(
+      prisma,
+      found,
+      /** @type {'tryout' | 'latihan'} */ (input.mode),
+      nowIso(),
+      /** @type {any} */ (req)?.participantId ?? null,
+    );
     return {
       status: 201,
       data: {

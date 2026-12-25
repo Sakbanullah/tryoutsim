@@ -250,6 +250,16 @@ export function createPurgeService({ pool, isJobRunning = () => false, logger = 
       });
     }
 
+    // ── participants (after sessions: the FK cascades, so only rows no session points at are left) ──────
+    if (scope === 'all') {
+      phases.push({
+        key: 'participants',
+        label: 'Identitas peserta tanpa riwayat',
+        count: () => scalar(pool, `SELECT count(*) AS n FROM "participant" WHERE NOT EXISTS (SELECT 1 FROM "session" WHERE "session"."participantId" = "participant"."id")`),
+        remove: (tx) => remove(tx, `DELETE FROM "participant" WHERE NOT EXISTS (SELECT 1 FROM "session" WHERE "session"."participantId" = "participant"."id")`),
+      });
+    }
+
     // ── questions (after sessions: `answer_sheet` is gone, so no question is still referenced) ──────────
     if (scope === 'all' || scope === 'question') {
       const questionWhere = scope === 'question' ? { sql: '"id" = ANY($1::text[])', params } : { sql: 'TRUE', params: [] };

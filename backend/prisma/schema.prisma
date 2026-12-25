@@ -241,14 +241,29 @@ model Session {
   durationMs     Int?
   startedAt      String
   submittedAt    String?
+  participantId  String?
 
-  examConfig ExamConfig @relation(fields: [examConfigId], references: [id], onDelete: Restrict)
-  package    Package    @relation(fields: [packageId], references: [id], onDelete: Restrict)
-  snapshot   SessionSnapshot?
-  answers    AnswerSheet[]
-  result     ScoreResult?
+  examConfig  ExamConfig  @relation(fields: [examConfigId], references: [id], onDelete: Restrict)
+  package     Package     @relation(fields: [packageId], references: [id], onDelete: Restrict)
+  participant Participant? @relation(fields: [participantId], references: [id], onDelete: Cascade)
+  snapshot    SessionSnapshot?
+  answers     AnswerSheet[]
+  result      ScoreResult?
 
+  @@index([participantId, startedAt])
   @@map("session")
+}
+
+/// One anonymous learner (PO decision 2026-12-26, AUD-136): an opaque cookie, never an account. Only the token's
+/// SHA-256 is stored.
+model Participant {
+  id         String    @id
+  tokenHash  String    @unique
+  createdAt  String
+  lastSeenAt String
+  sessions   Session[]
+
+  @@map("participant")
 }
 
 model SessionSnapshot {

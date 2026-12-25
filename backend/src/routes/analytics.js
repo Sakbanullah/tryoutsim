@@ -99,15 +99,17 @@ const DRILL_ITEM_COUNT = 10;
  */
 export function registerAnalyticsRoutes(router, { prisma, pool, nowIso: clock }) {
   /** The whole-set snapshot (200; 200 with empty cells when nothing has been scored yet). */
-  router.add('GET', '/analytics', async () => ({ data: await buildAnalyticsSnapshot(prisma) }));
+  router.add('GET', '/analytics', async ({ req }) => ({
+    data: await buildAnalyticsSnapshot(prisma, /** @type {any} */ (req)?.participantId ?? null),
+  }));
 
   /** One competency's trend series (200, 400). */
-  router.add('GET', '/analytics/trends', async ({ query }) => {
+  router.add('GET', '/analytics/trends', async ({ query, req }) => {
     const competencyId = query.get('competencyId');
     if (competencyId === null || !isTaxonomyIdFormat(competencyId)) {
       throw validationError([{ path: 'competencyId', message: 'competencyId is required.', rule: 'format' }]);
     }
-    return { data: await buildTrendSeries(prisma, competencyId) };
+    return { data: await buildTrendSeries(prisma, competencyId, /** @type {any} */ (req)?.participantId ?? null) };
   });
 
   /** The material offer for one competency (200, 400). */
@@ -125,7 +127,7 @@ export function registerAnalyticsRoutes(router, { prisma, pool, nowIso: clock })
    * 10 or all available, whichever is smaller (§5 "with the repeat count stated before starting"
    * — the count travels in the package definition and the session runner's repeat fields).
    */
-  router.add('POST', '/recommendations/drill', async ({ body }) => {
+  router.add('POST', '/recommendations/drill', async ({ body, req }) => {
     const input = parseBody(body, [{ name: 'competencyIds', required: true, kind: 'stringArray', minItems: 1, itemMax: 50 }]);
     const competencyIds = /** @type {string[]} */ (input.competencyIds);
     const fields = await checkDrillCompetencies(pool, competencyIds);
@@ -151,7 +153,7 @@ export function registerAnalyticsRoutes(router, { prisma, pool, nowIso: clock })
         definitionJson: JSON.stringify({ kind: 'submateri', test, itemCount: DRILL_ITEM_COUNT, competencyIds, repeatPolicy: 'allow_repeat' }),
       },
     });
-    const { session } = await createSession(prisma, { pkg, version }, 'latihan', clock());
+    const { session } = await createSession(prisma, { pkg, version }, 'latihan', clock(), /** @type {any} */ (req)?.participantId ?? null);
     return { status: 201, data: { sessionId: session.id, packageId } };
   });
 }
