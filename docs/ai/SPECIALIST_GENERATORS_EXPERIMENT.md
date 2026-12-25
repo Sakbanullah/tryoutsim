@@ -266,6 +266,21 @@ Verification: a 3-item TKP job on `@5` produced 3/3 in 292 s with zero `schema_v
 all three stored candidates carried A–E in `optionRationale` and `answerKey.optionJustifications`.
 Its two rejects were judge reasons, one of them the new language rule catching "Tindakan paling tepat?".
 
+## Run 6: TKP key text derived from the rationale (2026-12-25)
+
+Prompt v5 asked TKP to write the same five sentences twice, and the smoke run showed the model
+writing two different versions of each one: acceptable to the contract, but two sources of truth for
+the same weight. The Product Owner chose derivation.
+
+- `normalizeReviewedCandidate` copies `optionRationale` A–E into `answerKey.optionJustifications` for
+  TKP and ignores whatever key text the candidate supplied (AUD-114).
+- `question.twk_2026@6` stops asking for the field: the TKP key example carries only `optionScores`,
+  `unansweredScore` and `maxScore`.
+- Stored keys, V-13 and every downstream read are unchanged; `@5` and earlier stay selectable for a
+  job already on them.
+
+Verified by tests and by a TKP smoke job, then the smoke questions were deleted.
+
 ## Verification
 
 `node --test test/specialist-generation.test.js` (7 tests): judge verdict rules,
