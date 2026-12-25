@@ -1,43 +1,51 @@
 # Authentication
 
-Canonical evaluation of whether (and when) the app needs authentication. Outcome: **no auth for
-MVP** ([ADR-009](../architecture/ARCHITECTURE_DECISIONS.md)). This file documents the reasoning so it
-is a decision, not an omission.
+Canonical authentication and identity posture. Product Owner decision 2026-12-26 (AUD-135) replaces the original
+"no auth" decision (ADR-009) for the admin surface; learners still never create an account.
 
 ---
 
-## 1. Context
+## 1. Actors
 
-Local-first, single-user, loopback-bound. The only person who can reach the app is the person in
-front of the machine ([SECURITY](../architecture/SECURITY.md) §1).
+| Actor | Identity | Credential |
+|---|---|---|
+| Owner (admin) | the person who installs and manages the app | password → server-side session cookie |
+| Participant (learner) | one browser doing tryouts and latihan | opaque server-issued participant cookie |
+| Anonymous visitor | a browser with no cookie | read-only public routes; a participant cookie is issued on first learner request |
 
-## 2. What "no auth" actually means
+## 2. Owner admin
 
-- No login, no session, no user table, no roles, no account management.
-- The "owner" is whoever runs the process; identity is implicit.
-- The API has no auth header and never issues credentials.
+- One credential row (`owner_credential`, id `owner`). The password is at least 12 characters and stored only as a
+  scrypt hash with the parameters and per-row salt embedded (`scrypt$N$r$p$salt$key`). Plaintext never reaches the
+  database, a log or a response.
+- `POST /auth/setup` is allowed only while no credential exists. `POST /auth/login` verifies in constant time and
+  creates a session. `POST /auth/password` requires the current password and drops every session.
+- Five failed attempts per client per 15 minutes are refused with `429 RATE_LIMITED`; a success clears the count.
+- Sessions: 8-hour fixed lifetime, random 256-bit token in an `HttpOnly; SameSite=Lax` cookie (`tryoutsim_owner`),
+  only the token's SHA-256 stored. `Secure` is added when the deployment is behind TLS (`COOKIE_SECURE=true`).
+- The admin boundary is server-side (`src/auth/access.js`): management routes require the session, learner routes do
+  not, and an unknown route defaults to admin. The client-side gate in Kelola is convenience, never the control.
 
-## 3. Threat conditions that would change this
+## 3. Participant identity (decided; implementation tracked as AUD-136)
 
-Auth becomes necessary **only if** one of these becomes true:
+- Separate cookie (`tryoutsim_participant`), separate table, `HttpOnly; SameSite=Lax`. It is not authentication: it
+  identifies one anonymous learner so their sessions belong to them and to no one else.
+- The token is random and only its hash is stored; it is rotated on a new browser profile and cannot be transferred
+  into an owner session.
+- Every session read/write will be scoped to the participant that owns it (today only the admin boundary is enforced). Session ids are never the only authorization.
+
+## 4. Why learners never log in
+
+A password for a learner would add a secret that protects a browser the person already controls, while making the
+first tryout require an account. The participant cookie gives isolation without a login. The owner password protects
+the management surface, which is the part that can change the bank, configs, keys and the database itself.
+
+## 5. Threat conditions that would change this
 
 | condition | then |
 |---|---|
-| Binding changes from loopback to LAN/remote | add a local access token / host allowlist first |
-| Multiple OS users must share one install with isolation | per-user data dir + OS user separation, not a login |
-| A secret must be executable remotely | move computation local, don't expose the key |
+| Remote/LAN binding | keep `COOKIE_SECURE=true`, require TLS, and keep the Host allowlist |
+| Multiple owners or roles | add roles and per-route authorization, not a shared password |
+| A learner must resume on another device | add an explicit export/import token, never a password |
 
-None are true for MVP. MVP scope keeps `127.0.0.1` binding and single-user
-([MVP_SCOPE](../product/MVP_SCOPE.md) §2).
-
-## 4. Why not a login "just in case"
-
-- A login adds a password/secret to protect a machine the user already unlocks (no-single-secret-win).
-- It does not reduce the realistic threats in the threat model ([SECURITY](../architecture/SECURITY.md) §1);
-  those are mitigated by loopback binding + same-origin + minimal deps.
-- Account state violates the no-cloud/single-user constraint ([PRD](../product/PRD.md) §4 O-6).
-
-## 5. Boundary
-
-Provider API keys are **not** app authentication — they are outbound credentials to the AI provider,
-handled by [SECRETS.md](./SECRETS.md), never by an auth/login system.
+Provider API keys remain outbound credentials, handled by [SECRETS.md](./SECRETS.md), never by this login.

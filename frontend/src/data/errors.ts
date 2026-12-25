@@ -3,6 +3,8 @@ import type { ChangeEntry, ErrorCode, FieldError, Outcome, PreflightError } from
 /** The typed failure a route can return; every failure is narrowed once, here (§5 of the contracts). */
 export type Failure =
   | { status: 400; code: 'VALIDATION_FAILED'; fields: FieldError[] }
+  /** The owner cookie is absent or expired; signing in again is the only fix. */
+  | { status: 401; code: 'UNAUTHENTICATED'; message: string }
   | { status: 404; code: 'NOT_FOUND'; what: string }
   | { status: 409; code: 'CONFLICT'; reason: string }
   /** A 5xx the backend answered itself (no provider call): the route names what it is, e.g. `INTERNAL`. */
@@ -27,6 +29,7 @@ export function toOutcome<T>(failure: Failure): Outcome<T> {
   if (failure.status === 400 && failure.code === 'VALIDATION_FAILED') {
     return { kind: 'validation', fields: failure.fields }
   }
+  if (failure.status === 401) return { kind: 'unavailable', reason: 'Sesi owner sudah berakhir. Masuk kembali untuk membuka Kelola.' }
   if (failure.status === 404) return { kind: 'notFound' }
   if (failure.status === 409 && 'reason' in failure) {
     return { kind: 'conflict', reason: failure.reason }

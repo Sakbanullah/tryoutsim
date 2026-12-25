@@ -16,6 +16,8 @@ import { createPool, ping } from './db/pool.js';
 import { assertMigrationsApplied } from './db/migrations.js';
 import { createHttpServer } from './http/server.js';
 import { createShutdown } from './shutdown.js';
+import { createOwnerAuth, OWNER_COOKIE, parseCookies } from './auth/owner.js';
+import { isAdminPath } from './auth/access.js';
 import { buildRouter, createAiServices } from './routes/index.js';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from './generated/prisma/client.ts';
@@ -130,6 +132,7 @@ async function main() {
     }));
   }
 
+  const ownerAuth = createOwnerAuth({ prisma });
   const router = buildRouter({
     pool,
     prisma,
@@ -137,8 +140,16 @@ async function main() {
     generation: ai.generation,
     purge: true,
     isJobRunning: ai.isJobRunning,
+    ownerAuth,
+    cookieSecure: config.cookieSecure,
   });
-  const server = createHttpServer({ router });
+  const server = createHttpServer({
+    router,
+    authorize: async (req, method, path) => {
+      if (!isAdminPath(method, path)) return true;
+      return ownerAuth.authenticate(parseCookies(req.headers.cookie)[OWNER_COOKIE] ?? null);
+    },
+  });
   await new Promise((resolve, reject) => {
     server.once('error', reject);
     server.listen(config.port, config.host, () => resolve(undefined));

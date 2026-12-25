@@ -33,12 +33,13 @@ import { registerNotificationRoutes } from './notifications.js';
 import { registerAnalyticsRoutes } from './analytics.js';
 import { registerBootstrapRoutes } from './bootstrap.js';
 import { registerPurgeRoutes } from './purge.js';
+import { registerAuthRoutes } from './auth.js';
 
 /**
  * Build the router with every domain mounted.
  * @param {{pool: import('pg').Pool, prisma?: any, now?: () => number, nowIso?: () => string,
- *   providerStore?: any, fetchImpl?: typeof fetch, generation?: any,
- *   materialGeneration?: any}} deps
+ *   providerStore?: any, fetchImpl?: typeof fetch, generation?: any, materialGeneration?: any,
+ *   ownerAuth?: any, cookieSecure?: boolean}} deps
  * @returns {ReturnType<typeof createRouter>}
  */
 export function buildRouter(deps) {
@@ -50,6 +51,7 @@ export function buildRouter(deps) {
   const clock = deps.nowIso ?? (() => new Date().toISOString());
 
   registerHealthRoutes(router, pool);
+  if (deps.ownerAuth !== undefined) registerAuthRoutes(router, { auth: deps.ownerAuth, secureCookie: deps.cookieSecure === true });
   registerBootstrapRoutes(router, { pool, prisma, providerStore: deps.providerStore });
   registerTaxonomyRoutes(router, { pool });
   registerExamConfigRoutes(router, { prisma, nowIso: clock });

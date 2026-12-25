@@ -16,6 +16,7 @@ import QuestionList from './features/lainnya/QuestionList'
 import QuestionDetail from './features/lainnya/QuestionDetail'
 import ProgresPage from './features/progres/ProgresPage'
 import CompetencyDetail from './features/progres/CompetencyDetail'
+import { OwnerGate } from './features/owner/OwnerGate'
 
 /**
  * The learner routes and every Kelola screen of FRONTEND_PAGE_SPECIFICATIONS §10–§19, plus one
@@ -36,9 +37,9 @@ export default function App() {
             pointed here from Latihan, so the routes are registered rather than left dangling. */}
         <Route path="/progres" element={<Layout><ProgresPage /></Layout>} />
         <Route path="/progres/kompetensi/:id" element={<Layout><CompetencyDetail /></Layout>} />
-        <Route path="/lainnya" element={<Layout><LainnyaPage /></Layout>} />
-        <Route path="/lainnya/soal" element={<Layout><QuestionList /></Layout>} />
-        <Route path="/lainnya/soal/:id" element={<Layout><QuestionDetail /></Layout>} />
+        <Route path="/lainnya" element={<Layout><OwnerGate><LainnyaPage /></OwnerGate></Layout>} />
+        <Route path="/lainnya/soal" element={<Layout><OwnerGate><QuestionList /></OwnerGate></Layout>} />
+        <Route path="/lainnya/soal/:id" element={<Layout><OwnerGate><QuestionDetail /></OwnerGate></Layout>} />
         <Route path="*" element={<Layout><NotFound /></Layout>} />
       </Routes>
       <DevPanel />

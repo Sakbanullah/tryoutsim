@@ -1,7 +1,8 @@
 import { Link } from 'react-router-dom'
-import { Panel } from '../../ui/ui'
+import { Button, Panel } from '../../ui/ui'
 import { PageHeader } from '../../ui/page'
 import { IconArrowUpRight, IconBook } from '../../ui/icons'
+import { useOwnerSession } from '../owner/OwnerGate'
 
 /**
  * Lainnya (`/lainnya`) — PAGE_SPECIFICATIONS §10. The Kelola group plus Tentang; no account section,
@@ -18,12 +19,13 @@ const ITEMS = [
 ]
 
 export default function LainnyaPage() {
+  const { logout } = useOwnerSession()
   return (
     <div className="animate-rise space-y-6">
       <PageHeader
         eyebrow="Lainnya"
         title="Kelola dan pengaturan"
-        lead="Semua pengaturan bisa diubah dari perangkat ini. Aplikasi ini tidak memakai akun."
+        lead="Semua pengaturan bisa diubah dari perangkat ini setelah masuk sebagai owner. Peserta tidak perlu akun."
       />
 
       <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_360px] xl:items-start">
@@ -70,13 +72,18 @@ export default function LainnyaPage() {
             </div>
             <div className="flex items-center justify-between gap-3">
               <dt className="text-muted">Akun</dt>
-              <dd className="font-medium">Tidak diperlukan</dd>
+              <dd className="font-medium">Owner dengan kata sandi</dd>
             </div>
             <div className="flex items-center justify-between gap-3">
               <dt className="text-muted">Data</dt>
               <dd className="font-medium">Tersimpan di perangkat ini</dd>
             </div>
           </dl>
+          <div className="mt-5 border-t border-border-strong/60 pt-4">
+            <Button variant="secondary" size="sm" onClick={() => void logout()}>
+              Keluar dari owner
+            </Button>
+          </div>
           <div className="mt-5 space-y-2.5 border-t border-border-strong/60 pt-4 text-sm">
           </div>
         </Panel>

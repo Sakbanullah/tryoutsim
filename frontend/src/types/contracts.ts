@@ -8,6 +8,7 @@ export type Test = 'TWK' | 'TIU' | 'TKP'
 
 export type ErrorCode =
   | 'VALIDATION_FAILED'
+  | 'UNAUTHENTICATED'
   | 'NOT_FOUND'
   | 'CONFLICT'
   | 'PROVIDER_UNAVAILABLE'

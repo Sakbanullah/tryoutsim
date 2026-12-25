@@ -157,10 +157,14 @@ function send(res, status, body) {
 /**
  * Build the HTTP server.
  *
- * @param {{router: ReturnType<import('./router.js').createRouter>, logger?: {info: Function, error: Function}}} options
+ * @param {object} options
+ * @param {ReturnType<import('./router.js').createRouter>} options.router
+ * @param {{info: Function, error: Function}} [options.logger]
+ * @param {(req: import('node:http').IncomingMessage, method: string, path: string) => Promise<boolean>} [options.authorize]
+ *   the admin boundary; omitted only by tests that exercise a router in isolation
  * @returns {import('node:http').Server}
  */
-export function createHttpServer({ router, logger = console }) {
+export function createHttpServer({ router, logger = console, authorize = async () => true }) {
   return createServer(async (req, res) => {
     const requestId = newRequestId();
     const startedAt = Date.now();
@@ -177,6 +181,9 @@ export function createHttpServer({ router, logger = console }) {
       if (match === null) {
         throw new AppError('NOT_FOUND', 'No such route.', { resource: 'route', id: url.pathname });
       }
+      if (!(await authorize(req, method, url.pathname.slice('/api/v1'.length)))) {
+        throw new AppError('UNAUTHENTICATED', 'Sign in as the owner to use this route.');
+      }
       if ('allowed' in match) {
         res.setHeader('allow', match.allowed.join(', '));
         throw new AppError('CONFLICT', 'Method not allowed for this route.', {
@@ -188,7 +195,10 @@ export function createHttpServer({ router, logger = console }) {
       assertClientHeader(req, method);
       assertJsonContentType(req, method);
       const body = method === 'GET' || method === 'HEAD' ? undefined : await readJson(req);
-      const { status = 200, data } = await match.handler({ params: match.params, body, query: url.searchParams });
+      const { status = 200, data, headers } = await match.handler({ params: match.params, body, query: url.searchParams, req });
+      if (headers !== undefined && headers !== null) {
+        for (const [name, value] of Object.entries(headers)) res.setHeader(name, String(value));
+      }
       if (status === 204) {
         res.writeHead(204, { 'cache-control': 'no-store', ...SECURITY_HEADERS });
         res.end();

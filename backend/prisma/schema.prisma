@@ -202,6 +202,30 @@ model Competency {
   @@map("competency")
 }
 
+
+/// The single owner (PO decision 2026-12-26). The password is a scrypt hash; no participant identity lives here.
+model OwnerCredential {
+  id           String         @id
+  passwordHash String
+  createdAt    String
+  updatedAt    String
+  sessions     OwnerSession[]
+
+  @@map("owner_credential")
+}
+
+/// A server-side owner session. Only the SHA-256 of the cookie value is stored.
+model OwnerSession {
+  tokenHash String         @id
+  ownerId   String
+  createdAt String
+  expiresAt String
+  owner     OwnerCredential @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+
+  @@index([expiresAt])
+  @@map("owner_session")
+}
+
 model Session {
   id             String @id
   examConfigId   String

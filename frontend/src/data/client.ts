@@ -44,6 +44,12 @@ import type { ProviderTestResult } from '../types/contracts'
 export type ApiClient = {
   bootstrap(): Promise<Result<BootstrapResponse>>
 
+  /** Owner session state from the `HttpOnly` cookie; the token itself is never readable here. */
+  authStatus(): Promise<Result<{ configured: boolean; authenticated: boolean }>>
+  loginOwner(password: string): Promise<Result<{ authenticated: boolean }>>
+  setupOwner(password: string): Promise<Result<{ authenticated: boolean }>>
+  logoutOwner(): Promise<Result<{ authenticated: boolean }>>
+
   examConfigs(): Promise<Result<ExamConfig[]>>
   examConfig(id: string): Promise<Result<ExamConfig>>
   approveConfig(

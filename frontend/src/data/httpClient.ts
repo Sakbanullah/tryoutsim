@@ -76,6 +76,8 @@ function toFailure(status: number, body: unknown, retryAfter: string | null): Fa
       return { status: 400, code, fields: details?.fields ?? [] }
     case 'NOT_FOUND':
       return { status: 404, code, what: details?.resource ?? 'resource' }
+    case 'UNAUTHENTICATED':
+      return { status: 401, code, message: error?.message ?? 'Sign in as the owner.' }
     case 'CONFLICT':
       return { status: 409, code, reason: details?.reason ?? 'unknown' }
     case 'PREFLIGHT_FAILED':
@@ -293,6 +295,23 @@ function buildClient(): ApiClient {
     async bootstrap() {
       // The payload carries no `examConfigs` (decision B3: the learner never selects a config), matching the type.
       return request<BootstrapResponse>('GET', '/bootstrap')
+    },
+
+    // ── owner session ──────────────────────────────────────────────────────────────────────────────────────
+    async authStatus() {
+      return request<{ configured: boolean; authenticated: boolean }>('GET', '/auth/status')
+    },
+    async loginOwner(password) {
+      const res = await request<{ authenticated: boolean }>('POST', '/auth/login', { password })
+      return res.ok ? ok({ authenticated: res.data.authenticated }) : res
+    },
+    async setupOwner(password) {
+      const res = await request<{ authenticated: boolean }>('POST', '/auth/setup', { password })
+      return res.ok ? ok({ authenticated: res.data.authenticated }) : res
+    },
+    async logoutOwner() {
+      const res = await request<{ authenticated: boolean }>('POST', '/auth/logout')
+      return res.ok ? ok({ authenticated: res.data.authenticated }) : res
     },
 
     // ── configs ────────────────────────────────────────────────────────────────────────────────────────────

@@ -10,6 +10,7 @@
 /** `code` → HTTP status. Keep in sync with API_SPECIFICATION §4. */
 export const ERROR_STATUS = Object.freeze({
   VALIDATION_FAILED: 400,
+  UNAUTHENTICATED: 401,
   MISDIRECTED_REQUEST: 421,
   NOT_FOUND: 404,
   CONFLICT: 409,

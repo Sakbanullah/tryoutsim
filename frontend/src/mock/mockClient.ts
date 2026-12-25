@@ -246,6 +246,9 @@ const bootstrap = (): BootstrapResponse => ({
 
 const wait = () => new Promise<void>((r) => setTimeout(r, 220))
 
+/** The fixture is already "signed in"; the mock has no cookie and no server-side session. */
+let mockOwnerSignedIn = true
+
 /**
  * Advances a job one poll step: `queued` → `running`, then one more stored question per call until the
  * requested count is reached (`done`). A stored question is a normal bank question (AUD-95): the mock adds it
@@ -406,6 +409,30 @@ export const mockClient: ApiClient = {
   async bootstrap() {
     await wait()
     return ok(bootstrap())
+  },
+
+  // ── owner session ─────────────────────────────────────────────────────────────────────────────────────
+  async authStatus() {
+    await wait()
+    return ok({ configured: true, authenticated: mockOwnerSignedIn })
+  },
+
+  async loginOwner() {
+    await wait()
+    mockOwnerSignedIn = true
+    return ok({ authenticated: true })
+  },
+
+  async setupOwner() {
+    await wait()
+    mockOwnerSignedIn = true
+    return ok({ authenticated: true })
+  },
+
+  async logoutOwner() {
+    await wait()
+    mockOwnerSignedIn = false
+    return ok({ authenticated: false })
   },
 
   async examConfigs() {

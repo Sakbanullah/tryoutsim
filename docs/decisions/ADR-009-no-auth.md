@@ -1,6 +1,6 @@
 # ADR-009 — No authentication
 
-- **Status**: Accepted
+- **Status**: Superseded for the admin surface by the 2026-12-26 Product Owner decision (AUD-135); ADR-009 remains historical for the original local-only product.
 - **Date**: 2026-11-07
 
 ## Context
