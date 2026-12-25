@@ -60,6 +60,24 @@ if (started.ok) {
   __mockState.setApproval(null)
 }
 
+// Pause (E16): the clock stops, a second pause is harmless, and a closed session refuses it.
+const toPause = await mockClient.startSession({ packageId: 'pkg-drill-numerik', mode: 'latihan' })
+check(toPause.ok, 'a session starts to test pause')
+if (toPause.ok) {
+  const pauseId = toPause.data.sessionId
+  const first = await mockClient.pauseSession(pauseId)
+  check(first.ok && first.data.runningSince === null, 'pause stops the clock')
+  const stored = await mockClient.session(pauseId)
+  check(stored.ok && stored.data.runningSince === null, 'the stored session is paused')
+  const second = await mockClient.pauseSession(pauseId)
+  check(second.ok, 'a second pause is accepted')
+  check(second.ok && first.ok && second.data.activeMs === first.data.activeMs, 'pausing twice adds no active time')
+  check(!(await mockClient.pauseSession('missing-session')).ok, 'an unknown session is not pausable')
+  check((await mockClient.submitSession(pauseId, { answers: [] })).ok, 'the paused session still submits')
+  const closed = await mockClient.pauseSession(pauseId)
+  reasonOf(closed, 'already_submitted')
+}
+
 // bulkArchive: one bad id leaves every question untouched.
 const all = await mockClient.questions({})
 check(all.ok, 'questions list')

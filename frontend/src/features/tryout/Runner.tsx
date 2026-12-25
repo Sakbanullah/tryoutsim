@@ -10,7 +10,7 @@ import { Badge, Button, Notice, Panel, cx } from '../../ui/ui'
 import { QuestionAssetView } from '../../ui/QuestionAssetView'
 
 import { difficultyLabel, testName } from '../shared/format'
-import { IconCheck, IconChevronLeft, IconChevronRight, IconFlag } from '../../ui/icons'
+import { IconCheck, IconChevronLeft, IconChevronRight, IconFlag, IconPause, IconPlay } from '../../ui/icons'
 
 /**
  * Ujian berlangsung (`/tryout/sesi/:id`) — FRONTEND_EXAM_FLOW.
@@ -55,6 +55,12 @@ export default function Runner({ mode }: { mode: 'tryout' | 'practice' }) {
 
 /** Server clock state plus the last successful resume; `SessionClock` advances from these only (sessionClock.ts). */
 type Wake = { activeMs: number; runningSince: string | null; at: number }
+
+/**
+ * The clock as frozen by a successful `POST /sessions/:id/pause`: the server's `activeMs` plus the local instant the
+ * response landed, so the paused display never advances (sessionClock.ts).
+ */
+type Paused = { activeMs: number; at: number }
 
 /**
  * The clock, rendered from the server's state only (FRONTEND_EXAM_FLOW §6, SCORING_METHODOLOGY §8.1 rules 2–3).
@@ -110,26 +116,90 @@ function RunnerBody({ detail, mode }: { detail: SessionDetail; mode: 'tryout' | 
   const [unsaved, setUnsaved] = useState<Set<string>>(new Set())
   const [leaving, setLeaving] = useState(false)
   const [wake, setWake] = useState<Wake | null>(null)
+  /** Set while the server clock is stopped by the Jeda button or by leaving the tab; the runner is locked. */
+  const [paused, setPaused] = useState<Paused | null>(null)
+  const [pausing, setPausing] = useState(false)
+  const [resuming, setResuming] = useState(false)
+  /** How many times the tab or app was hidden in this visit; the joke line appears past three. */
+  const [tabHides, setTabHides] = useState(0)
+
+  /** Mirrors of the pause state, for handlers and effects created once. */
+  const pausedRef = useRef<Paused | null>(null)
+  const pausingRef = useRef(false)
+  const resumingRef = useRef(false)
+  const overlayRef = useRef<HTMLDivElement>(null)
 
   /**
    * Resumes an `open` session (rule 3) and records the answer with the instant it arrived, so the clock advances
    * from the server's `activeMs`. A failed resume is ignored: the clock then shows the server's paused state, and
    * nothing about the exam depends on it.
    */
-  const wakeSession = useCallback(async () => {
+  const wakeSession = useCallback(async (): Promise<boolean> => {
     const res = await api.wakeSession(detail.sessionId)
-    if (!res.ok) return
+    if (!res.ok) return false
     // Rule 4 (AUD-103): the server submitted the session when the time ran out. The screen shows the result it
     // returned; there is no submit button left to press. Answers still unsaved are lost to the deadline, by rule.
     if (res.data.expired && res.data.result !== null) {
       navigate(resultPath('tryout', detail.sessionId))
-      return
+      return false
     }
     setWake({ activeMs: res.data.activeMs, runningSince: res.data.runningSince, at: Date.now() })
+    return true
   }, [detail.sessionId, mode, navigate])
   useEffect(() => {
     void wakeSession()
   }, [wakeSession])
+
+  /** Stops the server clock (E16) and locks the runner. Ignored while a pause is in flight or already paused. */
+  const pause = useCallback(async () => {
+    if (pausedRef.current !== null || pausingRef.current) return
+    pausingRef.current = true
+    setPausing(true)
+    const res = await api.pauseSession(detail.sessionId)
+    pausingRef.current = false
+    setPausing(false)
+    if (!res.ok) {
+      setFlash({ kind: 'error', text: 'Sesi tidak bisa dijeda sekarang. Coba lagi.' })
+      return
+    }
+    setWake(null)
+    const next: Paused = { activeMs: res.data.activeMs, at: Date.now() }
+    pausedRef.current = next
+    setPaused(next)
+  }, [detail.sessionId, setFlash])
+  /** Latest `pause`, for the ones created once (visibility, clock cleanup). */
+  const pauseRef = useRef(pause)
+  pauseRef.current = pause
+
+  /** Re-arms the server clock and unlocks the runner. A failure keeps the exam paused. */
+  const resume = useCallback(async () => {
+    if (resumingRef.current) return
+    resumingRef.current = true
+    setResuming(true)
+    const resumed = await wakeSession()
+    resumingRef.current = false
+    setResuming(false)
+    if (!resumed) {
+      setFlash({ kind: 'error', text: 'Sesi belum bisa dilanjutkan. Coba lagi.' })
+      return
+    }
+    pausedRef.current = null
+    setPaused(null)
+  }, [wakeSession, setFlash])
+
+  // Auto-jeda: hiding the tab or the app stops the clock. Returning never resumes by itself (overlay waits).
+  useEffect(() => {
+    const onVisibility = () => {
+      if (!document.hidden) return
+      setTabHides((n) => n + 1)
+      void pauseRef.current()
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => document.removeEventListener('visibilitychange', onVisibility)
+  }, [])
+
+  // No watcher, no clock: leaving the runner for any reason stops the session server-side (409 once closed, ignored).
+  useEffect(() => () => void api.pauseSession(detail.sessionId), [detail.sessionId])
 
   const questions = detail.questions
   const current = questions[index]
@@ -172,7 +242,9 @@ function RunnerBody({ detail, mode }: { detail: SessionDetail; mode: 'tryout' | 
           return next
         })
         reportAutosave('saved')
-        void wakeSession() // the save just paused the session; resume it again
+        // The save just paused the session; resume it again — unless the runner is under the pause overlay, where
+        // starting the clock behind it would be a lie.
+        if (pausedRef.current === null) void wakeSession()
       } else {
         failed.current.set(questionId, selected)
         setUnsaved((prev) => new Set(prev).add(questionId))
@@ -184,7 +256,7 @@ function RunnerBody({ detail, mode }: { detail: SessionDetail; mode: 'tryout' | 
   saveRef.current = save
 
   function choose(optionKey: string) {
-    if (!current) return
+    if (!current || pausedRef.current !== null) return
     setAnswers((prev) => {
       const next = { ...prev, [current.questionId]: optionKey }
       writeSheet(
@@ -197,7 +269,7 @@ function RunnerBody({ detail, mode }: { detail: SessionDetail; mode: 'tryout' | 
   }
 
   function toggleFlag() {
-    if (!current) return
+    if (!current || pausedRef.current !== null) return
     setFlags((prev) => {
       const next = new Set(prev)
       if (next.has(current.questionId)) next.delete(current.questionId)
@@ -207,6 +279,7 @@ function RunnerBody({ detail, mode }: { detail: SessionDetail; mode: 'tryout' | 
   }
 
   function go(delta: number) {
+    if (pausedRef.current !== null) return
     setIndex((i) => Math.min(questions.length - 1, Math.max(0, i + delta)))
   }
 
@@ -217,6 +290,12 @@ function RunnerBody({ detail, mode }: { detail: SessionDetail; mode: 'tryout' | 
       return
     }
     setLeaving(true)
+  }
+
+  /** Leaving pauses first, so the server clock never runs without a watcher (FRONTEND_EXAM_FLOW §6). */
+  async function leaveNow() {
+    await api.pauseSession(detail.sessionId)
+    navigate('/tryout')
   }
 
   /** Retries any failed save, then moves to the confirmation screen. */
@@ -232,6 +311,7 @@ function RunnerBody({ detail, mode }: { detail: SessionDetail; mode: 'tryout' | 
   // Keyboard: → next, ← previous, A–E/1–5 select, M toggles mark.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (pausedRef.current !== null) return
       const target = e.target as HTMLElement
       if (target.closest('input, textarea, select')) return
       if (e.key === 'ArrowRight') {
@@ -263,6 +343,11 @@ function RunnerBody({ detail, mode }: { detail: SessionDetail; mode: 'tryout' | 
   useEffect(() => {
     headingRef.current?.focus()
   }, [index])
+
+  // The locked area is `inert`, so focus moves to the overlay; keyboard and assistive tech are never stranded.
+  useEffect(() => {
+    if (paused !== null) overlayRef.current?.focus()
+  }, [paused])
 
   if (!current) {
     return (
@@ -300,6 +385,16 @@ function RunnerBody({ detail, mode }: { detail: SessionDetail; mode: 'tryout' | 
               {unsaved.size > 0 ? null : <IconCheck size={15} className="text-success" />}
               {unsaved.size > 0 ? 'Belum tersimpan' : 'Tersimpan'}
             </span>
+            <Button
+              variant="quiet"
+              size="sm"
+              onClick={() => void (paused === null ? pause() : resume())}
+              disabled={pausing || resuming}
+              reason={pausing || resuming ? 'Menunggu jawaban server…' : undefined}
+            >
+              {paused === null ? <IconPause size={16} /> : <IconPlay size={16} />}
+              {pausing ? 'Menjeda…' : resuming ? 'Melanjutkan…' : paused === null ? 'Jeda' : 'Lanjutkan'}
+            </Button>
             <Button variant="quiet" size="sm" onClick={leave}>
               Keluar
             </Button>
@@ -313,12 +408,12 @@ function RunnerBody({ detail, mode }: { detail: SessionDetail; mode: 'tryout' | 
       {leaving ? (
         <div className="mb-5">
           <Notice tone="warning" title="Keluar dari sesi?">
-            Jawaban yang sudah tersimpan tidak hilang, tetapi sesi tetap terbuka. Kamu tidak akan bisa kembali ke
-            sesi ini setelah menutup tab.{' '}
+            Jawaban yang sudah tersimpan tidak hilang dan sesi tetap terbuka. Jamnya berhenti, dan kamu bisa
+            melanjutkannya lagi dari Riwayat.{' '}
             <button
               type="button"
               className="font-semibold underline"
-              onClick={() => navigate('/tryout')}
+              onClick={() => void leaveNow()}
             >
               Ya, keluar
             </button>
@@ -330,7 +425,16 @@ function RunnerBody({ detail, mode }: { detail: SessionDetail; mode: 'tryout' | 
         </div>
       ) : null}
 
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px] lg:items-start lg:gap-8">
+      {/* Question area and map are one locked region: inert, blurred, and dimmed under a single overlay. */}
+      <div className="relative">
+      <div
+        className={cx(
+          'grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px] lg:items-start lg:gap-8',
+          paused !== null && 'pointer-events-none select-none blur-[6px]',
+        )}
+        inert={paused !== null}
+        aria-hidden={paused !== null || undefined}
+      >
         <Panel className="min-w-0 p-5 lg:p-8">
           <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
             <p className="text-sm text-muted">{testName(current.test)}</p>
@@ -338,6 +442,7 @@ function RunnerBody({ detail, mode }: { detail: SessionDetail; mode: 'tryout' | 
               type="button"
               onClick={toggleFlag}
               aria-pressed={marked}
+              disabled={paused !== null}
               className={cx(
                 'inline-flex min-h-9 items-center gap-2 rounded-full border px-3 text-sm font-semibold transition-colors',
                 marked
@@ -388,14 +493,14 @@ function RunnerBody({ detail, mode }: { detail: SessionDetail; mode: 'tryout' | 
           </article>
 
           <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
-            <Button variant="secondary" onClick={() => go(-1)} disabled={index === 0}>
+            <Button variant="secondary" onClick={() => go(-1)} disabled={paused !== null || index === 0}>
               <IconChevronLeft size={17} />
               Sebelumnya
             </Button>
             <p className="order-last w-full text-sm text-muted sm:order-none sm:w-auto">
               Tanda soal hilang jika halaman dimuat ulang.
             </p>
-            <Button variant="secondary" onClick={() => go(1)} disabled={index === questions.length - 1}>
+            <Button variant="secondary" onClick={() => go(1)} disabled={paused !== null || index === questions.length - 1}>
               Berikutnya
               <IconChevronRight size={17} />
             </Button>
@@ -497,10 +602,54 @@ function RunnerBody({ detail, mode }: { detail: SessionDetail; mode: 'tryout' | 
             </ul>
 
             <p className="mt-4 text-sm leading-relaxed text-muted">
-              <SessionClock detail={detail} wake={wake} />
+              <SessionClock
+                detail={paused === null ? detail : { ...detail, activeMs: paused.activeMs, runningSince: null }}
+                wake={paused === null ? wake : null}
+              />
             </p>
           </Panel>
         </aside>
+      </div>
+
+      {paused === null ? null : (
+        <div className="absolute inset-0 z-10 flex items-start justify-center rounded-[24px] bg-canvas/70 p-4 backdrop-blur-[2px]">
+          <div
+            ref={overlayRef}
+            role="group"
+            aria-labelledby="paused-heading"
+            tabIndex={-1}
+            className="w-full max-w-md outline-none"
+          >
+            <Panel className="p-5">
+              <h2 id="paused-heading" className="text-lg font-semibold">
+                Ujian dijeda
+              </h2>
+              <p className="mt-1 text-sm leading-relaxed text-muted">
+                Waktu berhenti dan soal dikunci. Jawaban yang sudah tersimpan tetap ada.
+              </p>
+              <p className="mt-2 text-sm tabular-nums text-muted">
+                {clockDisplay({ ...detail, activeMs: paused.activeMs, runningSince: null }, null, paused.at).text}
+              </p>
+              <div className="mt-4 flex">
+                <Button
+                  className="w-full justify-center"
+                  onClick={() => void resume()}
+                  disabled={resuming}
+                  reason={resuming ? 'Menunggu jawaban server…' : undefined}
+                >
+                  <IconPlay size={17} />
+                  {resuming ? 'Melanjutkan…' : 'Lanjutkan'}
+                </Button>
+              </div>
+              {tabHides > 3 ? (
+                <p className="mt-3 text-sm leading-relaxed text-muted">
+                  Aowakaowk, mau lihat AI ya? Jawabannya tetap tidak ada di sini.
+                </p>
+              ) : null}
+            </Panel>
+          </div>
+        </div>
+      )}
       </div>
     </div>
   )

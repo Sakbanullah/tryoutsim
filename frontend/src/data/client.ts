@@ -77,6 +77,11 @@ export type ApiClient = {
    * (AUD-103); it is `null` while the session is still open.
    */
   wakeSession(id: string): Promise<Result<{ activeMs: number; runningSince: string | null; expired: boolean; result: ScoreResult | null }>>
+  /**
+   * `POST /sessions/:id/pause` (E16) — persist the active time and stop the clock (`runningSince: null`). Idempotent
+   * while the session is open; 409 once it is closed.
+   */
+  pauseSession(id: string): Promise<Result<{ activeMs: number; runningSince: null }>>
   submitSession(id: string, body: AnswersPatch): Promise<Result<ScoreResult>>
   rescoreSession(id: string): Promise<Result<ScoreResult>>
   sessionResult(id: string): Promise<Result<ScoreResult>>

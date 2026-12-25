@@ -630,6 +630,18 @@ export const mockClient: ApiClient = {
     return ok({ ...resumed, expired, result: null })
   },
 
+  async pauseSession(id) {
+    await wait()
+    const session = sessions.get(id)
+    if (!session) return fail(notFound('sesi'))
+    if (session.detail.status !== 'open') {
+      return fail(conflict(session.detail.status === 'submitted' || session.detail.status === 'scored' ? 'already_submitted' : 'session_not_open'))
+    }
+    // Server rule (POST /sessions/:id/pause): `activeMs` is kept as stored, only `runningSince` is cleared.
+    session.detail = { ...session.detail, runningSince: null }
+    return ok({ activeMs: session.detail.activeMs, runningSince: null })
+  },
+
   async submitSession(id, body) {
     await wait()
     const session = sessions.get(id)

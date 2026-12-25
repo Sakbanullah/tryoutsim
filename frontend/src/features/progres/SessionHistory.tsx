@@ -48,10 +48,15 @@ export function SessionHistory({ refreshKey, onChanged }: { refreshKey: number; 
                       </span>
                     </span>
                     <span className="flex items-center gap-1">
-                      {/* An open session has no result yet; its route would fail, so it offers none. */}
+                      {/* An open session has no result yet; its route would fail. A tryout can be reopened in the
+                          runner (which re-arms the clock); practice has no runner route, so it offers neither. */}
                       {s.status !== 'open' ? (
                         <Link to={resultRouteFor(s.mode, s.id)} className={buttonClass('quiet', 'sm')}>
                           Lihat hasil
+                        </Link>
+                      ) : s.mode === 'tryout' ? (
+                        <Link to={`/tryout/sesi/${s.id}`} className={buttonClass('secondary', 'sm')}>
+                          Lanjutkan
                         </Link>
                       ) : null}
                       <Button variant="quiet" size="sm" className="text-danger hover:bg-danger-wash" onClick={() => setDeleting(s)}>

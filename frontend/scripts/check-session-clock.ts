@@ -24,6 +24,8 @@ check(later.activeMs > woken.activeMs, 'active time advances between ticks')
 const stuck = clockDisplay(paused, null, T0 + 30_000)
 check(!stuck.running && stuck.text.includes('dijeda'), `paused without a resume: ${stuck.text}`)
 check(stuck.activeMs === paused.activeMs, 'paused active time is the server value')
+// A pause (POST /sessions/:id/pause) holds until a resume: the same snapshot reads the same an hour later.
+check(clockDisplay(paused, null, T0 + 3_600_000).text === stuck.text, 'a paused display never advances')
 check(!clockDisplay({ ...paused, expired: true }, { activeMs: 10 * MIN, runningSince: new Date(T0).toISOString(), at: T0 }, T0).running, 'an expired session does not run')
 
 // A payload that already runs needs no resume.

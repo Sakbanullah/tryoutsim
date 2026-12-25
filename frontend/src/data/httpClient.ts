@@ -377,6 +377,9 @@ function buildClient(): ApiClient {
           })
         : res
     },
+    async pauseSession(id) {
+      return request<{ activeMs: number; runningSince: null }>('POST', `/sessions/${encodeURIComponent(id)}/pause`)
+    },
     async submitSession(id, body) {
       const res = await request<Wire>('POST', `/sessions/${encodeURIComponent(id)}/submit`, body.answers.length > 0 ? body : undefined)
       return res.ok ? ok(toScoreResult(res.data)) : res
