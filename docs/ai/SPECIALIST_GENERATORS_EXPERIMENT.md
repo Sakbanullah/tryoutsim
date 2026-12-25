@@ -154,8 +154,59 @@ Prompt v2 effect on the two run-1 defects:
 - TKP still draws most rejects, but every slot passed within its four attempts; the judge keeps
   finding swappable adjacent weights, which is the intended behaviour rather than noise.
 
-Caveat: the baseline ran with concurrency 6 and was not re-run on this corpus, so wall-clock is
-reported normalised per slot; token and attempt baselines were not measured when it ran.
+Caveat: the earlier baseline ran with concurrency 6 and was not re-run on that corpus, so
+wall-clock there is reported normalised per slot.
+
+## Run 3: head-to-head (2026-12-25)
+
+Same corpus, same request (`count: 30`, `medium`, TWK/TIU/TKP 10 each), same concurrency 4,
+only `workflow` different. `reviewed_v1` job `543660d0…` produced 30/30 and its questions were
+deleted after measurement; the specialist batch from run 2 is still in the bank.
+
+| Measure | `specialist_v1` | `reviewed_v1` |
+|---|---|---|
+| Wall-clock | 846.8 s (14.1 min) | 659.5 s (11.0 min) |
+| Throughput | 2.13 soal/min (0.53/slot) | 2.73 soal/min (0.68/slot) |
+| Stored | 30/30 | 30/30 |
+| Generator calls | 58 (1.93/soal) | 41 (1.37/soal) |
+| First-attempt PASS | 14/30 (47%) | 20/30 (67%) |
+| Reviewer rejects | 25 | 11 |
+| Deterministic refusals | 2 | 0 |
+| Provider failures | 1 | 0 |
+| Malformed JSON | 0 | 0 |
+| Tokens | 1 198 060 (39 935/soal) | ≥282 914 generator-only (9 430/soal) |
+| Attempt depth 1/2/3/4 | 14/7/6/3 | 20/9/1/0 |
+
+Per test (calls / rejects / stored):
+
+| Test | specialist_v1 | reviewed_v1 |
+|---|---|---|
+| TWK | 17 / 7 / 10 | 16 / 6 / 10 |
+| TIU | 17 / 5 / 10 | 11 / 1 / 10 |
+| TKP | 24 / 13 / 10 | 14 / 4 / 10 |
+
+`reviewed_v1` does not record reviewer usage on the legacy path, so its token figure is a lower
+bound: one reviewer call per attempt is missing from it.
+
+Output spot-check (all 30 stored per workflow): stems `<60` chars 0 vs 1, stems ending in `?`
+16 vs 14, items about discounts 4 vs 5, repeated four-word openings 4 vs 4, distinct TKP
+openings 9 vs 9. `reviewed_v1` stored a bare arithmetic item ("Hitung: (36 + 14) × 3 − 48 ÷ 6 + 9")
+that the specialist judge's language rule rejects; the specialist batch had no short stems.
+
+## Verdict
+
+`reviewed_v1` is the better pipeline on this data: same 30/30 stored, 25% less wall-clock,
+33% fewer generator calls, and no provider or deterministic failures. It also spends roughly
+half the tokens per question even after counting its unrecorded reviewer call, because the
+specialist path adds a blind-solver call plus a judge call for every candidate.
+
+The specialist path buys a stricter quality floor, not better sampled content: 47% first-attempt
+PASS, a judge that refuses one-word stems and ungrammatical justification text, and a
+server-recomputed difficulty band. Diversity metrics are indistinguishable between the two.
+
+Recommendation: keep `reviewed_v1` as the production path, and port only the cheap parts of the
+experiment into it (the judge's language/stem rule and the swappable-TKP-weights rule). Merging
+`specialist_v1` as a second runner is not justified by these numbers.
 
 ## Verification
 
