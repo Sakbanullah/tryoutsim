@@ -245,6 +245,8 @@ export function createPurgeService({ pool, isJobRunning = () => false, logger = 
           // A report is an operational note about a question and cannot outlive it (FK RESTRICT). Reports are removed
           // only here, by the owner of both rows, at the same time.
           await remove(tx, `DELETE FROM "question_report" WHERE "questionId" = ANY($1::text[])`, [questionIds]);
+          // A derived repeat index row has no FK and would outlive its question; delete it with the question (AUD-119).
+          await remove(tx, `DELETE FROM "observed_question_history" WHERE "questionId" = ANY($1::text[])`, [questionIds]);
           // Editing history is append-only (T-2/T-4/T-5). The guards are suspended above, inside this transaction and
           // only for these tables; the history goes before its question, children first.
           await remove(tx, `DELETE FROM "validation_record" WHERE "questionId" = ANY($1::text[])`, [questionIds]);

@@ -12,7 +12,7 @@ import { connect } from '../src/db/client.js';
 import { loadConfig } from '../src/config.js';
 import { ACKNOWLEDGEMENT_WARNINGS } from '../src/domain/exam-config.js';
 import { approveConfig } from '../src/repositories/exam-config.js';
-import { createSession, loadReview, loadRunner, rescoreSession, saveAnswer, submitSession } from '../src/repositories/session.js';
+import { createSession, loadReview, loadRunner, planRoster, rescoreSession, saveAnswer, submitSession } from '../src/repositories/session.js';
 
 const SKIP = !process.env.DATABASE_URL_APP && 'DATABASE_URL_APP is not set';
 /** The fixed acknowledgement set a provisional config requires (AUD-98). */
@@ -57,6 +57,7 @@ async function cleanup(prisma, tag, sessionIds) {
   await prisma.examConfig.deleteMany({ where: { id: `cfg-${tag}` } }).catch(() => undefined);
   await withMigrator('DELETE FROM "package_version" WHERE "packageId" = $1', [`pkg-${tag}`]).catch(() => undefined);
   await prisma.package.deleteMany({ where: { id: `pkg-${tag}` } }).catch(() => undefined);
+  await prisma.observedQuestionHistory.deleteMany({ where: { questionId: { startsWith: `q-${tag}-` } } }).catch(() => undefined);
   await prisma.question.deleteMany({ where: { id: { startsWith: `q-${tag}-` } } }).catch(() => undefined);
   await prisma.examConfig.deleteMany({ where: { id: `cfg-${tag}` } }).catch(() => undefined);
   await prisma.competency.deleteMany({ where: { id: `TWK.${tag}` } }).catch(() => undefined);
@@ -150,6 +151,26 @@ test('AUD-101: the submit body\'s answers are persisted, scored and read back', 
   assert.equal(byId.get(second).flagged, 1);
   assert.equal(byId.get(first).flagged, 1, 'a body that omits flagged keeps the stored flag');
   assert.equal(byId.size, 2, 'the untouched question keeps no row, as on autosave');
+
+  // AUD-119: the derived repeat index now records the answers, so the next selection can see them.
+  const history = await prisma.observedQuestionHistory.findMany({
+    where: { questionId: { in: [first, second, roster[2]] } },
+    orderBy: { questionId: 'asc' },
+  });
+  assert.deepEqual(history.map((row) => row.questionId), [first, second].sort(), 'only a non-blank answer is counted');
+  assert.ok(history.every((row) => row.answerCount === 1), 'first answer of each question');
+  assert.ok(history.every((row) => row.lastAnsweredAt === new Date(now + 500).toISOString()), 'the submit time is the LRU key');
+  // The selector reads the index on its next call. Restricting the bank to this fixture's competency keeps the
+  // assertion about the two answered questions, not whatever else the shared database holds (AUD-31).
+  const config = await prisma.examConfig.findUnique({ where: { id: `cfg-${tag}` } });
+  const next = await planRoster(
+    prisma,
+    { kind: 'submateri', test: 'TWK', competencyIds: [`TWK.${tag}`], itemCount: 3 },
+    config,
+  );
+  assert.equal(next.selected.length, 3);
+  assert.equal(next.repeatCount, 2, 'the selector now sees two answered questions');
+  assert.equal(next.selected[0].questionId, roster[2], 'the unseen question is taken first');
   // The stored time is the server clock reading, not a client value (§8.1 rule 2).
   assert.equal(byId.get(first).answerTimestampMs, submitted.timing.activeMs);
   assert.equal(byId.get(first).elapsedActiveMs, submitted.timing.activeMs);

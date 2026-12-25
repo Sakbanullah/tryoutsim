@@ -666,6 +666,27 @@ export function blockingError({ errors }) {
 }
 
 /**
+ * Record the submitted answers in the derived repeat index (`observed_question_history`, DATABASE_SCHEMA
+ * "rebuilt on demand"). Only a non-blank selection counts as an answer; the table has one row per question and no
+ * score content. Called inside the submit transaction so the index moves with the result (AUD-119).
+ * @param {any} tx
+ * @param {{questionId: string, selectedOption: string | null}[]} rows the session's final `answer_sheet`
+ * @param {string} answeredAtIso
+ */
+async function recordAnsweredHistory(tx, rows, answeredAtIso) {
+  const answered = rows.filter((row) => row.selectedOption !== null).map((row) => row.questionId);
+  if (answered.length === 0) return;
+  await tx.$executeRaw`
+    INSERT INTO "observed_question_history" ("questionId", "lastAnsweredAt", "answerCount")
+    SELECT value, ${answeredAtIso}, 1
+    FROM jsonb_array_elements_text(${JSON.stringify(answered)}::jsonb) AS value
+    ON CONFLICT ("questionId") DO UPDATE SET
+      "lastAnsweredAt" = EXCLUDED."lastAnsweredAt",
+      "answerCount" = "observed_question_history"."answerCount" + 1
+  `;
+}
+
+/**
  * Submit: score the stored answers, then freeze the session (`open → submitted`).
  * @param {{questionId: string, selected: string | null}[]} [overrideSheets] `POST /sessions/:id/submit` may carry the
  *   final answer set; absent, the stored answers are scored
@@ -735,7 +756,10 @@ export async function submitSession(prisma, sessionId, overrideSheets, nowMs, no
       if (claimed.count === 0) assertSubmittable(await requireSession(tx, sessionId));
 
       // Score the persisted rows, so the result and every later read come from one source.
-      const sheets = completeSheets(snapshot, (await tx.answerSheet.findMany({ where: { sessionId } })).map(toSheet));
+      const rows = await tx.answerSheet.findMany({ where: { sessionId } });
+      const sheets = completeSheets(snapshot, rows.map(toSheet));
+      // The repeat selector reads this index; write it in the same transaction as the answers it counts.
+      await recordAnsweredHistory(tx, rows, nowIso);
       // PF-12/PF-13 read the live config/approval through the same transaction.
       const result = await scoreOnce(tx, session, sheets, nowMs, nowIso);
       await writeScoreResult(tx, { sessionId: session.id, result });
