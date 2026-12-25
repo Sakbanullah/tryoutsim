@@ -234,41 +234,46 @@ export async function getExamConfig(prisma, configId) {
  * @returns {Promise<{approval: object, config: object}>}
  */
 export async function approveConfig(prisma, configId, body, nowIso) {
-  const loaded = await loadConfig(prisma, configId);
-  const { config } = loaded;
+  // The table is append-only, so a duplicate is permanent: one transaction-scoped lock per config makes the
+  // idempotency check and the insert one decision (AUD-129).
+  return prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${`exam_config:approve:${configId}`}))::text`;
+    const loaded = await loadConfig(tx, configId);
+    const { config } = loaded;
 
-  const fields = [];
-  if (body.configId !== configId) fields.push({ path: 'configId', message: 'configId must equal the path id.', rule: 'matches_path' });
-  const acknowledged = /** @type {string[]} */ (body.acknowledgedWarnings);
-  // Recomputed here from the config read in this call, never taken from the client or from an earlier response.
-  fields.push(...acknowledgementFailures(acknowledged, outstandingWarnings(config)));
-  if (fields.length > 0) throw new AppError('VALIDATION_FAILED', 'One or more fields are invalid.', { fields });
+    const fields = [];
+    if (body.configId !== configId) fields.push({ path: 'configId', message: 'configId must equal the path id.', rule: 'matches_path' });
+    const acknowledged = /** @type {string[]} */ (body.acknowledgedWarnings);
+    // Recomputed here from the config read in this call, never taken from the client or from an earlier response.
+    fields.push(...acknowledgementFailures(acknowledged, outstandingWarnings(config)));
+    if (fields.length > 0) throw new AppError('VALIDATION_FAILED', 'One or more fields are invalid.', { fields });
 
-  if (config.state !== 'provisional') {
-    throw conflict('exam_config', 'state_not_provisional', `Only a provisional config can be approved; this one is ${config.state}.`);
-  }
+    if (config.state !== 'provisional') {
+      throw conflict('exam_config', 'state_not_provisional', `Only a provisional config can be approved; this one is ${config.state}.`);
+    }
 
-  // Idempotency: an existing approval for the current four values is returned unchanged.
-  const existing = currentApproval({ configId: config.id, configVersion: config.configVersion }, await approvalsFor(prisma, config.id));
-  if (existing) {
-    return { approval: existing, config: toConfigSummary(config, loaded.thresholds) };
-  }
+    // Idempotency: an existing approval for the current four values is returned unchanged.
+    const existing = currentApproval({ configId: config.id, configVersion: config.configVersion }, await approvalsFor(tx, config.id));
+    if (existing) {
+      return { approval: existing, config: toConfigSummary(config, loaded.thresholds) };
+    }
 
-  const id = `apr_${randomUUID()}`;
-  const approval = {
-    id,
-    configId: config.id,
-    configVersion: config.configVersion,
-    scoringVersion: config.scoringVersion,
-    regulatoryBasisHash: config.regulatoryBasisHash,
-    approvedByUserAt: nowIso,
-    approvedBy: LOCAL_USER,
-    acknowledgedWarningsJson: JSON.stringify(acknowledged),
-  };
-  // The table's columns only; `acknowledgedWarnings` is recomposed on read (`domain/approval.js`).
-  await prisma.provisionalApproval.create({ data: approval });
-  const { id: _id, acknowledgedWarningsJson: _json, ...wire } = approval;
-  return { approval: { ...wire, acknowledgedWarnings: acknowledged }, config: toConfigSummary(config, loaded.thresholds) };
+    const id = `apr_${randomUUID()}`;
+    const approval = {
+      id,
+      configId: config.id,
+      configVersion: config.configVersion,
+      scoringVersion: config.scoringVersion,
+      regulatoryBasisHash: config.regulatoryBasisHash,
+      approvedByUserAt: nowIso,
+      approvedBy: LOCAL_USER,
+      acknowledgedWarningsJson: JSON.stringify(acknowledged),
+    };
+    // The table's columns only; `acknowledgedWarnings` is recomposed on read (`domain/approval.js`).
+    await tx.provisionalApproval.create({ data: approval });
+    const { id: _id, acknowledgedWarningsJson: _json, ...wire } = approval;
+    return { approval: { ...wire, acknowledgedWarnings: acknowledged }, config: toConfigSummary(config, loaded.thresholds) };
+  });
 }
 
 /** The reasons a config cannot be deleted (AUD-99), most decisive first. */

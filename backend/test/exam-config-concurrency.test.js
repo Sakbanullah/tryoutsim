@@ -17,7 +17,7 @@ import { connect } from '../src/db/client.js';
 import { loadConfig } from '../src/config.js';
 import { AppError } from '../src/errors.js';
 import { ACKNOWLEDGEMENT_WARNINGS } from '../src/domain/exam-config.js';
-import { configDeletionImpact, createExamConfig, deleteExamConfig } from '../src/repositories/exam-config.js';
+import { approveConfig, configDeletionImpact, createExamConfig, deleteExamConfig } from '../src/repositories/exam-config.js';
 import { assertUsableConfigRemains, demoteThenDeleteConfigs, lockExamConfigs } from './fixture-cleanup.js';
 
 const SKIP = !process.env.DATABASE_URL_APP && 'DATABASE_URL_APP is not set';
@@ -149,6 +149,31 @@ test('C1: a create and a delete of a non-default config run together and both co
 
   assert.equal(await prisma.examConfig.count({ where: { id: doomed } }), 0);
   assert.equal(await prisma.examConfig.count({ where: { id: fresh } }), 1, 'the create committed too: neither serialised the other away');
+});
+
+test('C7: two concurrent approvals of one provisional config store exactly one row', { skip: SKIP }, async (t) => {
+  const { db, reason } = await database();
+  if (db === null) return t.skip(reason);
+  const prisma = /** @type {any} */ (db.prisma);
+  const tag = `c7${Date.now()}`;
+  const id = `cfg-${tag}`;
+  const [admin] = await clients(1);
+  t.after(async () => {
+    await cleanup(admin, [id]);
+    await admin.end();
+    await db.close();
+  });
+  await createExamConfig(prisma, payload(id, 2027), NOW);
+
+  const body = { configId: id, acknowledgedWarnings: ACKS };
+  const settled = await Promise.allSettled([
+    approveConfig(prisma, id, body, NOW),
+    approveConfig(prisma, id, body, NOW),
+  ]);
+  assert.deepEqual(settled.map((result) => result.status), ['fulfilled', 'fulfilled']);
+  const rows = await prisma.provisionalApproval.findMany({ where: { configId: id } });
+  assert.equal(rows.length, 1, 'the append-only table gained one approval, not two');
+  assert.equal(settled[0].value.approval.id, settled[1].value.approval.id, 'the loser returns the stored approval');
 });
 
 test('C2a: two deletes that do not move the pick both commit while released together', { skip: SKIP }, async (t) => {
