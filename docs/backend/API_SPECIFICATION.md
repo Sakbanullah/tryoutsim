@@ -59,7 +59,7 @@ Every non-`2xx` body is **one** JSON object:
 
 | code | HTTP | `details` shape | Meaning |
 |---|---|---|---|
-| `VALIDATION_FAILED` | 400 | `{ "fields": [{ "path": string, "message": string, "rule": string }] }` | Request body violates a field rule (see [VALIDATION.md](./VALIDATION.md)), or a state-changing request omits the required `x-tryoutsim-client: 1` header ([SECURITY](../architecture/SECURITY.md) §2) |
+| `VALIDATION_FAILED` | 400 | `{ "fields": [{ "path": string, "message": string, "rule": string }] }` | Request body violates a field rule (see [VALIDATION.md](./VALIDATION.md)); a state-changing request omits the required `x-tryoutsim-client: 1` header; or a bodied request is not `application/json` ([SECURITY](../architecture/SECURITY.md) §2) |
 | `MISDIRECTED_REQUEST` | 421 | `null` | Request `Host` is not the loopback origin the process binds (`127.0.0.1:<port>` / `localhost:<port>`); DNS-rebinding guard ([SECURITY](../architecture/SECURITY.md) §2) |
 | `NOT_FOUND` | 404 | `{ "resource": string, "id": string }` | Resource does not exist |
 | `CONFLICT` | 409 | `{ "resource": string, "reason": string }` | State conflict: a legal-transition or lifecycle refusal (`illegal_transition`, `already_submitted`, `not_resubmittable`, `tryout_no_feedback`, …) or a bank operation that cannot proceed (`no_eligible_stock`, `package_retired`, `no_usable_config`) |

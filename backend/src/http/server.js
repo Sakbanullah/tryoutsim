@@ -7,6 +7,8 @@
  * - a request whose `Host` is not the loopback origin is refused with `421`
  *   before any handler sees it, and a state-changing request must carry
  *   `x-tryoutsim-client: 1` (SECURITY §2, DNS rebinding / CSRF);
+ * - a bodied request must be `application/json`, so a cross-site "simple"
+ *   request cannot write with `text/plain` (SECURITY §2);
  * - a JSON body is parsed once, with a size cap, and a malformed body is a
  *   `VALIDATION_FAILED`, never a crash;
  * - an unexpected exception becomes a `500` with a request id and no internal
@@ -55,6 +57,33 @@ function assertClientHeader(req, method) {
   if (SAFE_METHODS.has(method) || req.headers['x-tryoutsim-client'] === '1') return;
   throw new AppError('VALIDATION_FAILED', 'The client header is required.', {
     fields: [{ path: 'x-tryoutsim-client', message: 'Send x-tryoutsim-client: 1.', rule: 'client_header' }],
+  });
+}
+
+/**
+ * Whether the request carries bytes. `content-length` is authoritative; a chunked body has none.
+ * @param {import('node:http').IncomingMessage} req
+ * @returns {boolean}
+ */
+function hasBody(req) {
+  const length = Number.parseInt(String(req.headers['content-length'] ?? ''), 10);
+  return (Number.isFinite(length) && length > 0) || req.headers['transfer-encoding'] !== undefined;
+}
+
+/**
+ * Refuse a bodied request whose media type is not `application/json`. Without this, a cross-origin
+ * `fetch` with `text/plain` is a CORS "simple request" and its JSON body is still parsed (SECURITY §2).
+ * A body-less request (pause, delete) is accepted: there is nothing to parse.
+ * @param {import('node:http').IncomingMessage} req
+ * @param {string} method
+ */
+function assertJsonContentType(req, method) {
+  if (SAFE_METHODS.has(method) || !hasBody(req)) return;
+  const raw = req.headers['content-type'];
+  const type = typeof raw === 'string' ? raw.split(';', 1)[0].trim().toLowerCase() : '';
+  if (type === 'application/json') return;
+  throw new AppError('VALIDATION_FAILED', 'Request body must be JSON.', {
+    fields: [{ path: 'content-type', message: 'Send application/json.', rule: 'content_type' }],
   });
 }
 
@@ -148,6 +177,7 @@ export function createHttpServer({ router, logger = console }) {
       }
 
       assertClientHeader(req, method);
+      assertJsonContentType(req, method);
       const body = method === 'GET' || method === 'HEAD' ? undefined : await readJson(req);
       const { status = 200, data } = await match.handler({ params: match.params, body, query: url.searchParams });
       if (status === 204) {

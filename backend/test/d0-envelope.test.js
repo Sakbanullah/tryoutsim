@@ -115,6 +115,7 @@ test('server refuses a rebound Host and a state-changing request without the cli
   const router = createRouter();
   router.add('GET', '/ok', async () => ({ data: { fine: true } }));
   router.add('POST', '/echo', async ({ body }) => ({ data: body }));
+  router.add('POST', '/empty', async () => ({ data: { ok: true } }));
   const silent = { info: () => {}, error: () => {} };
   const server = createHttpServer({ router, logger: silent });
 
@@ -148,6 +149,35 @@ test('server refuses a rebound Host and a state-changing request without the cli
 
     const read = await raw(port, '/api/v1/ok', { headers: { host: `127.0.0.1:${port}` } });
     assert.equal(read.status, 200, 'a safe method needs no client header');
+
+    const textPlain = await raw(port, '/api/v1/echo', {
+      method: 'POST',
+      headers: { 'x-tryoutsim-client': '1', 'content-type': 'text/plain' },
+      body: '{"a":1}',
+    });
+    assert.equal(textPlain.status, 400, 'a bodied request must be application/json');
+    assert.equal(textPlain.body.error.details.fields[0].rule, 'content_type');
+
+    const noType = await raw(port, '/api/v1/echo', {
+      method: 'POST',
+      headers: { 'x-tryoutsim-client': '1' },
+      body: '{"a":1}',
+    });
+    assert.equal(noType.status, 400, 'an untyped body is refused, not guessed');
+
+    const charset = await raw(port, '/api/v1/echo', {
+      method: 'POST',
+      headers: { 'x-tryoutsim-client': '1', 'content-type': 'application/json; charset=utf-8' },
+      body: '{"a":1}',
+    });
+    assert.equal(charset.status, 200, 'the charset parameter is allowed');
+    assert.deepEqual(charset.body.data, { a: 1 });
+
+    const empty = await raw(port, '/api/v1/empty', {
+      method: 'POST',
+      headers: { 'x-tryoutsim-client': '1' },
+    });
+    assert.equal(empty.status, 200, 'a body-less POST needs no media type');
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
