@@ -52,6 +52,26 @@ export function presetRequiresKey(preset) {
   return PRESETS[preset]?.requiresKey ?? false;
 }
 
+/** Cloud metadata endpoints and link-local literals a user-supplied base URL must never reach (SSRF, SECURITY §2). */
+const METADATA_HOSTS = new Set(['metadata.google.internal', 'metadata', 'instance-data']);
+
+/**
+ * Whether a host is a metadata endpoint or a link-local literal. Loopback and LAN model servers stay allowed;
+ * this blocks the classic SSRF targets without breaking Ollama/LM Studio (AUD-124).
+ * @param {string} hostname URL hostname, IPv6 brackets included
+ * @returns {boolean}
+ */
+export function isMetadataHost(hostname) {
+  const host = hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  return (
+    METADATA_HOSTS.has(host) ||
+    host === '0.0.0.0' ||
+    host === '::' ||
+    /^169\.254\.\d{1,3}\.\d{1,3}$/.test(host) ||
+    host.startsWith('fe80:')
+  );
+}
+
 /**
  * Normalise a base URL: http(s) only, no credentials, no trailing slash, no
  * trailing `/chat/completions` (the transport appends the route).
@@ -79,6 +99,10 @@ export function checkBaseUrl(value, errors, path) {
   }
   if (url.username || url.password) {
     errors.add(path, 'The base URL must not contain credentials.', 'no_credentials');
+    return undefined;
+  }
+  if (isMetadataHost(url.hostname)) {
+    errors.add(path, 'The base URL must not point at a metadata or link-local address.', 'private_address');
     return undefined;
   }
   return `${url.origin}${url.pathname.replace(/\/+$/, '').replace(/\/chat\/completions$/, '')}`;

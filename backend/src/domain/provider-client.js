@@ -144,10 +144,18 @@ export function createProviderClient({
         method,
         headers: requestHeaders,
         body: body === undefined ? undefined : JSON.stringify(body),
+        // A redirect is refused, never followed: it is the escape hatch from an allow-listed provider to an
+        // internal or metadata address (AUD-124).
+        redirect: 'manual',
         signal: AbortSignal.timeout(timeoutMs),
       });
     } catch (error) {
       throw mapTransportError(error, { timeoutMs, key });
+    }
+    if (response.status >= 300 && response.status < 400) {
+      throw new ProviderFailure('unavailable', 'PROVIDER_UNAVAILABLE', 'The provider redirected; redirects are not followed.', {
+        reason: 'redirect_not_followed',
+      });
     }
     if (!response.ok) throw mapHttpStatus(response.status, response.headers);
 

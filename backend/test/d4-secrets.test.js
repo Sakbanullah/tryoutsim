@@ -72,6 +72,8 @@ test('create input keeps the key only in the returned value, never in a field er
     { preset: 'nope', baseUrl: 'https://x.test/v1', key: KEY },
     { preset: 'custom', baseUrl: 'https://x.test/v1', key: `${KEY} with space` },
     { preset: 'custom', baseUrl: 'https://x.test/v1', key: KEY, headers: { Authorization: `Bearer ${KEY}` } },
+    { preset: 'custom', baseUrl: 'http://169.254.169.254/v1', key: KEY },
+    { preset: 'custom', baseUrl: 'http://metadata.google.internal/v1', key: KEY },
   ]) {
     assert.throws(() => parseCreateProvider(body), (error) => {
       assert.ok(error instanceof AppError);

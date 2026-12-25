@@ -148,6 +148,17 @@ test('the key travels only in the Authorization header', async () => {
   }
 });
 
+test('a redirect is refused instead of followed to an internal address', async () => {
+  const { transport, calls } = client(() => new Response('', { status: 302, headers: { location: 'http://169.254.169.254/' } }));
+  await assert.rejects(transport.listModels(), (error) => {
+    assert.equal(error.code, 'PROVIDER_UNAVAILABLE');
+    assert.equal(error.details.reason, 'redirect_not_followed');
+    return true;
+  });
+  assert.ok(calls.every((call) => call.url === 'https://example.test/v1/models'), 'only the configured URL is requested');
+  assert.ok(calls.every((call) => call.init.redirect === 'manual'));
+});
+
 test('response_format is sent only with the JSON-mode capability', () => {
   const messages = [{ role: 'user', content: 'x' }];
   assert.equal(buildChatBody({ model: 'm', messages, capabilities: { jsonMode: { value: true } } }).response_format?.type, 'json_object');
