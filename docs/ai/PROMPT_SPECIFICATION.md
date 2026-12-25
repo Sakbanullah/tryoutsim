@@ -35,16 +35,24 @@ their ground-truth content traces to
 | `analysis` | `analysis` | (optional) NL summary of a result, strictly from supplied numbers |
 
 **Versions in use by `reviewed_v1`** ([QUESTION_GENERATION.md](./QUESTION_GENERATION.md) §1): generator
-`question.twk_2026` **v4**, reviewer `question_review` **v1**. A v3 job already in flight keeps
-`question.twk_2026@3`; versions 1–3 are retained unedited for the provenance of questions they
-produced (v2 was the prior SVG-contract version, v3 added the reviewed workflow's regeneration
-context). The reviewer has **two prompt shapes under one template id** because both calls share the
-same review task and rubric; both are at the same `version`.
+`question.twk_2026` **v5**, reviewer `question_review` **v2**. A job already in flight keeps the
+version recorded on it (`@3` or `@4`); versions 1–4 are retained unedited for the provenance of
+questions they produced (v2 was the prior SVG-contract version, v3 added the reviewed workflow's
+regeneration context, v4 replaced free-prose explanation with `optionRationale` and introduced the
+structured `visualSpec`). The reviewer has **two prompt shapes under one template id** because both
+calls share the same review task and rubric; both are at the same `version`.
+
+v5 keeps the v4 contract unchanged and only removes two prose-level ways to fail it, both seen in
+production: `optionRationale` is stated as mandatory for every test with TKP told to repeat the same
+sentence in `answerKey.optionJustifications` (`option_rationale_missing`), and `visualSpec` now
+forbids option letters or labels inside the spec (`visual_spec_*_glyph`). v2 of the reviewer adds the
+language rule (full-sentence stem, no telegram style, standard spelling) and the TKP rule that
+adjacent weights need a checkable differentiator.
 
 This document specifies structure and invariant text; the exact wording is a seed-data file (mock
 `frontend/src/mocks/prompts.ts`, backend `prompt_templates` table) that derives from here. Prompt
-builders: `backend/src/prompts/question.v4.js`, the retained `backend/src/prompts/question.v3.js`,
-and `backend/src/prompts/reviewer.v1.js`.
+builders: `backend/src/prompts/question.v5.js`, the retained `backend/src/prompts/question.v4.js` and
+`backend/src/prompts/question.v3.js`, and `backend/src/prompts/reviewer.v1.js`.
 
 ### 2.1 Reviewer prompts (v1)
 
@@ -130,7 +138,7 @@ replacement rather than a paraphrased edit. Version 3 keeps the version-2 SVG co
 including the 16 KiB markup limit and the requirement that SVG is never a placeholder
 ([QUESTION_SVG_ASSET_SPECIFICATION.md](../examination/QUESTION_SVG_ASSET_SPECIFICATION.md)).
 
-### 3.1 Version 4 output contract
+### 3.1 Version 4 output contract (also v5)
 
 Version 4 removes the two places where model prose and model geometry could disagree with the key:
 
@@ -142,9 +150,11 @@ Version 4 removes the two places where model prose and model geometry could disa
 | `visualSpec` | Closed vocabulary only: `kind: "shape_sequence"`, 2–10 `sequence` glyphs, five `options` glyphs, and an `answer`. The server renders it; the model's `answer` is a cross-check, never read by the renderer. The glyph list and V-17 are canonical in [QUESTION_SVG_ASSET_SPECIFICATION.md](../examination/QUESTION_SVG_ASSET_SPECIFICATION.md) §3 |
 | `assets`, `stemAsset`, `optionAssets` | Forbidden in a v4 response. Raw model SVG is refused (`raw_svg_not_allowed`); only the server renderer produces assets |
 
+v5 keeps this contract byte-for-byte; it changes only the instruction prose above.
+
 The v4 prompt keeps the v3 difficulty anchors and regeneration block. A legacy v2/v3 path remains
-selectable only for a job whose recorded `promptVersion` ends in `3`/`2`; new reviewed jobs record
-`question.twk_2026@4`.
+selectable only for a job whose recorded `promptVersion` ends in `4`/`3`/`2`; new reviewed jobs record
+`question.twk_2026@5`.
 
 ## 4. Fallback when JSON mode unsupported
 

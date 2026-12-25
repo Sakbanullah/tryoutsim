@@ -240,6 +240,32 @@ reviewer call per attempt instead of a blind solver plus a judge, and 12.8k gene
 stored item against 39.9k. The conclusion stands — keep `reviewed_v1` as the production path with
 `question_review@2`, and keep `specialist_v1` as an experiment branch.
 
+## Run 5: contract failures and prompt v5 (2026-12-25)
+
+The reviewed job in run 4 logged one `schema_violation`. History over the whole database: 3 of
+440 generator calls (0.7%) failed the v4 contract, all three structural rather than model drift.
+
+| Reason | Count | Cause |
+|---|---|---|
+| `option_rationale_missing` | 1 | TKP candidate carried its justifications only inside `answerKey.optionJustifications`, exactly where the v4 template's TKP key example puts them, and omitted the question-level `optionRationale` the contract also requires |
+| `visual_spec_option_glyph` | 1 | option letter written inside `visualSpec` |
+| `visual_spec_sequence_glyph` | 1 | option letter written inside the `visualSpec` sequence |
+
+The v4 prose asked for `optionRationale` for "setiap soal" but never said it was also mandatory for
+TKP, while the TKP key example showed the same content under `answerKey`. Nothing told the model to
+write it twice, so a candidate could satisfy the example and fail the contract. The visualSpec
+example likewise invited a letter where the glyph vocabulary expects a shape.
+
+Fix, prompt-only, contract unchanged (`question.twk_2026@5`): `optionRationale` is stated as
+mandatory for every test, TKP must repeat the same sentence in `answerKey.optionJustifications`, and
+`visualSpec` forbids option letters or labels. v4 stays selectable for a job already on it; new jobs
+record `@5` (`PROMPT_SPECIFICATION.md` §2, §3.1; AUD-113).
+
+Verification: a 3-item TKP job on `@5` produced 3/3 in 292 s with zero `schema_violation`
+(`generatorPromptVersion: question.twk_2026@5`, `reviewerPromptVersion: question_review@2`), and
+all three stored candidates carried A–E in `optionRationale` and `answerKey.optionJustifications`.
+Its two rejects were judge reasons, one of them the new language rule catching "Tindakan paling tepat?".
+
 ## Verification
 
 `node --test test/specialist-generation.test.js` (7 tests): judge verdict rules,
