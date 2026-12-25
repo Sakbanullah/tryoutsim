@@ -517,26 +517,38 @@ export async function saveAnswer(prisma, sessionId, input, nowMs, nowIso) {
 
   const snapshot = await requireSnapshot(prisma, sessionId);
   assertRosterAnswers(snapshot, [input]);
-
-  // The request body's `elapsedActiveMs` is client-supplied and not trusted: §7.5 defines the stored value as the
-  // question's cumulative active time from the session clock, which only this server computes (§8.1 rule 2).
-  const activeMs = activeNow(session, nowMs);
-  const answer = {
-    selectedOption: input.selected,
-    answerTimestampMs: activeMs,
-    elapsedActiveMs: activeMs,
-    flagged: input.flagged ? 1 : 0,
-  };
+  /** @type {number} */
+  let activeMs = 0;
 
   try {
     await prisma.$transaction(async (tx) => {
+      // The clock is recomputed from the row this transaction holds, never from the pre-transaction read: two
+      // autosaves must not both write a value computed from the same older one (AUD-131). `GREATEST` also keeps
+      // `activeMs` non-decreasing if requests arrive out of order.
+      const [held] = await tx.$queryRaw`
+        SELECT "status", "activeMs", "runningSince" FROM "session" WHERE "id" = ${sessionId} FOR UPDATE`;
+      if (!held) throw notFound('session', sessionId);
+      assertOpen(/** @type {{status: string}} */ (held));
+      const current = { ...session, activeMs: held.activeMs, runningSince: held.runningSince };
+      if (assessWrite(current, session.durationMs, nowMs).expired) {
+        throw conflict('session', 'session_expired', 'The session has reached its time limit.');
+      }
+      // The request body's `elapsedActiveMs` is client-supplied and not trusted: §7.5 defines the stored value as the
+      // question's cumulative active time from the session clock, which only this server computes (§8.1 rule 2).
+      activeMs = Math.max(held.activeMs, activeNow(current, nowMs));
+      const answer = {
+        selectedOption: input.selected,
+        answerTimestampMs: activeMs,
+        elapsedActiveMs: activeMs,
+        flagged: input.flagged ? 1 : 0,
+      };
       await tx.answerSheet.upsert({
         where: { sessionId_questionId: { sessionId, questionId: input.questionId } },
         create: { sessionId, questionId: input.questionId, ...answer },
         update: answer,
       });
       const updated = await tx.session.updateMany({ where: { id: sessionId, status: 'open' }, data: { activeMs, runningSince: null } });
-      if (updated.count === 0) assertOpen(session);
+      if (updated.count === 0) assertOpen(await requireSession(tx, sessionId));
     });
   } catch (error) {
     if (error instanceof AppError) throw error;
@@ -691,16 +703,23 @@ export function blockingError({ errors }) {
  * @param {{questionId: string, selectedOption: string | null}[]} rows the session's final `answer_sheet`
  * @param {string} answeredAtIso
  */
-async function recordAnsweredHistory(tx, rows, answeredAtIso) {
+async function recordAnsweredHistory(tx, rows) {
   const answered = rows.filter((row) => row.selectedOption !== null).map((row) => row.questionId);
   if (answered.length === 0) return;
+  // Derived, not incremented (DATABASE_SCHEMA "rebuilt on demand"): the row is recomputed from every submitted
+  // answer sheet, so a retried or repeated finalisation cannot inflate the count (AUD-119).
   await tx.$executeRaw`
     INSERT INTO "observed_question_history" ("questionId", "lastAnsweredAt", "answerCount")
-    SELECT value, ${answeredAtIso}, 1
-    FROM jsonb_array_elements_text(${JSON.stringify(answered)}::jsonb) AS value
+    SELECT a."questionId", max(s."submittedAt"), count(*)::int
+    FROM "answer_sheet" a
+    JOIN "session" s ON s."id" = a."sessionId"
+    WHERE a."questionId" IN (SELECT value FROM jsonb_array_elements_text(${JSON.stringify(answered)}::jsonb))
+      AND a."selectedOption" IS NOT NULL
+      AND s."status" = 'submitted'
+    GROUP BY a."questionId"
     ON CONFLICT ("questionId") DO UPDATE SET
       "lastAnsweredAt" = EXCLUDED."lastAnsweredAt",
-      "answerCount" = "observed_question_history"."answerCount" + 1
+      "answerCount" = EXCLUDED."answerCount"
   `;
 }
 
@@ -777,7 +796,7 @@ export async function submitSession(prisma, sessionId, overrideSheets, nowMs, no
       const rows = await tx.answerSheet.findMany({ where: { sessionId } });
       const sheets = completeSheets(snapshot, rows.map(toSheet));
       // The repeat selector reads this index; write it in the same transaction as the answers it counts.
-      await recordAnsweredHistory(tx, rows, nowIso);
+      await recordAnsweredHistory(tx, rows);
       // PF-12/PF-13 read the live config/approval through the same transaction.
       const result = await scoreOnce(tx, session, sheets, nowMs, nowIso);
       await writeScoreResult(tx, { sessionId: session.id, result });
