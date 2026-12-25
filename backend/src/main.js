@@ -14,6 +14,7 @@ import { join } from 'node:path';
 import { loadConfig } from './config.js';
 import { createPool, ping } from './db/pool.js';
 import { createHttpServer } from './http/server.js';
+import { createShutdown } from './shutdown.js';
 import { buildRouter, createAiServices } from './routes/index.js';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from './generated/prisma/client.ts';
@@ -137,15 +138,14 @@ async function main() {
     level: 'info', event: 'ready', host: config.host, port: config.port,
   }));
 
-  /** Stop accepting work, drain connections, release the lock. */
-  const shutdown = async (signal) => {
-    console.log(JSON.stringify({ level: 'info', event: 'shutdown', signal }));
-    server.close();
-    await prisma.$disconnect();
-    await pool.end();
-    await releaseLock();
-    process.exit(0);
-  };
+  const shutdown = createShutdown({
+    server,
+    prisma,
+    pool,
+    generation: ai.generation,
+    releaseLock,
+    exit: (code) => process.exit(code),
+  });
   process.on('SIGINT', () => void shutdown('SIGINT'));
   process.on('SIGTERM', () => void shutdown('SIGTERM'));
 }

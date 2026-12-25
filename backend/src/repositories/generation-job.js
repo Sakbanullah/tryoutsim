@@ -167,6 +167,8 @@ function compactRaw(raw, rejected, unparsed = 0, outcome = null) {
 export function createGenerationService({ prisma, seams, loadRouting, logger = console }) {
   /** Jobs this process runs now, so a retry or a second start cannot double-run one. */
   const active = new Set();
+  /** Set by `stopScheduling` on shutdown: a queued callback must not start a job the pool is about to close. */
+  let stopping = false;
 
   /**
    * The one global model, with the tested-pair rule applied
@@ -786,7 +788,9 @@ export function createGenerationService({ prisma, seams, loadRouting, logger = c
    * @param {string} jobId
    */
   function schedule(jobId) {
+    if (stopping) return;
     setImmediate(() => {
+      if (stopping) return;
       void runJob(jobId).catch((error) =>
         logger.error(JSON.stringify({
           level: 'error', event: 'generation_crashed', jobId,
@@ -1310,7 +1314,15 @@ export function createGenerationService({ prisma, seams, loadRouting, logger = c
 
   // `active` is exposed so the purge can ask whether this process is working a job right now (PURGE_SPEC §4.3); the
   // purge's own row locks are the actual guarantee.
-  return { createJob, retryJob, runJob, inspectOnStart, getReport, listJobs, getAttempts, active };
+  /**
+   * Stop starting new jobs. In-flight work is left to the caller to drain; on the next start
+   * `inspectOnStart` reconciles whatever this process could not finish (GENERATION_JOBS §5).
+   */
+  function stopScheduling() {
+    stopping = true;
+  }
+
+  return { createJob, retryJob, runJob, inspectOnStart, getReport, listJobs, getAttempts, active, stopScheduling };
 }
 
 /**
