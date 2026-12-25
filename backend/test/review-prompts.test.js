@@ -8,6 +8,7 @@ import { test } from 'node:test';
 import { QUESTION_PROMPT as QUESTION_V2, buildQuestionMessages as buildV2 } from '../src/prompts/question.v2.js';
 import { QUESTION_PROMPT, buildQuestionMessages } from '../src/prompts/question.v3.js';
 import { QUESTION_PROMPT as QUESTION_V4, buildQuestionMessages as buildV4 } from '../src/prompts/question.v4.js';
+import { QUESTION_PROMPT as QUESTION_V5, buildQuestionMessages as buildV5 } from '../src/prompts/question.v5.js';
 import {
   REVIEWER_PROMPT,
   buildAuditMessages,
@@ -62,6 +63,18 @@ test('question prompt v4 requires optionRationale and a structured visualSpec', 
   assert.match(user, /shape_sequence/);
   assert.match(user, /circle_empty/);
   assert.match(user, /JANGAN menulis SVG/);
+});
+
+test('question prompt v5 requires optionRationale for TKP together with key justifications', () => {
+  assert.equal(QUESTION_V5.id, 'question.twk_2026');
+  assert.equal(QUESTION_V5.version, '5');
+  const user = buildV5({
+    count: 1, test: 'TKP', label: 'Pelayanan publik', goal: 'Goal', difficulty: 'medium',
+  })[1].content;
+  assert.match(user, /wajib ada pada SETIAP soal/);
+  assert.match(user, /answerKey\.optionJustifications/);
+  assert.match(user, /kalimat yang sama/);
+  assert.match(user, /Jangan menulis huruf opsi/);
 });
 
 test('question prompt v3 carries the K1/K2/K3 rubric anchors, bands and SVG contract', () => {
