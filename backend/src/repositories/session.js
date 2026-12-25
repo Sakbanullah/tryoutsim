@@ -27,6 +27,15 @@ const MAX_ROSTER = 500;
 /** The local user's identity string, recorded as approval evidence (single local user, ADR-009). */
 export const LOCAL_USER = 'local-user';
 
+/** Failures a read may report as state, not as its own error: the next submit or result call names the block. */
+const READABLE_FINALISATION_BLOCKS = new Set([
+  'PREFLIGHT_FAILED',
+  'THRESHOLD_CONFIG_INVALID',
+  'REGULATORY_PATHWAY_MISMATCH',
+  'REGULATORY_YEAR_MISMATCH',
+  'REGULATORY_SCOPE_UNVERIFIED',
+]);
+
 /** Pre-flight codes that are a threshold-set block (SCORING_METHODOLOGY §11.1 item 2, §5.3). */
 const THRESHOLD_BLOCK_CODES = ['THRESHOLD_CONFIG_INVALID', 'THRESHOLD_NOT_INTEGER', 'THRESHOLD_EXCEEDS_MAX', 'THRESHOLDS_REQUIRE_APPROVAL'];
 
@@ -444,7 +453,16 @@ export async function loadRunner(prisma, sessionId, nowMs, nowIso = new Date(now
   // AUD-103 (TS-02): a reload after the deadline must show the result, not an open session with a clock past 0.
   // The finalisation is the same submit path; the row is read again because it now carries the submitted status.
   if (session.status === 'open' && isExpired(session, session.durationMs, nowMs)) {
-    await submitSession(prisma, sessionId, null, nowMs, nowIso);
+    try {
+      await submitSession(prisma, sessionId, null, nowMs, nowIso);
+    } catch (error) {
+      // A read must not fail because finalisation was refused: a blocking pre-flight keeps the session open and the
+      // result/submit call reports the block; a concurrent reload that lost the claim re-reads the submitted row.
+      const readable = error instanceof AppError &&
+        (READABLE_FINALISATION_BLOCKS.has(error.code) ||
+          (error.code === 'CONFLICT' && /** @type {any} */ (error.details)?.reason === 'already_submitted'));
+      if (!readable) throw error;
+    }
     session = await requireSession(prisma, sessionId);
   }
   const snapshot = await requireSnapshot(prisma, sessionId);

@@ -205,6 +205,33 @@ test('AUD-103: a reload past the deadline returns the submitted result, not an o
   assert.equal(results.length, 1);
 });
 
+test('AUD-120: two reloads of an expired session both answer, and one result is stored', { skip: SKIP }, async (t) => {
+  const { db, reason } = await database();
+  if (db === null) return t.skip(reason);
+  const prisma = /** @type {any} */ (db.prisma);
+  const tag = `a120${Date.now()}`;
+  /** @type {string[]} */
+  const sessionIds = [];
+  t.after(async () => {
+    await cleanup(prisma, tag, sessionIds);
+    await db.close();
+  });
+  const now = Date.parse('2026-12-11T10:00:00.000Z');
+  const { session } = await approvedSession(prisma, tag, now, sessionIds);
+  const late = now + 120_000;
+
+  const settled = await Promise.allSettled([
+    loadRunner(prisma, session.id, late, new Date(late).toISOString()),
+    loadRunner(prisma, session.id, late, new Date(late).toISOString()),
+  ]);
+  const rejected = settled.filter((result) => result.status === 'rejected');
+  assert.deepEqual(rejected, [], 'a reload never surfaces the claim race as an error');
+  const results = await prisma.scoreResult.findMany({ where: { sessionId: session.id } });
+  assert.equal(results.length, 1, 'the one submit transaction stored one result');
+  const stored = await prisma.session.findUnique({ where: { id: session.id } });
+  assert.equal(stored.status, 'submitted');
+});
+
 test('AUD-103: a paused session does not expire, and a duration-less session never does', { skip: SKIP }, async (t) => {
   const { db, reason } = await database();
   if (db === null) return t.skip(reason);
