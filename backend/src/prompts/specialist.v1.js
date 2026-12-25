@@ -9,7 +9,7 @@
 
 import { buildQuestionMessages } from './question.v4.js';
 
-export const SPECIALIST_PROMPT = Object.freeze({ id: 'question_specialist', version: '1' });
+export const SPECIALIST_PROMPT = Object.freeze({ id: 'question_specialist', version: '2' });
 
 /** @type {Record<'TWK'|'TIU'|'TKP', string>} */
 const DOCTRINE = Object.freeze({
@@ -28,11 +28,22 @@ const DOCTRINE = Object.freeze({
 - Verbal: premis eksplisit, validitas formal dapat diperiksa, tidak ada asumsi tersembunyi.
 - Figural: wajib visualSpec shape_sequence; pola menentukan satu jawaban unik; "answer" = opsi 5.
 - Pengecoh berasal dari kesalahan hitung/penalaran yang khas, bukan angka acak.
+- Stem wajib kalimat lengkap dan pertanyaan eksplisit: tulis "Berapa ...?", "Manakah ...?", atau
+  "Berapakah ...?". Gaya telegram dilarang, termasuk menutup dengan satu kata seperti
+  "Kembalian?" atau "Hasilnya?".
+- Setiap besaran memakai satuan dan konteks yang jelas; jangan memakai singkatan tidak baku.
+- Target medium/susah tidak boleh tercapai lewat satu operasi hitung; tambahkan transformasi
+  (perbandingan, persentase bertingkat, atau data yang harus ditafsirkan lebih dulu).
 - Rubrik: gunakan K1/K2/K3 di atas; jangan menaikkan kesulitan dengan stem panjang atau jebakan bahasa.`,
   TKP: `KEKHUSUSAN TKP (WAJIB):
 - Situasi kerja layanan publik yang konkret dan netral; peserta sebagai pelaksana.
 - Tiap opsi adalah tindakan; bobot 1-5 mencerminkan gradasi kualitas, tepat satu opsi bernilai 5.
 - "optionJustifications" wajib untuk SETIAP opsi: alasan bobot itu, bukan mengulang teks opsi.
+- Setiap pasangan opsi yang bobotnya bersebelahan wajib dibedakan oleh satu alasan eksplisit
+  yang dapat diperiksa (dampak ke warga, ke antrean/prosedur, atau ke penyelesaian masalah).
+  Bila dua penilai wajar dapat menukar bobot kedua opsi itu, opsinya cacat: ganti salah satunya.
+- Pasangan bobot terendah (1 dan 2) harus berbeda tegas, bukan perbedaan nuansa tafsir.
+- Justifikasi ditulis dengan kata baku dan kalimat lengkap; jangan membentuk kata majemuk sendiri.
 - Tidak ada opsi yang jelas mustahil; perbedaan antar opsi halus (trade-off), kecuali target mudah.
 - Nilai yang diuji mengikuti tujuan leaf; jangan mengarang kebijakan institusi.
 - Rubrik: gunakan K1/K2 dan K3' di atas. Kesulitan berasal dari trade-off, bukan stem berbelit.`,

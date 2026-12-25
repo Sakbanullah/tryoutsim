@@ -7,7 +7,7 @@
  * allowed to rewrite the answer key, explanation or visual asset.
  */
 
-export const CENTRAL_JUDGE_PROMPT = Object.freeze({ id: 'central_quality_judge', version: '1' });
+export const CENTRAL_JUDGE_PROMPT = Object.freeze({ id: 'central_quality_judge', version: '2' });
 
 const RUBRIC_ANCHORS = `Rubrik kesulitan (wajib; jumlahkan K1+K2+K3, atau K1+K2+K3' untuk TKP):
 K1 langkah: 0 = satu recall/operasi; 1 = 2-3 langkah jelas; 2 = >=4 langkah, bercabang, atau dua aturan digabung.
@@ -66,12 +66,17 @@ Periksa seluruh dimensi berikut:
 3. Konsistensi answerKey dengan explanation: baris "Kunci:" dan seluruh "optionRationale"
    harus mendukung opsi berbobot tertinggi dan menjelaskan kegagalan setiap pengecoh.
 4. Validitas seluruh opsi: lima opsi A-E berbeda, teks jelas, tidak ada opsi lain yang juga
-   benar (TWK/TIU) atau bobot yang bertentangan dengan justifikasi (TKP).
+   benar (TWK/TIU). Untuk TKP: setiap pasangan bobot bersebelahan harus punya pembeda yang
+   dapat diperiksa; bila dua opsi wajar dapat ditukar bobotnya, itu cacat "options" dan
+   "answer_key", bukan sekadar soal selera.
 5. Kesesuaian dengan leaf competency: isi soal benar-benar menguji tujuan kompetensi yang
    diberikan, tidak keluar ke materi lain atau rekaan norma/kebijakan.
 6. Difficulty: hitung K1+K2+K3 (K3' untuk TKP) dari skor peninjau; tolak bila band tidak
    sama dengan target difficulty atau bila skor tidak didukung isi soal.
-7. Bahasa dan kejelasan: gramatikal, tidak ambigu, tidak memakai jebakan bahasa untuk
+7. Bahasa dan kejelasan: stem wajib kalimat lengkap dengan pertanyaan eksplisit; gaya telegram
+   ("Kembalian?", "Hasilnya?") adalah cacat "language". Periksa juga ejaan dan kata baku pada
+   stem, opsi, "optionRationale" (TWK/TIU) dan "optionJustifications" (TKP): kata bentukan yang
+   tidak baku adalah cacat "language". Tidak ambigu, tidak memakai jebakan bahasa untuk
    menaikkan kesulitan, tidak menyebut "Soal Resmi" atau identitas CPNS/BKN.
 8. Visual/SVG: bila "needsVisual": true, "visualSpec" wajib berjenis shape_sequence,
    "answer" sama dengan opsi berbobot 5, dan pola visual menentukan satu jawaban unik;

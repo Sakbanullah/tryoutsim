@@ -234,7 +234,7 @@ test('specialist_v1: the experiment workflow persists and passes the same store'
   await prisma.generationJob.create({
     data: {
       id: jobId, competencyIdsJson: JSON.stringify([leafId]), count: 1, status: 'queued',
-      providerId: provider.id, taskModel: 'm', promptVersion: 'question_specialist@1',
+      providerId: provider.id, taskModel: 'm', promptVersion: 'question_specialist@2',
       producedCount: 0, quarantinedCount: 0, partial: 0,
       difficultyPlanJson: JSON.stringify({ difficulty: 'medium' }), workflowVersion: 'specialist_v1',
     },
@@ -245,8 +245,8 @@ test('specialist_v1: the experiment workflow persists and passes the same store'
 
   const events = await prisma.generationAttempt.findMany({ where: { jobId }, orderBy: [{ attemptNo: 'asc' }] });
   assert.deepEqual(events.map((event) => event.kind), ['generated', 'reviewed', 'stored']);
-  assert.equal(events[0].generatorPromptVersion, 'question_specialist_twk@1');
-  assert.equal(events[1].reviewerPromptVersion, 'central_quality_judge@1');
+  assert.equal(events[0].generatorPromptVersion, 'question_specialist_twk@2');
+  assert.equal(events[1].reviewerPromptVersion, 'central_quality_judge@2');
   assert.equal(solverCalls, 1, 'the blind solver runs exactly once for a passing candidate');
   assert.match(events[1].reviewJson, /"judgeUsage"/);
   const review = JSON.parse(events[1].reviewJson);
