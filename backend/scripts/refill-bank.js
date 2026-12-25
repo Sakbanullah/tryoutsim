@@ -65,7 +65,7 @@ const base = process.env.TRYOUTSIM_API ?? 'http://127.0.0.1:4317/api/v1';
 async function call(method, path, body) {
   const res = await fetch(`${base}${path}`, {
     method,
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', 'x-tryoutsim-client': '1' },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const json = await res.json().catch(() => null);

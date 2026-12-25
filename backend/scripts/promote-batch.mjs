@@ -42,7 +42,10 @@ if (!connectionString) throw new Error('DATABASE_URL_APP is not set. Load .env f
 async function call(method, path, body) {
   const response = await fetch(`${base}/api/v1${path}`, {
     method,
-    headers: body === undefined ? undefined : { 'content-type': 'application/json' },
+    headers: {
+      'x-tryoutsim-client': '1',
+      ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+    },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const payload = await response.json();

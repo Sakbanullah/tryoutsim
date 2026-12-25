@@ -4,6 +4,9 @@
  *
  * Rules held here so no handler has to remember them:
  * - the base path is `/api/v1` and the process binds loopback only (SECURITY §2);
+ * - a request whose `Host` is not the loopback origin is refused with `421`
+ *   before any handler sees it, and a state-changing request must carry
+ *   `x-tryoutsim-client: 1` (SECURITY §2, DNS rebinding / CSRF);
  * - a JSON body is parsed once, with a size cap, and a malformed body is a
  *   `VALIDATION_FAILED`, never a crash;
  * - an unexpected exception becomes a `500` with a request id and no internal
@@ -17,6 +20,43 @@ import { newRequestId } from './request-id.js';
 
 /** Largest accepted request body. Session saves are small; uploads are not an API here. */
 const MAX_BODY_BYTES = 1024 * 1024;
+
+/** The only hostnames the API answers to; anything else is a rebound domain (SECURITY §2, SEC-1). */
+const LOOPBACK_HOSTNAMES = new Set(['127.0.0.1', 'localhost']);
+
+/** Methods that cannot change state, so the client header is not required for them. */
+const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+
+/**
+ * Refuse a request whose `Host` is not the loopback origin. A hostile page can make its own
+ * domain resolve to `127.0.0.1:4317`; the browser then sends that domain as `Host`, which this
+ * check rejects with `421` before routing (SECURITY §2).
+ * @param {import('node:http').IncomingMessage} req
+ */
+function assertLoopbackHost(req) {
+  const raw = req.headers.host;
+  const match = typeof raw === 'string' ? /^([a-z0-9.-]+)(?::(\d+))?$/i.exec(raw) : null;
+  if (match === null || !LOOPBACK_HOSTNAMES.has(match[1].toLowerCase())) {
+    throw new AppError('MISDIRECTED_REQUEST', 'Request host is not the loopback origin.');
+  }
+  const port = match[2] === undefined ? null : Number(match[2]);
+  if (port !== null && port !== /** @type {import('node:net').Socket} */ (req.socket).localPort) {
+    throw new AppError('MISDIRECTED_REQUEST', 'Request host is not the loopback origin.');
+  }
+}
+
+/**
+ * Require the client header on every state-changing request. A cross-origin `fetch` cannot add
+ * it without a CORS preflight, which this server never grants (SECURITY §2).
+ * @param {import('node:http').IncomingMessage} req
+ * @param {string} method
+ */
+function assertClientHeader(req, method) {
+  if (SAFE_METHODS.has(method) || req.headers['x-tryoutsim-client'] === '1') return;
+  throw new AppError('VALIDATION_FAILED', 'The client header is required.', {
+    fields: [{ path: 'x-tryoutsim-client', message: 'Send x-tryoutsim-client: 1.', rule: 'client_header' }],
+  });
+}
 
 /**
  * Read and parse a JSON request body.
@@ -88,12 +128,14 @@ export function createHttpServer({ router, logger = console }) {
     const startedAt = Date.now();
 
     try {
+      assertLoopbackHost(req);
+      const method = (req.method ?? 'GET').toUpperCase();
       const url = new URL(req.url ?? '/', 'http://127.0.0.1');
       if (!url.pathname.startsWith('/api/v1/')) {
         throw new AppError('NOT_FOUND', 'No such route.', { resource: 'route', id: url.pathname });
       }
 
-      const match = router.match(req.method ?? 'GET', url.pathname.slice('/api/v1'.length));
+      const match = router.match(method, url.pathname.slice('/api/v1'.length));
       if (match === null) {
         throw new AppError('NOT_FOUND', 'No such route.', { resource: 'route', id: url.pathname });
       }
@@ -105,7 +147,8 @@ export function createHttpServer({ router, logger = console }) {
         });
       }
 
-      const body = req.method === 'GET' || req.method === 'HEAD' ? undefined : await readJson(req);
+      assertClientHeader(req, method);
+      const body = method === 'GET' || method === 'HEAD' ? undefined : await readJson(req);
       const { status = 200, data } = await match.handler({ params: match.params, body, query: url.searchParams });
       if (status === 204) {
         res.writeHead(204, { 'cache-control': 'no-store' });

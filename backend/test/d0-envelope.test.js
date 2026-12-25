@@ -4,7 +4,7 @@
  */
 
 import assert from 'node:assert/strict';
-import { createServer } from 'node:http';
+import { createServer, request as httpRequest } from 'node:http';
 import { after, before, test } from 'node:test';
 import { AppError, ERROR_STATUS, validationError } from '../src/errors.js';
 import { CONTRACT_VERSION, failure, success } from '../src/http/envelope.js';
@@ -84,6 +84,70 @@ test('server writes the envelope and a 500 for an unhandled throw', async () => 
     const wrongMethod = await fetch(`${base}/ok`, { method: 'POST', body: '{}' });
     assert.equal(wrongMethod.status, 409, 'a path known only under another method is a method refusal, not a 404');
     assert.equal((await wrongMethod.json()).error.details.reason, 'method_not_allowed');
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+/**
+ * Send a raw HTTP request so a test can set the `Host` header, which `fetch` forbids.
+ * @param {number} port
+ * @param {string} path
+ * @param {{method?: string, headers?: Record<string, string>, body?: string}} [options]
+ * @returns {Promise<{status: number | undefined, body: any}>}
+ */
+function raw(port, path, { method = 'GET', headers = {}, body } = {}) {
+  return new Promise((resolve, reject) => {
+    const req = httpRequest({ host: '127.0.0.1', port, path, method, headers }, (res) => {
+      const chunks = [];
+      res.on('data', (chunk) => chunks.push(chunk));
+      res.on('end', () => {
+        const text = Buffer.concat(chunks).toString('utf8');
+        resolve({ status: res.statusCode, body: text.length === 0 ? null : JSON.parse(text) });
+      });
+    });
+    req.on('error', reject);
+    req.end(body);
+  });
+}
+
+test('server refuses a rebound Host and a state-changing request without the client header', async () => {
+  const router = createRouter();
+  router.add('GET', '/ok', async () => ({ data: { fine: true } }));
+  router.add('POST', '/echo', async ({ body }) => ({ data: body }));
+  const silent = { info: () => {}, error: () => {} };
+  const server = createHttpServer({ router, logger: silent });
+
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = /** @type {import('node:net').AddressInfo} */ (server.address());
+
+  try {
+    const rebound = await raw(port, '/api/v1/ok', { headers: { host: `evil.example:${port}` } });
+    assert.equal(rebound.status, 421, 'a rebound domain never reaches the handler');
+    assert.equal(rebound.body.error.code, 'MISDIRECTED_REQUEST');
+
+    const wrongPort = await raw(port, '/api/v1/ok', { headers: { host: 'localhost:1' } });
+    assert.equal(wrongPort.status, 421, 'the Host port must be the port this process listens on');
+
+    const noHeader = await raw(port, '/api/v1/echo', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: '{"a":1}',
+    });
+    assert.equal(noHeader.status, 400, 'a state-changing request without the client header is refused');
+    assert.equal(noHeader.body.error.code, 'VALIDATION_FAILED');
+    assert.equal(noHeader.body.error.details.fields[0].rule, 'client_header');
+
+    const accepted = await raw(port, '/api/v1/echo', {
+      method: 'POST',
+      headers: { host: `localhost:${port}`, 'x-tryoutsim-client': '1', 'content-type': 'application/json' },
+      body: '{"a":1}',
+    });
+    assert.equal(accepted.status, 200);
+    assert.deepEqual(accepted.body.data, { a: 1 });
+
+    const read = await raw(port, '/api/v1/ok', { headers: { host: `127.0.0.1:${port}` } });
+    assert.equal(read.status, 200, 'a safe method needs no client header');
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }

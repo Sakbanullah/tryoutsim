@@ -272,7 +272,11 @@ function buildClient(): ApiClient {
     try {
       response = await fetch(BASE + path, {
         method,
-        headers: body === undefined ? { accept: 'application/json' } : { accept: 'application/json', 'content-type': 'application/json' },
+        headers: {
+          accept: 'application/json',
+          'x-tryoutsim-client': '1',
+          ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+        },
         body: body === undefined ? undefined : JSON.stringify(body),
       })
     } catch (error) {

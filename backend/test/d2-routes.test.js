@@ -119,7 +119,11 @@ function routerWith(prisma) {
 async function call(base, method, path, body) {
   const response = await fetch(`${base}${path}`, {
     method,
-    ...(body === undefined ? {} : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }),
+    headers: {
+      'x-tryoutsim-client': '1',
+      ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+    },
+    body: body === undefined ? undefined : JSON.stringify(body),
   });
   return { status: response.status, envelope: response.status === 204 ? null : await response.json() };
 }

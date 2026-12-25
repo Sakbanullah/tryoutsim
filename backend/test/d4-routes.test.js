@@ -75,7 +75,7 @@ test('POST /providers stores the key in the OS store, returns only keyLast4', as
   try {
     const created = await fetch(`${base}/providers`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', 'x-tryoutsim-client': '1' },
       body: JSON.stringify({ preset: 'openrouter', baseUrl: 'https://openrouter.ai/api/v1', defaultModel: 'm', key: KEY }),
     });
     assert.equal(created.status, 201);
@@ -92,7 +92,7 @@ test('POST /providers stores the key in the OS store, returns only keyLast4', as
 
     const invalid = await fetch(`${base}/providers`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', 'x-tryoutsim-client': '1' },
       body: JSON.stringify({ preset: 'openrouter', baseUrl: 'https://openrouter.ai/api/v1', key: `${KEY} ${KEY}` }),
     });
     assert.equal(invalid.status, 400);
@@ -147,7 +147,7 @@ test('POST /generation-jobs passes difficultyMix through to the service', async 
   try {
     const response = await fetch(`${base}/generation-jobs`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', 'x-tryoutsim-client': '1' },
       body: JSON.stringify({ competencyIds: ['c1'], count: 2, difficultyMix: { easy: 1, hard: 1 } }),
     });
     assert.equal(response.status, 202);
@@ -167,7 +167,7 @@ test('POST /generation-jobs passes the parsed request through and answers 202', 
   try {
     const response = await fetch(`${base}/generation-jobs`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', 'x-tryoutsim-client': '1' },
       body: JSON.stringify({ competencyIds: ['c1'], count: 2, difficulty: 'hard' }),
     });
     assert.equal(response.status, 202);
@@ -176,7 +176,7 @@ test('POST /generation-jobs passes the parsed request through and answers 202', 
 
     const unknown = await fetch(`${base}/generation-jobs`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', 'x-tryoutsim-client': '1' },
       body: JSON.stringify({ competencyIds: ['c1'], count: 2, difficulty: 'hard', providerId: 'p' }),
     });
     assert.equal(unknown.status, 400);
