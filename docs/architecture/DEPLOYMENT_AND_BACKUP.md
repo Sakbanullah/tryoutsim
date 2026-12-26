@@ -140,18 +140,24 @@ a connection test ([AI_PROVIDER_ARCHITECTURE.md](../ai/AI_PROVIDER_ARCHITECTURE.
 - Deleting the backup folder contents outside the app is the user's act; the app then reports "no backup
   found" rather than recreating silently.
 
-**Implementation status (AUD-21).** The archive, verification, retention and restore paths exist in
-`backend/src/domain/backup.js`, `backend/src/services/backup.js` and the operator CLIs
-`backend/scripts/backup.js` / `backend/scripts/restore.js`. `POST/GET /backups` serve the API contract; the
-settings route and the restore wizard endpoints are not implemented, so this build triggers backups through
-the API/CLI and restores through the CLI. A verified run against PostgreSQL 18 produced a 74 KB archive and a
-successful restore into a scratch database; automated tests cover verification, failure recording, concurrent
-refusal and retention (`backend/test/backup-*.test.js`).
+**Implementation status (AUD-21).** Complete. The archive, verification and retention live in
+`backend/src/domain/backup.js` and `backend/src/services/backup.js`; settings, history, validation and restore
+are served by `GET/PUT /settings/backup`, `GET/POST /backups`, `POST /restores/validate` and `POST /restores`
+(admin-only), and the same restore path is available to the operator as
+`backend/scripts/restore.js --file <archive> --confirm`. `POST /restores` is opt-in: it answers `UNSUPPORTED`
+unless the operator sets `RESTORE_DATABASE_URL`, so the serving process still cannot run a migration by
+accident. Automatic runs are triggered through `backend/scripts/backup.js --mode automatic` (scheduler or
+shutdown hook); the retention defaults are 7 archives and 30 days, both editable in the settings screen.
+Verified live: a 10.4 MB archive from the development database, the settings form persisted across a reload,
+an archive validated and refused by the disabled restore path, and the operator restore restoring 1007
+questions (plus the `restore_completed` notification and the app role's grants) into a provisioned scratch
+database.
 
 ## 3. Restore and cross-device migration
 
-Restore runs as the operator CLI `backend/scripts/restore.js --file <archive> --confirm` (the Kelola wizard is
-not wired in this build). It performs the same steps:
+Restore runs from **Kelola → Pengaturan → Pulihkan** (or the operator CLI `backend/scripts/restore.js --file
+<archive> --confirm`). The API path requires `RESTORE_DATABASE_URL`; without it the screen states that the
+endpoint is disabled and the CLI is the way. Both perform the same steps:
 
 1. **Choose archive** — the user picks a backup file.
 2. **Compatibility validation** (before any write):

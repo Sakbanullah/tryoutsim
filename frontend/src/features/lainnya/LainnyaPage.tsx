@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom'
-import { Button, Panel } from '../../ui/ui'
+import { ActionLink, Button, Panel } from '../../ui/ui'
 import { PageHeader } from '../../ui/page'
 import { IconArrowUpRight, IconBook } from '../../ui/icons'
 import { useOwnerSession } from '../owner/OwnerGate'
@@ -79,12 +79,13 @@ export default function LainnyaPage() {
               <dd className="font-medium">Tersimpan di perangkat ini</dd>
             </div>
           </dl>
-          <div className="mt-5 border-t border-border-strong/60 pt-4">
+          <div className="mt-5 flex flex-wrap gap-2 border-t border-border-strong/60 pt-4">
+            <ActionLink to="/lainnya/pengaturan" variant="secondary" size="sm">
+              Pengaturan cadangan dan data
+            </ActionLink>
             <Button variant="secondary" size="sm" onClick={() => void logout()}>
               Keluar dari owner
             </Button>
-          </div>
-          <div className="mt-5 space-y-2.5 border-t border-border-strong/60 pt-4 text-sm">
           </div>
         </Panel>
       </div>

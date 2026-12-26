@@ -14,6 +14,7 @@ import TryoutResult from './features/tryout/TryoutResult'
 import LainnyaPage from './features/lainnya/LainnyaPage'
 import QuestionList from './features/lainnya/QuestionList'
 import QuestionDetail from './features/lainnya/QuestionDetail'
+import Pengaturan from './features/lainnya/Pengaturan'
 import ProgresPage from './features/progres/ProgresPage'
 import CompetencyDetail from './features/progres/CompetencyDetail'
 import { OwnerGate } from './features/owner/OwnerGate'
@@ -40,6 +41,7 @@ export default function App() {
         <Route path="/lainnya" element={<Layout><OwnerGate><LainnyaPage /></OwnerGate></Layout>} />
         <Route path="/lainnya/soal" element={<Layout><OwnerGate><QuestionList /></OwnerGate></Layout>} />
         <Route path="/lainnya/soal/:id" element={<Layout><OwnerGate><QuestionDetail /></OwnerGate></Layout>} />
+        <Route path="/lainnya/pengaturan" element={<Layout><OwnerGate><Pengaturan /></OwnerGate></Layout>} />
         <Route path="*" element={<Layout><NotFound /></Layout>} />
       </Routes>
       <DevPanel />

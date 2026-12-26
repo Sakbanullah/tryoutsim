@@ -24,6 +24,8 @@ import { createWriteThrottle } from './http/rate-limit.js';
 import { createBackupService } from './services/backup.js';
 import { pgDumpTo } from './services/pg-tools.js';
 import { raise } from './repositories/notification.js';
+import { readBackupSettings, writeBackupSettings } from './repositories/settings.js';
+import { performRestore, validateRestore } from './services/restore.js';
 import { buildRouter, createAiServices } from './routes/index.js';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from './generated/prisma/client.ts';
@@ -141,13 +143,36 @@ async function main() {
   // DEPLOYMENT_AND_BACKUP §2: archives live in the folder the operator chose, and the schema version is the
   // number of migrations this checkout ships, so an archive names the schema it came from.
   const schemaVersion = (await readdir(new URL('../prisma/migrations/', import.meta.url))).filter((name) => /^\d{14}_/.test(name)).length;
+  const notify = ({ type, entityId, params }) => raise({ database: prisma, type, entityId, params });
   const backup = createBackupService({
     prisma,
     directory: resolve(config.backupDir),
     schemaVersion,
     dump: (targetPath) => pgDumpTo({ targetPath, databaseUrl: config.databaseUrl }),
-    notify: ({ type, entityId, params }) => raise({ database: prisma, type, entityId, params }),
+    notify,
   });
+  const backupSettings = {
+    read: () => readBackupSettings(prisma, { folder: resolve(config.backupDir), dataLocation: resolve(process.env.APP_DATA_DIR ?? '.') }),
+    save: (input) => writeBackupSettings(prisma, input, () => new Date().toISOString()),
+  };
+  const restore = {
+    validate: (archivePath) => validateRestore({ archivePath, schemaVersion }),
+    perform: async (archivePath) => {
+      // An unset RESTORE_DATABASE_URL keeps the documented rule: the serving process never holds the owner role.
+      if (config.restoreDatabaseUrl === null) {
+        throw new AppError('UNSUPPORTED', 'Pemulihan lewat API dinonaktifkan. Hentikan aplikasi lalu jalankan backend/scripts/restore.js.');
+      }
+      const current = await backupSettings.read();
+      return performRestore({
+        archivePath,
+        databaseUrl: config.restoreDatabaseUrl,
+        directory: current.folder,
+        schemaVersion,
+        prisma,
+        notify,
+      });
+    },
+  };
   const ownerAuth = createOwnerAuth({ prisma });
   const participants = createParticipantStore({ prisma, secure: config.cookieSecure });
   const writes = createWriteThrottle();
@@ -161,6 +186,8 @@ async function main() {
     ownerAuth,
     cookieSecure: config.cookieSecure,
     backup,
+    backupSettings,
+    restore,
   });
   const server = createHttpServer({
     router,

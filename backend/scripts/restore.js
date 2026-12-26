@@ -7,15 +7,13 @@
  * Runs as the migration role (`DATABASE_URL`), which owns the schema; never as the serving role.
  */
 
-import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, readdir } from 'node:fs/promises';
+import { readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from '../src/generated/prisma/client.ts';
 import { loadConfig } from '../src/config.js';
 import { createPool } from '../src/db/pool.js';
-import { validateArchive } from '../src/domain/backup.js';
-import { pgDumpTo, psqlRestore } from '../src/services/pg-tools.js';
+import { performRestore, validateRestore } from '../src/services/restore.js';
 import { raise } from '../src/repositories/notification.js';
 
 const args = process.argv.slice(2);
@@ -35,39 +33,34 @@ const config = loadConfig();
 const schemaVersion = (await readdir(new URL('../prisma/migrations/', import.meta.url)))
   .filter((name) => /^\d{14}_/.test(name)).length;
 
-const text = await readFile(archivePath, 'utf8');
-const check = validateArchive({ text, currentSchemaVersion: schemaVersion });
-if (!check.ok) {
-  console.error(`Refused: ${check.reason}. The live database was not touched.`);
+const check = await validateRestore({ archivePath, schemaVersion });
+if (!check.compatible) {
+  console.error(`Refused: ${check.checks.at(-1)?.message ?? 'archive is not compatible'}. The live database was not touched.`);
   process.exit(1);
 }
 console.log(JSON.stringify({
   event: 'restore_preview',
   archive: path.resolve(archivePath),
-  archiveSchemaVersion: check.manifest.schemaVersion,
+  archiveSchemaVersion: check.schemaVersion,
   currentSchemaVersion: schemaVersion,
   replaces: ['database contents', 'configs', 'packages', 'materials', 'settings'],
   keeps: ['provider API keys (OS secure storage)', 'logs'],
 }, null, 2));
 
-const directory = config.backupDir;
-await mkdir(directory, { recursive: true });
-const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
-const recoveryPath = path.join(directory, `tryoutsim-pre-restore-${stamp}.sql`);
-await pgDumpTo({ targetPath: recoveryPath, databaseUrl: process.env.DATABASE_URL });
-console.log(JSON.stringify({ event: 'recovery_dump', path: recoveryPath }));
-
 const pool = createPool({ ...config.pool, databaseUrl: process.env.DATABASE_URL });
 const prisma = new PrismaClient({ adapter: new PrismaPg(pool) });
-const startedAt = new Date().toISOString();
 try {
-  await psqlRestore({ archivePath, databaseUrl: process.env.DATABASE_URL });
-  const recordId = `rst_${randomUUID()}`;
-  await raise({ database: prisma, type: 'restore_completed', entityId: recordId, params: { archive: path.basename(archivePath) } });
-  console.log(JSON.stringify({ event: 'restore_completed', record: recordId, recoveryPath }, null, 2));
+  const result = await performRestore({
+    archivePath,
+    databaseUrl: process.env.DATABASE_URL,
+    directory: config.backupDir,
+    schemaVersion,
+    prisma,
+    notify: ({ type, entityId, params }) => raise({ database: prisma, type, entityId, params }),
+  });
+  console.log(JSON.stringify({ event: 'restore_completed', ...result }, null, 2));
 } catch (error) {
-  const reason = error instanceof Error ? error.message : String(error);
-  console.error(JSON.stringify({ event: 'restore_failed', reason, recoveryPath }));
+  console.error(JSON.stringify({ event: 'restore_failed', reason: error instanceof Error ? error.message : String(error) }));
   process.exitCode = 1;
 } finally {
   await prisma.$disconnect();

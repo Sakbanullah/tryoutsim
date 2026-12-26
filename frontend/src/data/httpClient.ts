@@ -1,6 +1,8 @@
 import type {
   AiRouting,
   AnalyticsSnapshot,
+  BackupRecord,
+  BackupSettings,
   BootstrapResponse,
   ConfigDeletionImpact,
   DeletionImpact,
@@ -14,6 +16,7 @@ import type {
   Notification,
   Package,
   ProviderTestResult,
+  RestoreValidation,
   ProviderView,
   Question,
   QuestionDraft,
@@ -604,24 +607,25 @@ function buildClient(): ApiClient {
       return request<Notification[]>('POST', '/notifications/read-all')
     },
 
-    // ── backup + restore (no backend route yet) ────────────────────────────────────────────────────────────
+    // ── backup + restore (DEPLOYMENT_AND_BACKUP §2–§3) ─────────────────────────────────────────────────────
     async backupSettings() {
-      return { ok: false, failure: notAvailable('GET /settings/backup') }
+      return request<BackupSettings>('GET', '/settings/backup')
     },
-    async saveBackupSettings() {
-      return { ok: false, failure: notAvailable('PUT /settings/backup') }
+    async saveBackupSettings(body) {
+      return request<BackupSettings>('PUT', '/settings/backup', body)
     },
     async backups() {
-      return { ok: false, failure: notAvailable('GET /backups') }
+      const res = await request<{ items: BackupRecord[] }>('GET', '/backups')
+      return res.ok ? ok(res.data.items) : res
     },
     async runBackup() {
-      return { ok: false, failure: notAvailable('POST /backups') }
+      return request<BackupRecord>('POST', '/backups')
     },
-    async validateRestore() {
-      return { ok: false, failure: notAvailable('POST /restores/validate') }
+    async validateRestore(archivePath) {
+      return request<RestoreValidation>('POST', '/restores/validate', { archivePath })
     },
-    async restore() {
-      return { ok: false, failure: notAvailable('POST /restores') }
+    async restore(archivePath) {
+      return request<{ restoreId: string }>('POST', '/restores', { archivePath, confirm: true })
     },
   }
 }

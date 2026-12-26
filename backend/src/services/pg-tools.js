@@ -6,6 +6,11 @@
 
 import { spawn } from 'node:child_process';
 
+/** A connection URL from an environment value: a stray CR/LF from a Windows batch file would corrupt the db name. */
+function connectionString(value) {
+  return String(value).replace(/[\r\n]/g, '').trim();
+}
+
 /**
  * Run a client binary and resolve when it exits 0, rejecting with its stderr otherwise.
  * @param {string} command
@@ -35,7 +40,7 @@ function run(command, args) {
  * @returns {Promise<void>}
  */
 export function pgDumpTo({ targetPath, databaseUrl, command = 'pg_dump' }) {
-  return run(command, ['--no-owner', '--no-privileges', '--clean', '--if-exists', '--format=plain', '--file', targetPath, databaseUrl]);
+  return run(command, ['--no-owner', '--no-privileges', '--clean', '--if-exists', '--format=plain', '--file', targetPath, connectionString(databaseUrl)]);
 }
 
 /**
@@ -44,5 +49,5 @@ export function pgDumpTo({ targetPath, databaseUrl, command = 'pg_dump' }) {
  * @returns {Promise<void>}
  */
 export function psqlRestore({ archivePath, databaseUrl, command = 'psql' }) {
-  return run(command, ['--set', 'ON_ERROR_STOP=1', '--single-transaction', '--file', archivePath, databaseUrl]);
+  return run(command, ['--set', 'ON_ERROR_STOP=1', '--single-transaction', '--file', archivePath, connectionString(databaseUrl)]);
 }

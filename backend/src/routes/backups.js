@@ -8,7 +8,7 @@
  * @param {ReturnType<import('../http/router.js').createRouter>} router
  * @param {{backup: {create: (input: {mode: string}) => Promise<object>, list: () => Promise<object[]>}}} deps
  */
-export function registerBackupRoutes(router, { backup }) {
+export function registerBackupRoutes(router, { backup, settings }) {
   /**
    * The client contract (`BackupRecord` in FRONTEND_DATA_CONTRACTS) names `createdAt`/`reason`/`sizeBytes`;
    * the row's own names stay internal.
@@ -26,8 +26,12 @@ export function registerBackupRoutes(router, { backup }) {
 
   router.add('POST', '/backups', async ({ body }) => {
     const mode = /** @type {{mode?: string} | undefined} */ (body)?.mode ?? 'manual';
-    const run = await backup.create({ mode });
-    // A failed run is recorded and reported with 201: the request succeeded, the backup did not.
-    return { status: 201, data: toRecord(run) };
+    const current = settings === undefined ? null : await settings.read();
+    const run = await backup.create({
+      mode,
+      ...(current === null ? {} : { directory: current.folder, retention: { keep: current.keepLastN, maxAgeDays: current.maxAgeDays } }),
+    });
+    // A failed run is recorded and reported with 202: the request succeeded, the backup did not.
+    return { status: 202, data: toRecord(run) };
   });
 }

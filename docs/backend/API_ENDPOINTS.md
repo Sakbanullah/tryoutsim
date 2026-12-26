@@ -179,12 +179,12 @@ Records, event types and delivery: [NOTIFICATION_SPECIFICATION](./NOTIFICATION_S
 | POST | `/restores/validate` | 200 | 400, 409 | Compatibility check of an archive (schema version, tables, integrity) — **no write** |
 | POST | `/restores` | 202 | 400, 409 | Perform the restore after confirmation; replaces data; keys excluded |
 
-**Implementation status (AUD-21, 2026-12-26).** `POST /backups` (201 with the recorded run, `409` while one is in
-flight) and `GET /backups` are implemented; they return the `BackupRecord` shape of FRONTEND_DATA_CONTRACTS.
-`GET/PUT /settings/backup` and the two `/restores` endpoints are **not implemented yet**: retention uses the documented
-defaults (7 automatic archives, 30 days), and restore runs as the operator CLI `backend/scripts/restore.js`, which
-validates the archive, writes a recovery dump, and loads it in one transaction. The wizard endpoints stay `501` by
-absence, not by pretending.
+**Implementation status (AUD-21, 2026-12-26).** All six routes are implemented. `POST /backups` answers `202`
+with the recorded run (`409` while one is in flight); a failed run is a recorded `backup_record` with
+`status: "failed"`, not a request error. `GET /backups` returns `{ items }` in the `BackupRecord` shape.
+`PUT /settings/backup` validates the folder (absolute, existing, writable) and both retention ranges.
+`POST /restores/validate` never writes; `POST /restores` requires `confirm: true` and, because it needs the
+table owner, answers `UNSUPPORTED` unless the operator set `RESTORE_DATABASE_URL`.
 | GET | `/health` | 200 | — | Readiness marker used by the launcher ([DEPLOYMENT_AND_BACKUP](../architecture/DEPLOYMENT_AND_BACKUP.md) §1.2) |
 
 Backup/restore rules: [DEPLOYMENT_AND_BACKUP](../architecture/DEPLOYMENT_AND_BACKUP.md) §2–§3.

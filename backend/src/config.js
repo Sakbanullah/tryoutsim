@@ -9,7 +9,8 @@
 
 /** Read a required environment variable, failing the start when it is absent. */
 function required(name) {
-  const value = process.env[name];
+  // A Windows environment file written with CRLF leaves a trailing CR; a URL or role name must not carry it.
+  const value = process.env[name]?.replace(/[\r\n]/g, '').trim();
   if (value === undefined || value === '') {
     throw new Error(
       `${name} is not set. See docs/architecture/DEPLOYMENT_AND_BACKUP.md §1.5 ` +
@@ -59,7 +60,7 @@ function integer(name, fallback) {
  * Pool values follow SCHEMA_CONTRACT_REVIEW §3: a bounded pool and a finite
  * connect timeout, because `pg`'s default connect timeout is "wait forever".
  *
- * @returns {{port: number, host: string, cookieSecure: boolean, backupDir: string, databaseUrl: string, pool: {max: number, connectionTimeoutMillis: number, statementTimeoutMs: number, idleInTransactionTimeoutMs: number}}}
+ * @returns {{port: number, host: string, cookieSecure: boolean, backupDir: string, restoreDatabaseUrl: string | null, databaseUrl: string, pool: {max: number, connectionTimeoutMillis: number, statementTimeoutMs: number, idleInTransactionTimeoutMs: number}}}
  */
 export function loadConfig() {
   return {
@@ -69,9 +70,12 @@ export function loadConfig() {
     cookieSecure: process.env.COOKIE_SECURE === 'true',
     // DEPLOYMENT_AND_BACKUP §2.2: the folder the user chooses for archives.
     backupDir: process.env.BACKUP_DIR ?? 'backups',
+    // Restore is the only operation that needs the table owner. It stays opt-in so the serving process cannot
+    // migrate by accident (MIGRATION_STRATEGY §7); unset, POST /restores answers UNSUPPORTED.
+    restoreDatabaseUrl: process.env.RESTORE_DATABASE_URL ?? null,
     // The role is the operator's choice (SECRETS.md §2): `tryoutsim_app` for the normal least-privilege run; the
     // table owner is needed only for the one operation that must suspend an append-only guard, the bulk purge.
-    databaseUrl: process.env.DATABASE_URL_SERVE ?? required('DATABASE_URL_APP'),
+    databaseUrl: process.env.DATABASE_URL_SERVE?.replace(/[\r\n]/g, '').trim() || required('DATABASE_URL_APP'),
     pool: {
       // 20 connections serves the 500-learner target with short transactions; the operator can raise it (PGPOOL_MAX).
       max: integer('PGPOOL_MAX', 20),

@@ -51,7 +51,8 @@ export function actionMessage(outcome: Outcome<never> | null): string | null {
     case 'provider':
       return 'Layanan AI tidak dapat menyelesaikan permintaan. Coba lagi.'
     case 'unavailable':
-      return 'Gagal menghubungi aplikasi. Coba lagi.'
+      // The backend's own sentence when it has one (a disabled route, a 500 reason); otherwise the generic line.
+      return outcome.reason || 'Gagal menghubungi aplikasi. Coba lagi.'
     default:
       return null
   }

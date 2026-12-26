@@ -59,17 +59,19 @@ export function createBackupService({ prisma, directory, schemaVersion, dump, no
   /**
    * Delete the automatic archives the retention plan names, after a verified run only.
    * @param {number} at
+   * @param {string} folder
+   * @param {{keep?: number, maxAgeDays?: number}} retention
    */
-  async function prune(at) {
-    const names = await fileSystem.readdir(directory).catch(() => []);
+  async function prune(at, folder, retention) {
+    const names = await fileSystem.readdir(folder).catch(() => []);
     const automatic = names.filter((name) => /^tryoutsim-\d{8}T\d{6}Z-automatic\.sql$/.test(name));
     const files = await Promise.all(automatic.map(async (name) => ({
       name,
       mode: /** @type {'automatic'} */ ('automatic'),
-      mtimeMs: (await fileSystem.stat(path.join(directory, name))).mtimeMs,
+      mtimeMs: (await fileSystem.stat(path.join(folder, name))).mtimeMs,
     })));
-    for (const name of prunePlan(files, { now: at })) {
-      await fileSystem.rm(path.join(directory, name), { force: true });
+    for (const name of prunePlan(files, { ...retention, now: at })) {
+      await fileSystem.rm(path.join(folder, name), { force: true });
     }
   }
 
@@ -79,17 +81,17 @@ export function createBackupService({ prisma, directory, schemaVersion, dump, no
    * @param {{mode?: string}} [input]
    * @returns {Promise<object>} the recorded run
    */
-  async function create({ mode = 'manual' } = {}) {
+  async function create({ mode = 'manual', directory: folder = directory, retention = {} } = {}) {
     if (!MODES.has(mode)) throw new AppError('VALIDATION_FAILED', 'Unknown backup mode.', { fields: [{ field: 'mode', rule: 'one_of' }] });
     if (running) throw conflict('backup', 'backup_in_progress', 'A backup is already running.');
 
     running = true;
     const startedAt = new Date(now()).toISOString();
     const name = backupFileName({ at: now(), mode: /** @type {'automatic'|'manual'} */ (mode) });
-    const target = path.join(directory, name);
+    const target = path.join(folder, name);
     const temporary = `${target}.part`;
     try {
-      await fileSystem.mkdir(directory, { recursive: true });
+      await fileSystem.mkdir(folder, { recursive: true });
       await dump(temporary);
       const sql = await fileSystem.readFile(temporary, 'utf8');
       if (sql.trim().length === 0) throw new Error('pg_dump wrote an empty archive');
@@ -104,7 +106,7 @@ export function createBackupService({ prisma, directory, schemaVersion, dump, no
       await fileSystem.rename(temporary, target);
 
       const row = await record({ mode, startedAt, status: 'succeeded', filePath: target, bytes: Buffer.byteLength(wrapped, 'utf8') });
-      await prune(now());
+      await prune(now(), folder, retention);
       await notifySafely({ type: 'backup_succeeded', entityId: row.id, params: { fileName: name, fileSizeBytes: row.fileSizeBytes ?? 0 } });
       return row;
     } catch (error) {

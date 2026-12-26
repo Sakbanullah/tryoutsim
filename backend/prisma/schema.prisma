@@ -456,6 +456,15 @@ model Notification {
   @@map("notification")
 }
 
+/// One persisted setting (AUD-21): backup folder and retention, changed from the settings screen.
+model AppSetting {
+  key       String @id
+  valueJson String
+  updatedAt String
+
+  @@map("app_setting")
+}
+
 model BackupRecord {
   id             String @id
   mode           String
