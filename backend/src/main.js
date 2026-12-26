@@ -28,6 +28,9 @@ import { raise } from './repositories/notification.js';
 import { readBackupSettings, writeBackupSettings } from './repositories/settings.js';
 import { performRestore, validateRestore } from './services/restore.js';
 import { buildRouter, createAiServices } from './routes/index.js';
+
+/** Routes whose answer does not depend on which learner is asking. */
+const PARTICIPANT_FREE_PATHS = new Set(['/bootstrap', '/health']);
 import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from './generated/prisma/client.ts';
 import { STORE_KINDS, createMemorySecretStore, createWindowsCredentialStore, defaultInstallId, platformStoreKind } from './secrets/secret-store.js';
@@ -201,7 +204,9 @@ async function main() {
         return ownerAuth.authenticate(parseCookies(req.headers.cookie)[OWNER_COOKIE] ?? null);
       }
       // A learner is identified, never authenticated (AUD-136): the cookie is issued on the first learner request.
-      if (!path.startsWith('/auth/')) {
+      // Reads that carry no learner identity skip the cookie round-trip: /bootstrap is a global snapshot and the
+      // cheapest page load must not wait on a remote participant lookup.
+      if (!path.startsWith('/auth/') && !PARTICIPANT_FREE_PATHS.has(path)) {
         const { participantId, setCookie } = await participants.resolve(req.headers.cookie);
         if (setCookie !== null) res.setHeader('set-cookie', setCookie);
         /** @type {any} */ (req).participantId = participantId;
