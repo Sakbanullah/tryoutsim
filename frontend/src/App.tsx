@@ -1,7 +1,6 @@
 import { Route, Routes, useNavigate } from 'react-router-dom'
 import { useEffect } from 'react'
 import { Layout } from './shell/Layout'
-import { DevPanel } from './shell/DevPanel'
 import { ActionLink, EmptyState } from './ui/ui'
 import { PageHeader } from './ui/page'
 import { useShell } from './state/shell'
@@ -44,7 +43,6 @@ export default function App() {
         <Route path="/lainnya/pengaturan" element={<Layout><OwnerGate><Pengaturan /></OwnerGate></Layout>} />
         <Route path="*" element={<Layout><NotFound /></Layout>} />
       </Routes>
-      <DevPanel />
     </>
   )
 }
