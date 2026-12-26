@@ -43,3 +43,7 @@ graphify-out/
 /.claude/settings.json
 /.opencode-tmp-*.mjs
 /WhatsApp Image *.jpeg
+
+# local backup archives and scratch output
+backups/
+tmp-backups/
