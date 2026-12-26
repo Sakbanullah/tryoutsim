@@ -33,6 +33,7 @@ import { registerNotificationRoutes } from './notifications.js';
 import { registerAnalyticsRoutes } from './analytics.js';
 import { registerBootstrapRoutes } from './bootstrap.js';
 import { registerPurgeRoutes } from './purge.js';
+import { registerBackupRoutes } from './backups.js';
 import { registerAuthRoutes } from './auth.js';
 import { createAnalyticsCache } from '../repositories/analytics-cache.js';
 
@@ -77,6 +78,7 @@ export function buildRouter(deps) {
   }
   // The fresh start is destructive, so it is wired only when the caller opts in: `main.js` passes `purge: true`.
   if (deps.purge === true) registerPurgeRoutes(router, { pool, isJobRunning: deps.isJobRunning });
+  if (deps.backup !== undefined) registerBackupRoutes(router, { backup: deps.backup });
   return router;
 }
 

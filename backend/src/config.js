@@ -59,7 +59,7 @@ function integer(name, fallback) {
  * Pool values follow SCHEMA_CONTRACT_REVIEW §3: a bounded pool and a finite
  * connect timeout, because `pg`'s default connect timeout is "wait forever".
  *
- * @returns {{port: number, host: string, cookieSecure: boolean, databaseUrl: string, pool: {max: number, connectionTimeoutMillis: number, statementTimeoutMs: number, idleInTransactionTimeoutMs: number}}}
+ * @returns {{port: number, host: string, cookieSecure: boolean, backupDir: string, databaseUrl: string, pool: {max: number, connectionTimeoutMillis: number, statementTimeoutMs: number, idleInTransactionTimeoutMs: number}}}
  */
 export function loadConfig() {
   return {
@@ -67,6 +67,8 @@ export function loadConfig() {
     port: integer('PORT', 4317),
     // A TLS deployment sets COOKIE_SECURE=true; loopback HTTP leaves it off so the browser stores the cookie.
     cookieSecure: process.env.COOKIE_SECURE === 'true',
+    // DEPLOYMENT_AND_BACKUP §2.2: the folder the user chooses for archives.
+    backupDir: process.env.BACKUP_DIR ?? 'backups',
     // The role is the operator's choice (SECRETS.md §2): `tryoutsim_app` for the normal least-privilege run; the
     // table owner is needed only for the one operation that must suspend an append-only guard, the bulk purge.
     databaseUrl: process.env.DATABASE_URL_SERVE ?? required('DATABASE_URL_APP'),

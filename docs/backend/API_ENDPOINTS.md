@@ -82,7 +82,7 @@ question shows "Pembahasan untuk soal ini belum tersedia." instead. It arrives f
 
 | Method | Path | 200 | Notes |
 |---|---|---|---|
-| GET | `/analytics` | `AnalyticsSnapshot` | Per-test/competency metrics + MRT + trends + consistency + coverage + both difficulty breakdowns. Returns one snapshot per distinct `(configId, configVersion, scoringVersion)` triple with `comparability.mixed` naming every version present (FR-A5) |
+| GET | `/analytics` | `AnalyticsSnapshot` | Per-test/competency metrics + MRT + both difficulty breakdowns. PO decision 2026-12-15 (AUD-104) omits `empiricalDifficulty`, `coverage`, `trends[]` and `consistency` from the shipped response: frontend types do not carry them, and `empiricalDifficulty` needs new columns plus a migration. `GET /analytics/trends?competencyId=<id>` supplies one trend on demand. Returns one snapshot per distinct `(configId, configVersion, scoringVersion)` triple with `comparability.mixed` naming every version present (FR-A5) |
 | GET | `/analytics/trends?competencyId=<id>` | `TrendSeries` | Per-session metric series, ≥3 sessions or `insufficient_data` (FR-A2). Shape in [ANALYTICS_ENGINE.md](./ANALYTICS_ENGINE.md) §6 |
 | GET | `/sessions/:id/deletion-impact` | `{ derivedChanges: string[], sessionsAffected: number }` | What deleting this history entry will change, in plain language, before the confirm step (FR-A8) |
 
@@ -178,6 +178,13 @@ Records, event types and delivery: [NOTIFICATION_SPECIFICATION](./NOTIFICATION_S
 | GET | `/backups` | 200 | — | Backup history with status and failure reason |
 | POST | `/restores/validate` | 200 | 400, 409 | Compatibility check of an archive (schema version, tables, integrity) — **no write** |
 | POST | `/restores` | 202 | 400, 409 | Perform the restore after confirmation; replaces data; keys excluded |
+
+**Implementation status (AUD-21, 2026-12-26).** `POST /backups` (201 with the recorded run, `409` while one is in
+flight) and `GET /backups` are implemented; they return the `BackupRecord` shape of FRONTEND_DATA_CONTRACTS.
+`GET/PUT /settings/backup` and the two `/restores` endpoints are **not implemented yet**: retention uses the documented
+defaults (7 automatic archives, 30 days), and restore runs as the operator CLI `backend/scripts/restore.js`, which
+validates the archive, writes a recovery dump, and loads it in one transaction. The wizard endpoints stay `501` by
+absence, not by pretending.
 | GET | `/health` | 200 | — | Readiness marker used by the launcher ([DEPLOYMENT_AND_BACKUP](../architecture/DEPLOYMENT_AND_BACKUP.md) §1.2) |
 
 Backup/restore rules: [DEPLOYMENT_AND_BACKUP](../architecture/DEPLOYMENT_AND_BACKUP.md) §2–§3.

@@ -140,9 +140,18 @@ a connection test ([AI_PROVIDER_ARCHITECTURE.md](../ai/AI_PROVIDER_ARCHITECTURE.
 - Deleting the backup folder contents outside the app is the user's act; the app then reports "no backup
   found" rather than recreating silently.
 
+**Implementation status (AUD-21).** The archive, verification, retention and restore paths exist in
+`backend/src/domain/backup.js`, `backend/src/services/backup.js` and the operator CLIs
+`backend/scripts/backup.js` / `backend/scripts/restore.js`. `POST/GET /backups` serve the API contract; the
+settings route and the restore wizard endpoints are not implemented, so this build triggers backups through
+the API/CLI and restores through the CLI. A verified run against PostgreSQL 18 produced a 74 KB archive and a
+successful restore into a scratch database; automated tests cover verification, failure recording, concurrent
+refusal and retention (`backend/test/backup-*.test.js`).
+
 ## 3. Restore and cross-device migration
 
-Restore runs from **Kelola → Pengaturan → Pulihkan**, as a wizard:
+Restore runs as the operator CLI `backend/scripts/restore.js --file <archive> --confirm` (the Kelola wizard is
+not wired in this build). It performs the same steps:
 
 1. **Choose archive** — the user picks a backup file.
 2. **Compatibility validation** (before any write):

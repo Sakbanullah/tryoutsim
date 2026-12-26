@@ -16,6 +16,9 @@ export const EVENT_TYPES = Object.freeze({
   generation_completed: { severity: 'info', titleKey: 'notif.generation_completed', route: '/lainnya/generasi/:id' },
   generation_failed: { severity: 'error', titleKey: 'notif.generation_failed', route: '/lainnya/generasi/:id' },
   generation_interrupted: { severity: 'warning', titleKey: 'notif.generation_interrupted', route: '/lainnya/generasi/:id' },
+  backup_succeeded: { severity: 'info', titleKey: 'notif.backup_succeeded', route: '/lainnya' },
+  backup_failed: { severity: 'error', titleKey: 'notif.backup_failed', route: '/lainnya' },
+  restore_completed: { severity: 'info', titleKey: 'notif.restore_completed', route: '/lainnya' },
 });
 
 /** Filters accepted by `GET /notifications` (API_ENDPOINTS §9). */

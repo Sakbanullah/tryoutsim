@@ -8,9 +8,9 @@
  * migrations are an operator step under the migration role (MIGRATION_STRATEGY §7).
  */
 
-import { mkdir, open, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, open, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { loadConfig } from './config.js';
 import { createPool, ping } from './db/pool.js';
 import { assertMigrationsApplied } from './db/migrations.js';
@@ -21,6 +21,9 @@ import { createParticipantStore } from './auth/participant.js';
 import { isAdminPath } from './auth/access.js';
 import { AppError } from './errors.js';
 import { createWriteThrottle } from './http/rate-limit.js';
+import { createBackupService } from './services/backup.js';
+import { pgDumpTo } from './services/pg-tools.js';
+import { raise } from './repositories/notification.js';
 import { buildRouter, createAiServices } from './routes/index.js';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from './generated/prisma/client.ts';
@@ -135,6 +138,16 @@ async function main() {
     }));
   }
 
+  // DEPLOYMENT_AND_BACKUP §2: archives live in the folder the operator chose, and the schema version is the
+  // number of migrations this checkout ships, so an archive names the schema it came from.
+  const schemaVersion = (await readdir(new URL('../prisma/migrations/', import.meta.url))).filter((name) => /^\d{14}_/.test(name)).length;
+  const backup = createBackupService({
+    prisma,
+    directory: resolve(config.backupDir),
+    schemaVersion,
+    dump: (targetPath) => pgDumpTo({ targetPath, databaseUrl: config.databaseUrl }),
+    notify: ({ type, entityId, params }) => raise({ database: prisma, type, entityId, params }),
+  });
   const ownerAuth = createOwnerAuth({ prisma });
   const participants = createParticipantStore({ prisma, secure: config.cookieSecure });
   const writes = createWriteThrottle();
@@ -147,6 +160,7 @@ async function main() {
     isJobRunning: ai.isJobRunning,
     ownerAuth,
     cookieSecure: config.cookieSecure,
+    backup,
   });
   const server = createHttpServer({
     router,
