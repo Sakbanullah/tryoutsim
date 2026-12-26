@@ -271,8 +271,11 @@ function toQuestionWriteBody(body: QuestionDraft) {
 function buildClient(): ApiClient {
   if (import.meta.env.DEV) console.info(`[data] HTTP mode: ${LOG_TAG}`)
 
+  /** GETs in flight: two components asking for the same path share one request, then the entry is dropped. */
+  const inflight = new Map<string, Promise<Result<unknown>>>()
+
   /** Sends one request and decodes the `{ data }` / `{ error }` envelope. Never throws. */
-  async function request<T>(method: string, path: string, body?: unknown): Promise<Result<T>> {
+  async function send<T>(method: string, path: string, body?: unknown): Promise<Result<T>> {
     let response: Response
     try {
       response = await fetch(BASE + path, {
@@ -292,6 +295,19 @@ function buildClient(): ApiClient {
     const payload = (await response.json().catch(() => null)) as { data: T } | null
     if (!response.ok) return { ok: false, failure: toFailure(response.status, payload, response.headers.get('retry-after')) }
     return ok(payload?.data as T)
+  }
+
+  /**
+   * The only entry point. A GET already in flight is shared; a write is never deduplicated, because two identical
+   * writes are two intents (for example two submits).
+   */
+  async function request<T>(method: string, path: string, body?: unknown): Promise<Result<T>> {
+    if (method !== 'GET') return send<T>(method, path, body)
+    const pending = inflight.get(path)
+    if (pending !== undefined) return pending as Promise<Result<T>>
+    const started = send<T>(method, path, body).finally(() => inflight.delete(path))
+    inflight.set(path, started as Promise<Result<unknown>>)
+    return started
   }
 
   return {
