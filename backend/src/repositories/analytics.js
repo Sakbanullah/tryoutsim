@@ -1,6 +1,6 @@
 /**
  * Analytics read model (ANALYTICS_ENGINE §2–§6, API_SPECIFICATION §6): the `AnalyticsSnapshot` of
- * `GET /analytics` and the `TrendSeries` of `GET /analytics/trends`, derived on request over the
+ * `GET /analytics` and the `TrendSeries` of `GET /analytics/trends`, aggregated in SQL over the
  * stored `score_result` rows of the submitted, non-deleted sessions.
  *
  * Pure over stored rows — never re-scores (ANALYTICS_ENGINE §1). Deleted history never enters: a
@@ -10,6 +10,10 @@
  * config filter, so the first triple names the set). Trend series gate on one triple the same way
  * (§5). Aggregate cells carry `sampleNote`
  * "butuh ≥3 sesi" whenever fewer than three sessions contribute (§3.3).
+ *
+ * The sums are computed by PostgreSQL (AUD-10): one request reads the stored JSON aggregates and
+ * the answer times through indexed joins, never the whole history into process memory, so the cost
+ * stays a bounded scan and the response cannot grow with the learner's lifetime row count.
  */
 
 import { directionOf, metricOf, MIN_TREND_SESSIONS, roundPercent } from '../domain/analytics-metrics.js';
@@ -20,192 +24,167 @@ const BANDS = /** @type {const} */ (['easy', 'medium', 'hard']);
 const TEST_METRIC = { TWK: 'accuracy', TIU: 'accuracy', TKP: 'attainment' };
 const SAMPLE_NOTE = 'butuh ≥3 sesi';
 
-/** An empty metric accumulator over one scope. */
-function emptyBucket() {
-  return { earned: 0, possible: 0, answeredCount: 0, correctCount: 0, sessions: new Set() };
-}
-
-/** An empty per-band accumulator map for one test (ANALYTICS_ENGINE §4.1). */
-function emptyDifficultyBuckets() {
-  return Object.fromEntries(BANDS.map((band) => [band, emptyBucket()]));
-}
-
-/**
- * Add one stored `byQuestion` row to an accumulator.
- * @param {ReturnType<typeof emptyBucket>} bucket
- * @param {{earned: number, maxScore: number, selected: string | null, correct: boolean | null}} row
- * @param {string} sessionId
- */
-function addToBucket(bucket, row, sessionId) {
-  bucket.earned += row.earned;
-  bucket.possible += row.maxScore;
-  bucket.answeredCount += row.selected === null ? 0 : 1;
-  bucket.correctCount += row.correct === true ? 1 : 0;
-  bucket.sessions.add(sessionId);
-}
-
-/**
- * Merge one stored per-test/per-competency bucket (its stored sums, never a re-derivation).
- * @param {ReturnType<typeof emptyBucket>} bucket
- * @param {{earned: number, possible: number, answeredCount: number, correctCount: number}} stored
- * @param {string} sessionId
- */
-function mergeStoredBucket(bucket, stored, sessionId) {
-  bucket.earned += stored.earned;
-  bucket.possible += stored.possible;
-  bucket.answeredCount += stored.answeredCount;
-  bucket.correctCount += stored.correctCount;
-  bucket.sessions.add(sessionId);
-}
-
-/** Triple key of one session's frozen rule set (ANALYTICS_ENGINE §5). */
-function tripleKey(session) {
-  return `${session.examConfigId}|${session.configVersion}|${session.scoringVersion}`;
-}
-
 /**
  * The full `AnalyticsSnapshot` (ANALYTICS_ENGINE §6, API_SPECIFICATION §6).
  * @param {import('../generated/prisma/client.ts').PrismaClient} prisma
+ * @param {string | null} participantId one learner's progress, or `null` for the admin view
  * @returns {Promise<object>}
  */
 export async function buildAnalyticsSnapshot(prisma, participantId = null) {
-  const [sessions, competencies, deletions, answers] = await Promise.all([
-    prisma.session.findMany({
-      // One learner's progress only; the admin view calls this without a participant (AUD-136).
-      where: { status: 'submitted', result: { isNot: null }, ...(participantId === null ? {} : { participantId }) },
-      select: {
-        id: true, submittedAt: true, examConfigId: true, configVersion: true, scoringVersion: true,
-        result: { select: { byTestJson: true, byCompetencyJson: true, byQuestionJson: true } },
-        snapshot: { select: { questionsJson: true } },
-      },
-      orderBy: [{ submittedAt: 'asc' }, { id: 'asc' }],
-    }),
-    prisma.competency.findMany({ select: { id: true, parentId: true, test: true } }),
-    prisma.sessionDeletion.findMany({ orderBy: { deletedAt: 'desc' } }),
-    // §2.3: the answer log is the median's source — answered rows only, with the time the server's
-    // clock stored at write.
-    prisma.answerSheet.findMany({
-      where: { session: { status: 'submitted', result: { isNot: null } }, selectedOption: { not: null } },
-      select: { sessionId: true, questionId: true, elapsedActiveMs: true },
-    }),
-  ]);
-  const elapsedByQuestion = new Map(answers.map((row) => [`${row.sessionId}|${row.questionId}`, row.elapsedActiveMs]));
-
-  /** @type {Record<string, ReturnType<typeof emptyBucket>>} */
-  const byTest = Object.fromEntries(TESTS.map((test) => [test, emptyBucket()]));
-  const byCompetency = new Map();
-  /** @type {Record<string, Record<string, ReturnType<typeof emptyBucket>>>} */
-  const byDifficulty = Object.fromEntries(TESTS.map((test) => [test, emptyDifficultyBuckets()]));
-  const allElapsedMs = [];
-  const tripleGroups = new Map();
-
-  for (const session of sessions) {
-    const group = tripleGroups.get(tripleKey(session)) ?? [];
-    group.push(session);
-    tripleGroups.set(tripleKey(session), group);
-    for (const [test, stored] of Object.entries(JSON.parse(session.result.byTestJson))) {
-      if (byTest[test] && stored) mergeStoredBucket(byTest[test], stored, session.id);
-    }
-    for (const [competencyId, stored] of Object.entries(JSON.parse(session.result.byCompetencyJson))) {
-      const target = byCompetency.get(competencyId) ?? emptyBucket();
-      mergeStoredBucket(target, stored, session.id);
-      byCompetency.set(competencyId, target);
-    }
-    const byQuestion = JSON.parse(session.result.byQuestionJson);
+  // Every query aggregates in the database and returns a handful of rows; the JSON blobs are
+  // expanded there, never transferred (AUD-10).
+  const [versions, perTestRows, perCompetencyRows, difficultyRows, response, deletions, competencies] = await Promise.all([
+    prisma.$queryRaw`
+      SELECT s."examConfigId" AS "configId", s."configVersion" AS "configVersion",
+             s."scoringVersion" AS "scoringVersion", count(*)::int AS "sessionCount"
+      FROM "session" s
+      JOIN "score_result" r ON r."sessionId" = s.id
+      WHERE s.status = 'submitted'
+        AND (${participantId}::text IS NULL OR s."participantId" = ${participantId}::text)
+      GROUP BY 1, 2, 3
+      ORDER BY min(s."submittedAt") ASC, min(s.id) ASC
+    `,
+    prisma.$queryRaw`
+      SELECT e.key AS test,
+             sum((e.value->>'earned')::int)::int AS earned,
+             sum((e.value->>'possible')::int)::int AS possible,
+             sum((e.value->>'answeredCount')::int)::int AS "answeredCount",
+             sum((e.value->>'correctCount')::int)::int AS "correctCount",
+             count(DISTINCT s.id)::int AS "sessionCount"
+      FROM "session" s
+      JOIN "score_result" r ON r."sessionId" = s.id
+      CROSS JOIN LATERAL jsonb_each(r."byTestJson"::jsonb) e
+      WHERE s.status = 'submitted'
+        AND (${participantId}::text IS NULL OR s."participantId" = ${participantId}::text)
+      GROUP BY e.key
+    `,
+    // A leaf's sums reach each ancestor once; `count(DISTINCT s.id)` keeps the ancestor's session
+    // set the union of its leaves' (ANA-1, §2.2).
+    prisma.$queryRaw`
+      WITH RECURSIVE ancestry AS (
+        SELECT id AS leaf, id AS node FROM "competency"
+        UNION ALL
+        SELECT a.leaf, c."parentId"
+        FROM ancestry a JOIN "competency" c ON c.id = a.node
+        WHERE c."parentId" IS NOT NULL
+      )
+      SELECT a.node AS id,
+             sum((e.value->>'earned')::int)::int AS earned,
+             sum((e.value->>'possible')::int)::int AS possible,
+             sum((e.value->>'answeredCount')::int)::int AS "answeredCount",
+             sum((e.value->>'correctCount')::int)::int AS "correctCount",
+             count(DISTINCT s.id)::int AS "sessionCount"
+      FROM "session" s
+      JOIN "score_result" r ON r."sessionId" = s.id
+      CROSS JOIN LATERAL jsonb_each(r."byCompetencyJson"::jsonb) e
+      JOIN ancestry a ON a.leaf = e.key
+      WHERE s.status = 'submitted'
+        AND (${participantId}::text IS NULL OR s."participantId" = ${participantId}::text)
+      GROUP BY a.node
+    `,
     // §4.1 joins: the frozen roster names each question's authoring difficulty; the stored result
-    // names its earned/answered outcome. byQuestion rows carry no difficulty field.
-    const difficultyOf = new Map(
-      (JSON.parse(session.snapshot.questionsJson) ?? []).map((q) => [q.questionId, q.difficulty ?? null]),
-    );
-    for (const row of byQuestion) {
-      const cell = byDifficulty[row.test]?.[difficultyOf.get(row.questionId)];
-      if (cell) addToBucket(cell, row, session.id);
-      const elapsed = elapsedByQuestion.get(`${session.id}|${row.questionId}`);
-      if (row.selected !== null && typeof elapsed === 'number') allElapsedMs.push(elapsed);
-    }
-  }
+    // names its earned/answered outcome. `byQuestion` rows carry no difficulty field.
+    prisma.$queryRaw`
+      SELECT q->>'test' AS test, qd.band AS band,
+             sum((q->>'earned')::int)::int AS earned,
+             sum((q->>'maxScore')::int)::int AS possible,
+             sum(CASE WHEN q->>'selected' IS NULL THEN 0 ELSE 1 END)::int AS "answeredCount",
+             sum(CASE WHEN (q->>'correct')::boolean THEN 1 ELSE 0 END)::int AS "correctCount",
+             count(DISTINCT s.id)::int AS "sessionCount"
+      FROM "session" s
+      JOIN "score_result" r ON r."sessionId" = s.id
+      JOIN "session_snapshot" sn ON sn."sessionId" = s.id
+      CROSS JOIN LATERAL jsonb_array_elements(r."byQuestionJson"::jsonb) q
+      JOIN LATERAL (
+        SELECT qq->>'difficulty' AS band
+        FROM jsonb_array_elements(sn."questionsJson"::jsonb) qq
+        WHERE qq->>'questionId' = q->>'questionId'
+      ) qd ON TRUE
+      WHERE s.status = 'submitted'
+        AND (${participantId}::text IS NULL OR s."participantId" = ${participantId}::text)
+        AND qd.band IN ('easy', 'medium', 'hard')
+      GROUP BY 1, 2
+    `,
+    // §2.3: median of the per-answer active time the session clock stored, answered rows only.
+    prisma.$queryRaw`
+      SELECT count(*)::int AS "answeredCount",
+             COALESCE((percentile_cont(0.5) WITHIN GROUP (ORDER BY a."elapsedActiveMs"))::float8, 0) AS "medianMs"
+      FROM "answer_sheet" a
+      JOIN "session" s ON s.id = a."sessionId"
+      JOIN "score_result" r ON r."sessionId" = s.id
+      WHERE a."selectedOption" IS NOT NULL
+        AND s.status = 'submitted'
+        AND (${participantId}::text IS NULL OR s."participantId" = ${participantId}::text)
+    `,
+    prisma.sessionDeletion.findMany({ orderBy: { deletedAt: 'desc' }, select: { deletedAt: true } }),
+    prisma.competency.findMany({ select: { id: true, parentId: true, test: true } }),
+  ]);
 
-  // ANA-1 (§2.2): ancestors are the sum of their leaf buckets, walked one `parentId` step at a
-  // time so a domain above a subdomain sums its whole subtree. Each leaf's sums are added to each
-  // ancestor level exactly once, and an ancestor's session set is the union of its leaves'.
-  const parentOf = new Map(competencies.map((c) => [c.id, c.parentId]));
   const testOf = new Map(competencies.map((c) => [c.id, c.test]));
-  for (const [leafId, leaf] of byCompetency) {
-    let parent = parentOf.get(leafId);
-    while (typeof parent === 'string') {
-      const target = byCompetency.get(parent) ?? emptyBucket();
-      target.earned += leaf.earned;
-      target.possible += leaf.possible;
-      target.answeredCount += leaf.answeredCount;
-      target.correctCount += leaf.correctCount;
-      for (const s of leaf.sessions) target.sessions.add(s);
-      byCompetency.set(parent, target);
-      parent = parentOf.get(parent);
-    }
-  }
+  const totalSessions = versions.reduce((sum, row) => sum + Number(row.sessionCount), 0);
+  const aggregate = totalSessions < MIN_TREND_SESSIONS;
 
-  const aggregate = sessions.length < MIN_TREND_SESSIONS;
+  /** @typedef {{earned: number, possible: number, answeredCount: number, correctCount: number, sessionCount: number}} Sums */
+  const bucketOf = (/** @type {Sums | undefined} */ row) => ({
+    earned: Number(row?.earned ?? 0),
+    possible: Number(row?.possible ?? 0),
+    answeredCount: Number(row?.answeredCount ?? 0),
+    correctCount: Number(row?.correctCount ?? 0),
+    sessionCount: Number(row?.sessionCount ?? 0),
+  });
+  /** @param {ReturnType<typeof bucketOf>} bucket */
+  const cell = (bucket) => ({
+    ...metricOf(bucket),
+    sessionCount: bucket.sessionCount,
+    ...(aggregate ? { sampleNote: SAMPLE_NOTE } : {}),
+  });
+
   const perTest = {};
   for (const test of TESTS) {
-    const bucket = byTest[test];
-    perTest[test] = { metric: TEST_METRIC[test], ...metricOf(bucket), sessionCount: bucket.sessions.size, ...(aggregate ? { sampleNote: SAMPLE_NOTE } : {}) };
+    perTest[test] = { metric: TEST_METRIC[test], ...cell(bucketOf(perTestRows.find((row) => row.test === test))) };
   }
+
   const perCompetency = {};
-  for (const [id, bucket] of byCompetency) {
-    const metric = TEST_METRIC[testOf.get(id) ?? 'TWK'];
-    perCompetency[id] = { metric, ...metricOf(bucket), sessionCount: bucket.sessions.size, ...(aggregate ? { sampleNote: SAMPLE_NOTE } : {}) };
+  for (const row of perCompetencyRows) {
+    const metric = TEST_METRIC[testOf.get(row.id) ?? 'TWK'];
+    perCompetency[row.id] = { metric, ...cell(bucketOf(row)) };
   }
+
   const difficulty = {};
   for (const test of TESTS) {
-    difficulty[test] = Object.fromEntries(
-      BANDS.map((band) => {
-        const bucket = byDifficulty[test][band];
-        return [band, { ...metricOf(bucket), sessionCount: bucket.sessions.size, ...(aggregate ? { sampleNote: SAMPLE_NOTE } : {}) }];
-      }),
-    );
+    difficulty[test] = {};
+    for (const band of BANDS) {
+      difficulty[test][band] = cell(bucketOf(difficultyRows.find((row) => row.test === test && row.band === band)));
+    }
   }
 
   // §6 `testMean`: the user's own mean per test — the reportable perTest percent, `null` when the
-  // cell has none (insufficient data on every session of that test).
+  // cell has none.
   const testMean = Object.fromEntries(TESTS.map((test) => [test, perTest[test].percent]));
 
-  const versions = [...tripleGroups.values()].map((group) => ({
-    configId: group[0].examConfigId,
-    configVersion: group[0].configVersion,
-    scoringVersion: group[0].scoringVersion,
-    sessionCount: group.length,
-  }));
-
+  const medianMs = Math.round(Number(response[0]?.medianMs ?? 0));
   return {
     // The first triple's frozen values: the snapshot names the rule set its own perTest cells were
     // scored under (§6.2: one snapshot per triple; `comparability.versions` lists every one).
     configId: versions[0]?.configId ?? '',
-    configVersion: versions[0]?.configVersion ?? 0,
-    scoringVersion: versions[0]?.scoringVersion ?? 0,
+    configVersion: Number(versions[0]?.configVersion ?? 0),
+    scoringVersion: Number(versions[0]?.scoringVersion ?? 0),
     perTest,
     perCompetency,
     difficulty,
-    responseTime: medianResponseSeconds(allElapsedMs),
+    responseTime: { medianSeconds: Math.round(medianMs / 1000), answeredCount: Number(response[0]?.answeredCount ?? 0) },
     testMean,
-    comparability: { mixed: versions.length > 1, versions },
+    comparability: {
+      mixed: versions.length > 1,
+      versions: versions.map((row) => ({
+        configId: row.configId,
+        configVersion: Number(row.configVersion),
+        scoringVersion: Number(row.scoringVersion),
+        sessionCount: Number(row.sessionCount),
+      })),
+    },
     history: { deletedSessionCount: deletions.length, lastDeletionAt: deletions[0]?.deletedAt ?? null },
   };
-}
-
-/**
- * Median seconds over every answered question of the submitted set (ANALYTICS_ENGINE §2.3): only
- * `selected !== null` counts, and the statistic is the median of the per-answer active time the
- * session clock stored at write time (`AnswerSheet.elapsedActiveMs`), never recomputed from a
- * roster or a roster average.
- * @param {number[]} elapsedMs stored elapsed active times of answered questions
- * @returns {{medianSeconds: number, answeredCount: number}}
- */
-function medianResponseSeconds(elapsedMs) {
-  if (elapsedMs.length === 0) return { medianSeconds: 0, answeredCount: 0 };
-  const sorted = [...elapsedMs].sort((a, b) => a - b);
-  const mid = Math.floor(sorted.length / 2);
-  const medianMs = sorted.length % 2 === 1 ? sorted[mid] : Math.round((sorted[mid - 1] + sorted[mid]) / 2);
-  return { medianSeconds: Math.round(medianMs / 1000), answeredCount: sorted.length };
 }
 
 /**
@@ -214,54 +193,64 @@ function medianResponseSeconds(elapsedMs) {
  * ("butuh ≥3 sesi"). The comparability gate is the version triple: the series plots one triple —
  * the latest-submitted session's — and never averages across triples (§5), because the learner
  * area offers no config filter.
+ *
+ * The per-session sums come from SQL (AUD-10), so a trend reads one row per session, not every
+ * stored competency bucket.
  * @param {import('../generated/prisma/client.ts').PrismaClient} prisma
  * @param {string} competencyId
+ * @param {string | null} participantId one learner's trend, or `null` for the admin view
  * @returns {Promise<object>} TrendSeries
  */
 export async function buildTrendSeries(prisma, competencyId, participantId = null) {
-  const sessions = await prisma.session.findMany({
-    // One learner's trend only; the admin view passes no participant (AUD-136).
-    where: { status: 'submitted', result: { isNot: null }, ...(participantId === null ? {} : { participantId }) },
-    select: {
-      id: true, submittedAt: true, examConfigId: true, configVersion: true, scoringVersion: true,
-      result: { select: { byCompetencyJson: true } },
-    },
-    orderBy: [{ submittedAt: 'asc' }, { id: 'asc' }],
-  });
   // Leaf scope: the node's own bucket when it is a leaf, else the sum of its leaf buckets present
   // in each session (§2.2's roll-up, applied per session rather than over the whole set).
   const competencies = await prisma.competency.findMany({ select: { id: true, parentId: true } });
   const parentOf = new Map(competencies.map((c) => [c.id, c.parentId]));
   const hasChildren = new Set([...parentOf.values()].filter((p) => p !== null));
-  /** @type {Set<string>} the leaf ids the competency's scope covers */
+  /** @type {string[]} the leaf ids the competency's scope covers */
   const scope = hasChildren.has(competencyId)
-    ? new Set(competencies.filter((c) => {
+    ? competencies.filter((c) => {
       let parent = c.parentId;
       while (typeof parent === 'string') {
         if (parent === competencyId) return true;
         parent = parentOf.get(parent);
       }
       return false;
-    }).map((c) => c.id))
-    : new Set([competencyId]);
+    }).map((c) => c.id)
+    : [competencyId];
+
+  if (scope.length === 0) {
+    return { competencyId, points: [], state: 'insufficient_data', direction: 'stable' };
+  }
+
+  const rows = await prisma.$queryRaw`
+    SELECT s.id AS "sessionId", s."submittedAt" AS "finishedAt",
+           sum((e.value->>'earned')::int)::int AS earned,
+           sum((e.value->>'possible')::int)::int AS possible,
+           sum((e.value->>'answeredCount')::int)::int AS "answeredCount"
+    FROM "session" s
+    JOIN "score_result" r ON r."sessionId" = s.id
+    CROSS JOIN LATERAL jsonb_each(r."byCompetencyJson"::jsonb) e
+    WHERE s.status = 'submitted'
+      AND (${participantId}::text IS NULL OR s."participantId" = ${participantId}::text)
+      AND e.key = ANY(${scope}::text[])
+    GROUP BY s.id, s."submittedAt"
+    HAVING sum((e.value->>'possible')::int) > 0
+    ORDER BY s."submittedAt" ASC, s.id ASC
+  `;
 
   /** @type {{sessionId: string, finishedAt: string, percent: number | null, answeredCount: number}[]} */
   const points = [];
   const percents = [];
-  for (const session of sessions) {
-    const buckets = JSON.parse(session.result.byCompetencyJson);
-    let earned = 0;
-    let possible = 0;
-    let answeredCount = 0;
-    for (const id of scope) {
-      const bucket = buckets[id];
-      if (!bucket) continue;
-      earned += bucket.earned;
-      possible += bucket.possible;
-      answeredCount += bucket.answeredCount;
-    }
-    if (possible === 0) continue;
-    points.push({ sessionId: session.id, finishedAt: session.submittedAt ?? '', percent: roundPercent(earned / possible), answeredCount });
+  for (const row of rows) {
+    const earned = Number(row.earned);
+    const possible = Number(row.possible);
+    points.push({
+      sessionId: String(row.sessionId),
+      finishedAt: row.finishedAt ?? '',
+      percent: roundPercent(earned / possible),
+      answeredCount: Number(row.answeredCount),
+    });
     percents.push(roundPercent(earned / possible));
   }
 
