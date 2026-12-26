@@ -80,7 +80,9 @@ async function cleanup(migrator, prisma, { packageIds, configIds, sessionIds }) 
     if (guard) await migrator.client.query('ALTER TABLE "public"."provisional_approval" DISABLE TRIGGER "provisional_approval_append_only"');
     await migrator.client.query('DELETE FROM "provisional_approval" WHERE "configId" = ANY($1::text[])', [configIds]);
     if (guard) {
-      await migrator.client.query(`ALTER TABLE "public"."provisional_approval" ENABLE ${guard.tgenabled === 'O' ? 'ORIGIN' : 'ALWAYS'} TRIGGER "provisional_approval_append_only"`);
+      // `tgenabled` is O (plain), A (always) or R (replica); only the last two take a modifier.
+      const mode = guard.tgenabled === 'A' ? 'ALWAYS ' : guard.tgenabled === 'R' ? 'REPLICA ' : '';
+      await migrator.client.query(`ALTER TABLE "public"."provisional_approval" ENABLE ${mode}TRIGGER "provisional_approval_append_only"`);
     }
     await demoteThenDeleteConfigs(migrator.client, configIds);
     await assertUsableConfigRemains(migrator.client);

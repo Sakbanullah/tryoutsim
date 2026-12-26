@@ -23,6 +23,13 @@ Related: [SCORING_METHODOLOGY.md](../examination/SCORING_METHODOLOGY.md) §9 ·
 This separation is deliberate: `ScoreResult` is integer-only and timestamp-free; timing and difficulty
 are analytics joins, so a scoring change cannot corrupt analytics and vice versa.
 
+**Aggregation happens in SQL, not in process memory** (AUD-10). One request expands the stored JSON
+buckets and joins the answer log inside PostgreSQL, returning a handful of summed rows; the repository
+never loads a learner's whole history into Node. The per-identity 15-second cache
+([SYSTEM_ARCHITECTURE](../architecture/SYSTEM_ARCHITECTURE.md) §7) sits in front of that, and a submit or
+re-score invalidates it. Every query is scoped to the participant except the admin view, which passes no
+participant.
+
 ## 2. Metrics
 
 ### 2.1 Per test
