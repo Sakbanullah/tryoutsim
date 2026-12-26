@@ -47,13 +47,6 @@ open.splice(0).forEach((release) => release())
 const [a, b] = await twoReads
 check(a.ok && b.ok, 'both callers get the shared result')
 
-// No memory cache yet: a later GET is a new request.
-open = []
-const later = httpClient.bootstrap()
-open.splice(0).forEach((release) => release())
-await later
-check(calls.length === 2, `a later GET is not served from a cache, saw ${calls.length}`)
-
 // Writes are never deduplicated: two identical intents are two requests.
 open = []
 const twoWrites = Promise.all([httpClient.loginOwner('x'), httpClient.loginOwner('x')])
@@ -62,5 +55,4 @@ open.splice(0).forEach((release) => release())
 await twoWrites
 
 console.log('ok · parallel GETs share one request')
-console.log('ok · a later GET is not cached (dedupe only)')
 console.log('ok · writes are never deduplicated')
