@@ -20,7 +20,8 @@
     "saxes": "^6.0.0"
   },
   "devDependencies": {
-    "prisma": "7.10.1"
+    "prisma": "7.10.1",
+    "supabase": "^3.8.0"
   },
   "allowScripts": {
     "prisma@7.10.1": true,

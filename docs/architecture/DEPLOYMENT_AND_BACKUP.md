@@ -92,6 +92,12 @@ The **server** is installed separately; the app does not install PostgreSQL.
   provider keys remain in the OS credential store ([SECRETS.md](../backend/SECRETS.md) §2).
   Steps: [backend/db/README.md](../../backend/db/README.md).
 
+**Managed Postgres and TLS.** A hosted provider can serve a certificate chain this machine does not trust (a
+TLS-inspecting proxy is the usual cause). Set `PG_SSL_NO_VERIFY=true` in the environment file only when the
+operator accepts that trade-off: the connection stays encrypted but the server certificate is not verified.
+Preferred fix: install the inspecting proxy's root CA. The flag is read by `src/db/pool.js` and by
+`db/Load-Env.ps1`.
+
 ## 2. Backup
 
 ### 2.1 What a backup contains

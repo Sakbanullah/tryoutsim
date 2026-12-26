@@ -19,8 +19,16 @@ import pg from 'pg';
  * @returns {pg.Pool}
  */
 export function createPool({ databaseUrl, max, connectionTimeoutMillis, statementTimeoutMs, idleInTransactionTimeoutMs }) {
+  // A managed provider behind a TLS-inspecting network can serve a chain Node does not trust. Verification is
+  // relaxed only when the operator asks for it explicitly; `sslmode` is dropped so `pg` cannot re-tighten it.
+  let connection = { connectionString: databaseUrl };
+  if (process.env.PG_SSL_NO_VERIFY === 'true') {
+    const url = new URL(databaseUrl);
+    url.searchParams.delete('sslmode');
+    connection = { connectionString: url.toString(), ssl: { rejectUnauthorized: false } };
+  }
   const pool = new pg.Pool({
-    connectionString: databaseUrl,
+    ...connection,
     max,
     connectionTimeoutMillis,
     idleTimeoutMillis: 10000,
