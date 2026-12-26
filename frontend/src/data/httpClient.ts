@@ -32,6 +32,7 @@ import type {
 } from '../types/contracts'
 import type { ApiClient } from './client'
 import type { Failure, Result } from './errors'
+import { createMemo } from './memo'
 
 /**
  * The real backend over HTTP (API_SPECIFICATION §2–§4), behind the same `ApiClient` seam as the mock.
@@ -274,6 +275,14 @@ function buildClient(): ApiClient {
   /** GETs in flight: two components asking for the same path share one request, then the entry is dropped. */
   const inflight = new Map<string, Promise<Result<unknown>>>()
 
+  /**
+   * Per-tab memory cache for GETs. Slow, rarely changing reads live 60 s; lists and analytics 15 s. Every successful
+   * write clears it, so a management screen never shows data older than its own save.
+   */
+  const memo = createMemo({
+    ttlMs: (path) => (/^\/(bootstrap|taxonomy|materials)(\/|\?|$)/.test(path) ? 60_000 : 15_000),
+  })
+
   /** Sends one request and decodes the `{ data }` / `{ error }` envelope. Never throws. */
   async function send<T>(method: string, path: string, body?: unknown): Promise<Result<T>> {
     let response: Response
@@ -302,11 +311,36 @@ function buildClient(): ApiClient {
    * writes are two intents (for example two submits).
    */
   async function request<T>(method: string, path: string, body?: unknown): Promise<Result<T>> {
-    if (method !== 'GET') return send<T>(method, path, body)
+    if (method !== 'GET') {
+      const result = await send<T>(method, path, body)
+      if (result.ok) {
+        memo.clear()
+        // A GET started before this write must not be handed to the next caller as if it were current.
+        inflight.clear()
+      }
+      return result
+    }
+
+    const hit = memo.read(path)
+    if (hit !== undefined && hit.fresh) return ok(hit.data as T)
+
     const pending = inflight.get(path)
     if (pending !== undefined) return pending as Promise<Result<T>>
-    const started = send<T>(method, path, body).finally(() => inflight.delete(path))
+
+    const token = memo.token()
+    const started = send<T>(method, path, body)
+      .then((result) => {
+        if (result.ok) memo.write(path, result.data, token)
+        return result
+      })
+      .finally(() => inflight.delete(path))
     inflight.set(path, started as Promise<Result<unknown>>)
+
+    // Stale entry: answer now and refresh in the background. A failed refresh leaves the old entry in place.
+    if (hit !== undefined) {
+      void started
+      return ok(hit.data as T)
+    }
     return started
   }
 
