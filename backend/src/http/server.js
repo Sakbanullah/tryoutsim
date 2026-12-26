@@ -163,9 +163,12 @@ function send(res, status, body) {
  * @param {(req: import('node:http').IncomingMessage, res: import('node:http').ServerResponse, method: string, path: string) => Promise<boolean>} [options.authorize]
  *   the auth boundary; it may set response headers (the participant cookie) before the handler runs. Omitted only by
  *   tests that exercise a router in isolation
+ * @param {() => void} [options.onMutation]
+ *   called after a non-GET handler succeeds, so a read cache never serves a snapshot older than a write. Omitted by
+ *   tests that do not cache
  * @returns {import('node:http').Server}
  */
-export function createHttpServer({ router, logger = console, authorize = async () => true }) {
+export function createHttpServer({ router, logger = console, authorize = async () => true, onMutation }) {
   return createServer(async (req, res) => {
     const requestId = newRequestId();
     const startedAt = Date.now();
@@ -197,6 +200,8 @@ export function createHttpServer({ router, logger = console, authorize = async (
       assertJsonContentType(req, method);
       const body = method === 'GET' || method === 'HEAD' ? undefined : await readJson(req);
       const { status = 200, data, headers } = await match.handler({ params: match.params, body, query: url.searchParams, req });
+      // A successful write invalidates read caches; a refused write (4xx/5xx) leaves them alone.
+      if (!SAFE_METHODS.has(method) && onMutation !== undefined) onMutation();
       if (headers !== undefined && headers !== null) {
         for (const [name, value] of Object.entries(headers)) res.setHeader(name, String(value));
       }

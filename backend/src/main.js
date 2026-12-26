@@ -21,6 +21,7 @@ import { createParticipantStore } from './auth/participant.js';
 import { isAdminPath } from './auth/access.js';
 import { AppError } from './errors.js';
 import { createWriteThrottle } from './http/rate-limit.js';
+import { createCache } from './http/cache.js';
 import { createBackupService } from './services/backup.js';
 import { pgDumpTo } from './services/pg-tools.js';
 import { raise } from './repositories/notification.js';
@@ -176,6 +177,8 @@ async function main() {
   const ownerAuth = createOwnerAuth({ prisma });
   const participants = createParticipantStore({ prisma, secure: config.cookieSecure });
   const writes = createWriteThrottle();
+  // One snapshot entry: /bootstrap is the slow read, and every successful write clears it (onMutation below).
+  const bootstrapCache = createCache({ ttlMs: 15_000, max: 4 });
   const router = buildRouter({
     pool,
     prisma,
@@ -188,9 +191,11 @@ async function main() {
     backup,
     backupSettings,
     restore,
+    bootstrapCache,
   });
   const server = createHttpServer({
     router,
+    onMutation: () => bootstrapCache.clear(),
     authorize: async (req, res, method, path) => {
       if (isAdminPath(method, path)) {
         return ownerAuth.authenticate(parseCookies(req.headers.cookie)[OWNER_COOKIE] ?? null);

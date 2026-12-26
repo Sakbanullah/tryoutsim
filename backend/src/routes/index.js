@@ -58,7 +58,7 @@ export function buildRouter(deps) {
 
   registerHealthRoutes(router, pool);
   if (deps.ownerAuth !== undefined) registerAuthRoutes(router, { auth: deps.ownerAuth, secureCookie: deps.cookieSecure === true });
-  registerBootstrapRoutes(router, { pool, prisma, providerStore: deps.providerStore });
+  registerBootstrapRoutes(router, { pool, prisma, providerStore: deps.providerStore, bootstrapCache: deps.bootstrapCache });
   registerTaxonomyRoutes(router, { pool });
   registerExamConfigRoutes(router, { prisma, nowIso: clock });
   registerPackageRoutes(router, { prisma, pool, now, nowIso: clock, isJobRunning: deps.isJobRunning });

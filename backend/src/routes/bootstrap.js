@@ -34,12 +34,18 @@ async function questionBankSummary(pool) {
 }
 
 /**
- * Register `/bootstrap`.
+ * Register `/bootstrap`. `bootstrapCache` serves the composed snapshot for 15 s; any successful write clears it
+ * (`src/http/server.js` `onMutation`).
  * @param {ReturnType<import('../http/router.js').createRouter>} router
- * @param {{pool: import('pg').Pool, prisma: any, providerStore?: any}} deps
+ * @param {{pool: import('pg').Pool, prisma: any, providerStore?: any, bootstrapCache?: ReturnType<import('../http/cache.js').createCache>}} deps
  */
-export function registerBootstrapRoutes(router, { pool, prisma, providerStore }) {
+export function registerBootstrapRoutes(router, { pool, prisma, providerStore, bootstrapCache }) {
   router.add('GET', '/bootstrap', async () => {
+    if (bootstrapCache !== undefined) return bootstrapCache.getOrLoad('bootstrap', () => compose());
+    return compose();
+  });
+
+  async function compose() {
     const [packages, summary, notifications, providers] = await Promise.all([
       listPackages(prisma, null),
       questionBankSummary(pool),
@@ -61,5 +67,5 @@ export function registerBootstrapRoutes(router, { pool, prisma, providerStore })
         defaults: { mode: 'tryout', pageSize: 20 },
       },
     };
-  });
+  }
 }
