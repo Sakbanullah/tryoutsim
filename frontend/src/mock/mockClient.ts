@@ -71,16 +71,6 @@ const conflict = (reason: string): Failure => ({ status: 409, code: 'CONFLICT', 
 const LOG_TAG = 'MOCK DATA — NOT FROM API'
 if (import.meta.env.DEV) console.info(`[data] all responses are ${LOG_TAG}`)
 
-/** Explicit dev toggles (FRONTEND_MOCK_DATA_STRATEGY §3). Never random, never automatic. */
-export type ErrorToggle = 'approval_missing' | 'preflight' | 'contract' | 'none'
-const toggles: { submit: ErrorToggle } = { submit: 'none' }
-export function setErrorToggle(which: keyof typeof toggles, value: ErrorToggle): void {
-  toggles[which] = value
-}
-export function getErrorToggles(): typeof toggles {
-  return { ...toggles }
-}
-
 // ── in-memory state (tab-only; a reload resets it — the mock holds no browser storage) ─────────────
 
 type Session = {
@@ -697,16 +687,6 @@ export const mockClient: ApiClient = {
     session.frozenAt = new Date().toISOString()
     session.summary = { ...session.summary, status: 'submitted', submittedAt: session.frozenAt }
 
-    if (toggles.submit === 'preflight') {
-      return fail({
-        status: 422,
-        code: 'PREFLIGHT_FAILED',
-        errors: [{ code: 'SC-03', path: null, message: 'Kunci jawaban tidak konsisten dengan bobot soal.', severity: 'block' }],
-      })
-    }
-    if (toggles.submit === 'contract') {
-      return fail({ status: 426, code: 'CONTRACT_MISMATCH', expected: '1', actual: '2' })
-    }
     // A missing approval never blocks the submit (SCORING_METHODOLOGY §5.6, §11): the snapshot is
     // scored now and only the verdict is withheld until the result is next read with an approval.
     session.result = score(session)

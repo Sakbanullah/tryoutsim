@@ -35,7 +35,7 @@ label is removed in the same commit that switches the client to `/api/v1`.
 | **Package fixtures** | One per built-in package: *Simulasi SKD Lengkap*, *TWK*, *TIU*, *TKP*, plus one Latihan submateri package. Each covers `startable: true`, a short-stock repeat warning, and zero stock. |
 | **Clock fixtures** | One session with `durationMs` set and one with `null`; both carry `activeMs`, and one has `runningSince: null` to exercise the paused indicator. |
 | **Notification fixtures** | One per event group of [NOTIFICATION_SPECIFICATION](../backend/NOTIFICATION_SPECIFICATION.md) §2, one unread, one with a deep link. |
-| **Errors** | Toggle fixtures for `PREFLIGHT_FAILED` (with `errors[]`), `CONTRACT_MISMATCH`, `PROVIDER_AUTH_FAILED`, `RATE_LIMITED`. A missing approval is **not** an error fixture — it is a `ScoreResult` with `verdict: null`. Each is switched on by an explicit dev toggle — never randomly. |
+| **Errors** | Toggle fixtures for `PREFLIGHT_FAILED` (with `errors[]`), `CONTRACT_MISMATCH`, `PROVIDER_AUTH_FAILED`, `RATE_LIMITED`. A missing approval is **not** an error fixture — it is a `ScoreResult` with `verdict: null`. Each is exercised by the fixture checks; the build ships no runtime switch for them. |
 | **GAP types** | Every type listed in [FRONTEND_DATA_CONTRACTS](./FRONTEND_DATA_CONTRACTS.md) §6 gets a **provisional fixture** whose shape matches the documented subset, marked `GAP-<id>` in a dev-only note; it must not be presented as the real shape in any acceptance review. |
 
 ## 4. What the mock may NOT do
