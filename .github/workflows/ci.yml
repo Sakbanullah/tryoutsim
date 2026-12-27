@@ -1,0 +1,93 @@
+name: ci
+
+# A regression gate for the two things that silently rot: the schema and the contract. Every job here runs offline on
+# the runner; nothing touches a hosted database.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - name: fixture and contract self-checks
+        run: npm run fixtures
+      - run: npm run typecheck
+      - run: npm run build
+
+  backend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      PGHOST: localhost
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      DATABASE_URL: postgresql://tryoutsim_migrator:migrator@localhost:5432/tryoutsim_test
+      DATABASE_URL_SERVE: postgresql://tryoutsim_migrator:migrator@localhost:5432/tryoutsim_test
+      DATABASE_URL_APP: postgresql://tryoutsim_app:app@localhost:5432/tryoutsim_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - run: npm ci
+      - name: every source file parses
+        run: find src scripts -name '*.js' -print0 | xargs -0 -n1 node --check
+      - name: provision the roles and the test database
+        run: |
+          psql -v ON_ERROR_STOP=1 -c "CREATE ROLE tryoutsim_migrator LOGIN PASSWORD 'migrator' CREATEDB"
+          psql -v ON_ERROR_STOP=1 -c "CREATE ROLE tryoutsim_app LOGIN PASSWORD 'app'"
+          psql -v ON_ERROR_STOP=1 -c "CREATE DATABASE tryoutsim_test OWNER tryoutsim_migrator"
+      - name: apply every migration
+        run: npm run migrate:deploy
+      - name: grant the app role
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 \
+            -v app_role=tryoutsim_app -v migrator_role=tryoutsim_migrator -v database=tryoutsim_test \
+            -f db/provision-grants.sql
+      - run: npm test
+
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: no high or critical advisory in shipped dependencies
+        run: |
+          npm audit --omit=dev --audit-level=high --prefix backend
+          npm audit --omit=dev --audit-level=high --prefix frontend
