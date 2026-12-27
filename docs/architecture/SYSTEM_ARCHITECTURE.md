@@ -87,8 +87,9 @@ Backend stack decisions are **ratified** (Product Owner, 2026-11-10) and recorde
 | Database driver | `pg` (node-postgres), direct dependency, used through `@prisma/adapter-pg` — the only driver (`postgres.js` is not used) |
 | Migrations | Prisma Migrate; custom SQL for CHECK/exclusion constraints, append-only triggers and the DB-4 conditional cascade ([ADR-011](../decisions/ADR-011-orm-selection.md) §6) |
 
-Frontend stack ([ADR-010](../decisions/ADR-010-stack-react-ts-vite-tailwind.md)) remains **Proposed**. The
-backend data access is decided: **Prisma ORM** ([ADR-011](../decisions/ADR-011-orm-selection.md),
+Frontend stack ([ADR-010](../decisions/ADR-010-stack-react-ts-vite-tailwind.md)) is **Accepted**: React +
+TypeScript, Vite, Tailwind, react-router. Backend data access is decided: **Prisma ORM**
+([ADR-011](../decisions/ADR-011-orm-selection.md),
 `Accepted`). The architecture above is a shape, not a full dependency list;
 [ADR-008](../decisions/ADR-008-dependency-minimalism.md) governs anything added beyond the above.
 
