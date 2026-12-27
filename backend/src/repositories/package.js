@@ -8,6 +8,35 @@ import { AppError, conflict, notFound } from '../errors.js';
 import { parseJson } from '../domain/exam-config.js';
 import { planRoster, resolveConfig } from './session.js';
 
+/** The `kind` the drill route writes: a package made for one participant's weak competencies (SEC-08). */
+const PERSONAL_KIND = 'submateri';
+
+/**
+ * Whether a package's definition is a personal weakness drill. Such a package names the participant's weak
+ * competencies, so it is visible only to that participant; the owner surface still lists every package.
+ * @param {string} definitionJson
+ * @returns {boolean}
+ */
+export function isPersonalPackage(definitionJson) {
+  try {
+    return JSON.parse(definitionJson)?.kind === PERSONAL_KIND;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Whether one listed package may be shown to `viewer`. `undefined` is the owner surface (no participant identity),
+ * which sees every package; a personal drill whose owner is another participant is hidden.
+ * @param {{definitionJson: string, ownerParticipantId?: string | null}} row
+ * @param {string | undefined} viewer
+ * @returns {boolean}
+ */
+export function isPackageVisibleTo(row, viewer) {
+  if (viewer === undefined || !isPersonalPackage(row.definitionJson)) return true;
+  return row.ownerParticipantId === viewer;
+}
+
 /**
  * Active rows of `package` joined with their highest `package_version` (the current version); a retired package is
  * no longer listed, though its versions and sessions stay readable (§5).
@@ -20,7 +49,10 @@ export async function listPackages(prisma, mode) {
     return prisma.$queryRaw`
       SELECT p."id", p."mode", p."source", p."retiredAt",
              v."version" AS "currentVersion", v."definitionJson", v."titleId",
-             v."examConfigId", v."examConfigVersion"
+             v."examConfigId", v."examConfigVersion",
+             (SELECT s."participantId" FROM "session" s
+              WHERE s."packageId" = p."id" AND s."participantId" IS NOT NULL
+              ORDER BY s."startedAt" LIMIT 1) AS "ownerParticipantId"
       FROM "package" p
       JOIN LATERAL (
         SELECT "version", "definitionJson", "titleId", "examConfigId", "examConfigVersion" FROM "package_version"
@@ -32,7 +64,10 @@ export async function listPackages(prisma, mode) {
   return prisma.$queryRaw`
     SELECT p."id", p."mode", p."source", p."retiredAt",
            v."version" AS "currentVersion", v."definitionJson", v."titleId",
-           v."examConfigId", v."examConfigVersion"
+           v."examConfigId", v."examConfigVersion",
+           (SELECT s."participantId" FROM "session" s
+            WHERE s."packageId" = p."id" AND s."participantId" IS NOT NULL
+            ORDER BY s."startedAt" LIMIT 1) AS "ownerParticipantId"
     FROM "package" p
     JOIN LATERAL (
       SELECT "version", "definitionJson", "titleId", "examConfigId", "examConfigVersion" FROM "package_version"
@@ -165,14 +200,19 @@ export async function retirePackage(prisma, packageId, retiredAt) {
 }
 
 /**
- * Load one package view or throw `NOT_FOUND`.
+ * Throw `NOT_FOUND` when the package is another participant's personal drill. A caller without a participant identity
+ * is the owner surface and may reach every package (SEC-08).
  * @param {import('../generated/prisma/client.ts').PrismaClient} prisma
- * @param {string} packageId
- * @param {number | null} [version]
- * @returns {Promise<object>}
+ * @param {{pkg: object, version: object}} found
+ * @param {string | undefined} viewer
+ * @returns {Promise<void>}
  */
-export async function requirePackageView(prisma, packageId, version = null) {
-  const found = await findPackage(prisma, packageId, version);
-  if (!found) throw notFound('package', packageId);
-  return toPackageView(prisma, found);
+export async function requirePackageAccess(prisma, found, viewer) {
+  if (viewer === undefined || !isPersonalPackage(found.version.definitionJson)) return;
+  const first = await prisma.session.findFirst({
+    where: { packageId: found.pkg.id, participantId: { not: null } },
+    orderBy: { startedAt: 'asc' },
+    select: { participantId: true },
+  });
+  if (first?.participantId !== viewer) throw notFound('package', found.pkg.id);
 }

@@ -8,7 +8,7 @@
 
 import { notFound, validationError } from '../errors.js';
 import { parseBody } from '../domain/validate.js';
-import { findPackage, listPackages, requirePackageView, retirePackage, toPackageView } from '../repositories/package.js';
+import { findPackage, isPackageVisibleTo, listPackages, requirePackageAccess, retirePackage, toPackageView } from '../repositories/package.js';
 import { createSession, loadRunner } from '../repositories/session.js';
 import { createPurgeService } from '../repositories/purge.js';
 
@@ -20,17 +20,24 @@ import { createPurgeService } from '../repositories/purge.js';
  */
 export function registerPackageRoutes(router, { prisma, pool, now, nowIso, isJobRunning = () => false }) {
   /** Packages with availability, filtered by `mode` (200, 400). */
-  router.add('GET', '/packages', async ({ query }) => {
+  router.add('GET', '/packages', async ({ query, req }) => {
     const mode = query.get('mode');
     if (mode !== null && mode !== 'tryout' && mode !== 'latihan') {
       throw validationError([{ path: 'mode', message: 'mode must be tryout or latihan.', rule: 'enum' }]);
     }
-    const rows = await listPackages(prisma, mode);
+    // A personal drill names its creator's weak competencies, so another participant never sees it (SEC-08).
+    const viewer = /** @type {any} */ (req)?.participantId;
+    const rows = (await listPackages(prisma, mode)).filter((row) => isPackageVisibleTo(row, viewer));
     return { data: await Promise.all(rows.map((row) => toPackageView(prisma, { pkg: row, version: row }))) };
   });
 
   /** One package at its current version, with startability (200, 404). */
-  router.add('GET', '/packages/:id', async ({ params }) => ({ data: await requirePackageView(prisma, params.id) }));
+  router.add('GET', '/packages/:id', async ({ params, req }) => {
+    const found = await findPackage(prisma, params.id);
+    if (!found) throw notFound('package', params.id);
+    await requirePackageAccess(prisma, found, /** @type {any} */ (req)?.participantId);
+    return { data: await toPackageView(prisma, found) };
+  });
 
   /**
    * Retire a package: it leaves the list, while its versions, sessions, answers and results stay readable
@@ -53,6 +60,7 @@ export function registerPackageRoutes(router, { prisma, pool, now, nowIso, isJob
     }
     const found = await findPackage(prisma, params.id, version);
     if (!found) throw notFound('package_version', `${params.id}@${version ?? 'current'}`);
+    await requirePackageAccess(prisma, found, /** @type {any} */ (req)?.participantId);
 
     const { session, configResolution } = await createSession(
       prisma,

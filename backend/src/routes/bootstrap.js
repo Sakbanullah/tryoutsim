@@ -6,7 +6,7 @@
  * route adds no second query shape.
  */
 
-import { listPackages } from '../repositories/package.js';
+import { isPersonalPackage, listPackages } from '../repositories/package.js';
 import { listNotifications } from '../repositories/notification.js';
 import { toProviderView } from '../domain/provider-input.js';
 
@@ -47,7 +47,9 @@ export function registerBootstrapRoutes(router, { pool, prisma, providerStore, b
 
   async function compose() {
     const [packages, summary, notifications, providers] = await Promise.all([
-      listPackages(prisma, null),
+      // A personal drill is not a catalogue entry: it belongs to one participant and is never part of the shared
+      // snapshot every client receives (SEC-08).
+      listPackages(prisma, null).then((rows) => rows.filter((row) => !isPersonalPackage(row.definitionJson))),
       questionBankSummary(pool),
       listNotifications(prisma, { unread: 'true', type: null, limit: null }),
       providerStore === undefined ? Promise.resolve([]) : providerStore.list(),
