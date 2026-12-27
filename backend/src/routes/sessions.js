@@ -137,13 +137,18 @@ export function registerSessionRoutes(router, { prisma, now, nowIso, analyticsCa
         outcomes.push({ sessionId, deleted: false, error: { code: error.code, reason: error.details?.reason ?? null } });
       }
     }
+    // A stored result changed, so the cached analytics must not outlive the delete (SEC-12).
+    if (outcomes.some((row) => row.deleted)) forgetAnalytics(req);
     return { data: { deletedCount: outcomes.filter((row) => row.deleted).length, outcomes } };
   });
 
   /** Runner payload: frozen content, saved answers, clock state (200, 404, 409). */
   router.add('GET', '/sessions/:id', async ({ params, req }) => {
-    await requireSession(prisma, params.id, participantOf(req));
-    return { data: await loadRunner(prisma, params.id, now()) };
+    const before = await requireSession(prisma, params.id, participantOf(req));
+    const runner = await loadRunner(prisma, params.id, now());
+    // A read past the deadline finalises the session (AUD-103), which is a write behind a GET (SEC-12).
+    if (before.status !== 'submitted' && runner.status === 'submitted') forgetAnalytics(req);
+    return { data: runner };
   });
 
   /** Autosave one answer, its flag and the clock in one write (200, 400, 404, 409). */
@@ -174,7 +179,10 @@ export function registerSessionRoutes(router, { prisma, now, nowIso, analyticsCa
   /** Re-arm the clock; reports expiry (200, 404, 409). */
   router.add('POST', '/sessions/:id/resume', async ({ params, req }) => {
     await requireSession(prisma, params.id, participantOf(req));
-    return { data: await resumeSession(prisma, params.id, now(), nowIso()) };
+    const data = await resumeSession(prisma, params.id, now(), nowIso());
+    // Resume past the deadline auto-submits; the cached analytics would otherwise serve the pre-submit snapshot.
+    if (/** @type {any} */ (data)?.expired === true) forgetAnalytics(req);
+    return { data };
   });
 
   /** Submit: score the frozen snapshot, freeze the answers (200, 400, 404, 409, 422). */
@@ -219,6 +227,7 @@ export function registerSessionRoutes(router, { prisma, now, nowIso, analyticsCa
   router.add('DELETE', '/sessions/:id', async ({ params, req }) => {
     await requireSession(prisma, params.id, participantOf(req));
     if (!(await deleteSession(prisma, params.id))) throw notFound('session', params.id);
+    forgetAnalytics(req);
     return { status: 204, data: null };
   });
 }
