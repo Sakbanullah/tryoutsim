@@ -430,16 +430,17 @@ untouched. Reading `GET /questions/:id` instead (rejected: option P-1a) would se
 if it were the scored content and would expose the Kelola view — version history, validation, sampling —
 to the learner screen ([FRONTEND_API_MAPPING.md](../frontend/FRONTEND_API_MAPPING.md) §3).
 
-#### 7.7.1 Unresolved technical points
+#### 7.7.1 Technical points (E78)
 
-Recorded, not decided. None changes a field above; each is a mechanism the technical design must prove.
+Each row records a question the design had to answer. T1–T5 are implemented; T6 stays open because a hard
+delete route does not exist.
 
 | # | Question | Status |
 |---|---|---|
 | E78-T1 | Route shape | **RESOLVED (PO 2026-11-09):** the batch form `?ids=` is the final contract; the single-id form is superseded |
-| E78-T2 | Storing `optionJustifications` inside `AnswerKey` (the direction the PO chose): database storage, serialisation/deserialisation of the snapshot, behaviour on keys that predate the field, and whether any migration is needed | **UNRESOLVED — TECHNICAL DESIGN REQUIRED.** §1.2 defines the key's **shape** only; no migration, back-fill or historical compatibility is claimed. Back-fill is **not** required by decision (T-03) |
+| E78-T2 | Storing `optionJustifications` inside `AnswerKey` (the direction the PO chose): database storage, serialisation/deserialisation of the snapshot, behaviour on keys that predate the field, and whether any migration is needed | **RESOLVED.** The map is stored inside `answerKeyJson`, normalised by `normalizeAnswerKey` with V-13 enforced before activation, and frozen into the session's stored key; historical keys read as `null` and need no migration or back-fill (T-03) |
 | E78-T3 | Which HTTP status a bad id returns | **RESOLVED (PO 2026-11-09):** one `400` for every bad id — malformed, unknown, duplicate, or outside the session's roster — so the response never reveals whether a question exists outside the roster |
-| E78-T4 | How the "version identity" of an explanation is stored and compared at read time, so that strict equality with the frozen snapshot version is provable | **UNRESOLVED — TECHNICAL DESIGN REQUIRED.** The product rule is decided (strict match, mismatch hides the explanation); the mechanism is not |
+| E78-T4 | How the "version identity" of an explanation is stored and compared at read time, so that strict equality with the frozen snapshot version is provable | **RESOLVED.** `GET /sessions/:id/questions` returns `frozenContentVersion`, `latestContentVersion` and `justificationsSource` per row; the client renders the explanation only when the two versions are equal |
 
 ### 7.8 Generation jobs (`reviewed_v1`)
 
