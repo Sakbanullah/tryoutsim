@@ -129,7 +129,8 @@ export function createOwnerAuth({ prisma, now = Date.now, maxAttempts = 5, windo
   }
 
   /**
-   * Refuse a client that spent its allowance.
+   * Refuse a client that spent its allowance. The key is the loopback peer, so the allowance is shared by every local
+   * client (SEC-15): acceptable for a single-owner app, and safer than a key the client can reset.
    * @param {string} client
    */
   function assertNotLimited(client) {

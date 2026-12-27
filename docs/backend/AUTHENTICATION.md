@@ -21,6 +21,12 @@ Canonical authentication and identity posture. Product Owner decision 2026-12-26
 - `POST /auth/setup` is allowed only while no credential exists. `POST /auth/login` verifies in constant time and
   creates a session. `POST /auth/password` requires the current password and drops every session.
 - Five failed attempts per client per 15 minutes are refused with `429 RATE_LIMITED`; a success clears the count.
+- **The client key is the loopback peer, so the allowance is global** (SEC-15, accepted design 2026-12-27): the server
+  binds `127.0.0.1`, every local client shares `remoteAddress`, and there is no other unforgeable identity to key on.
+  A local process can therefore lock the owner out for the window. That is deliberate: this is a single-owner,
+  single-machine app, anyone who can reach the port can already stop the process, and a key the client controls would
+  let an attacker reset the counter at will. The lockout protects the password, not the availability of an app the same
+  user can restart.
 - Sessions: 8-hour fixed lifetime, random 256-bit token in an `HttpOnly; SameSite=Lax` cookie (`tryoutsim_owner`),
   only the token's SHA-256 stored. `Secure` is added when the deployment is behind TLS (`COOKIE_SECURE=true`).
 - The admin boundary is server-side (`src/auth/access.js`): management routes require the session, learner routes do
