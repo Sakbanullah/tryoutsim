@@ -845,7 +845,18 @@ export function createGenerationService({ prisma, seams, loadRouting, logger = c
    * @returns {Promise<{jobId: string}>}
    */
   async function createJob(input) {
-    const run = createChain.then(() => createJobNow(input), () => createJobNow(input));
+    return serialised(() => createJobNow(input));
+  }
+
+  /**
+   * Run one quota-checked write at a time in this process: a create and a retry must not both pass the allowance and
+   * then queue (SEC-11). The chain survives a rejection, so one failure does not wedge the queue.
+   * @template T
+   * @param {() => Promise<T>} work
+   * @returns {Promise<T>}
+   */
+  function serialised(work) {
+    const run = createChain.then(work, work);
     createChain = run.then(() => undefined, () => undefined);
     return run;
   }
@@ -1168,6 +1179,16 @@ export function createGenerationService({ prisma, seams, loadRouting, logger = c
    * @returns {Promise<{jobId: string, status: string}>}
    */
   async function retryJob(jobId) {
+    return serialised(() => retryJobNow(jobId));
+  }
+
+  /**
+   * Re-queue one job. A retry starts a provider request, so it spends the same allowance as a create and runs under
+   * the same lock (SEC-11).
+   * @param {string} jobId
+   * @returns {Promise<{jobId: string, status: string}>}
+   */
+  async function retryJobNow(jobId) {
     const job = await prisma.generationJob.findUnique({ where: { id: jobId } });
     if (job === null) throw notFound('generation_job', jobId);
     const provider = await prisma.provider.findUnique({ where: { id: job.providerId } });
@@ -1187,6 +1208,7 @@ export function createGenerationService({ prisma, seams, loadRouting, logger = c
       if (!reviewedHasWork(job, events)) {
         throw conflict('generation_job', 'not_retryable', 'This job has no unfinished slot left to resume.');
       }
+      await assertJobQuota(prisma, Date.now());
       await lockedJobUpdate(prisma, jobId, { status: 'queued', partial: 0 });
       schedule(jobId);
       return { jobId, status: 'queued' };
@@ -1195,6 +1217,7 @@ export function createGenerationService({ prisma, seams, loadRouting, logger = c
       throw conflict('generation_job', 'not_retryable', 'Only a failed or interrupted job can be retried.');
     }
     await prisma.$transaction(async (tx) => {
+      await assertJobQuota(tx, Date.now());
       // The failed attempts' rows go; the questions they produced (none on
       // failure) stay, and completed batches are kept as they are (§3).
       await tx.generationBatch.deleteMany({ where: { jobId, status: { in: ['failed', 'interrupted'] } } });
