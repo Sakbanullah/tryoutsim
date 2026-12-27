@@ -33,6 +33,8 @@ function client(handler, overrides = {}) {
       calls.push({ url, init });
       return handler(String(url), init);
     }),
+    // Every provider test uses a reserved domain; the transport resolves its host first (SEC-04).
+    lookupImpl: async () => [{ address: '93.184.216.34', family: 4 }],
     ...overrides,
   });
   return { transport, calls };

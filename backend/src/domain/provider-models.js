@@ -56,20 +56,91 @@ export function presetRequiresKey(preset) {
 const METADATA_HOSTS = new Set(['metadata.google.internal', 'metadata', 'instance-data']);
 
 /**
+ * A host as a comparison key: lower case, no brackets, no trailing dot. `localhost.` and `[::1]` are the same host as
+ * `localhost` and `::1`, and a trailing dot is a DNS absolute name, not a different host (SEC-04).
+ * @param {string} hostname
+ * @returns {string}
+ */
+export function normaliseHost(hostname) {
+  return hostname.replace(/^\[|\]$/g, '').toLowerCase().replace(/\.+$/, '');
+}
+
+/**
+ * Expand an IPv6 literal to its sixteen bytes, or `null` when the text is not IPv6. Handles `::` compression and an
+ * embedded IPv4 tail (`::ffff:169.254.169.254`).
+ * @param {string} host without brackets
+ * @returns {Uint8Array | null}
+ */
+function ipv6Bytes(host) {
+  if (!host.includes(':')) return null;
+  const [head, tail, extra] = host.split('::');
+  if (extra !== undefined) return null;
+  const parseGroup = (part) => {
+    if (part === '') return [];
+    const groups = part.split(':');
+    /** @type {number[]} */
+    const out = [];
+    for (const [index, group] of groups.entries()) {
+      if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(group)) {
+        if (index !== groups.length - 1) return null;
+        const octets = group.split('.').map(Number);
+        if (octets.some((octet) => octet > 255)) return null;
+        out.push(octets[0], octets[1], octets[2], octets[3]);
+        continue;
+      }
+      if (!/^[0-9a-f]{1,4}$/.test(group)) return null;
+      const value = Number.parseInt(group, 16);
+      out.push(value >> 8, value & 0xff);
+    }
+    return out;
+  };
+  const headBytes = parseGroup(head ?? '');
+  const tailBytes = parseGroup(tail ?? '');
+  if (headBytes === null || tailBytes === null) return null;
+  const missing = 16 - headBytes.length - tailBytes.length;
+  if (tail === undefined ? missing !== 0 : missing < 0) return null;
+  return new Uint8Array([...headBytes, ...new Array(Math.max(missing, 0)).fill(0), ...tailBytes]);
+}
+
+/** IPv4 ranges a provider address may never be: unspecified and the link-local block that hosts cloud metadata. */
+function blockedIpv4(a, b, c, d) {
+  return (a === 0 && b === 0 && c === 0 && d === 0) || (a === 169 && b === 254);
+}
+
+/**
+ * Whether an IPv4 or IPv6 literal points at an unspecified or link-local address, including the IPv4 mapped, NAT64
+ * and 6to4 shapes that carry an IPv4 address inside an IPv6 literal (SEC-04).
+ * @param {string} host
+ * @returns {boolean}
+ */
+export function isBlockedAddress(host) {
+  const clean = normaliseHost(host);
+  if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(clean)) {
+    const octets = clean.split('.').map(Number);
+    return octets.every((octet) => octet <= 255) && blockedIpv4(octets[0], octets[1], octets[2], octets[3]);
+  }
+  const bytes = ipv6Bytes(clean);
+  if (bytes === null) return false;
+  if (bytes.every((byte) => byte === 0)) return true;
+  if (bytes.slice(0, 10).every((byte) => byte === 0) && bytes[10] === 0xff && bytes[11] === 0xff) {
+    return blockedIpv4(bytes[12], bytes[13], bytes[14], bytes[15]);
+  }
+  const nat64 = bytes[0] === 0x00 && bytes[1] === 0x64 && bytes[2] === 0xff && bytes[3] === 0x9b &&
+    bytes.slice(4, 12).every((byte) => byte === 0);
+  if (nat64) return blockedIpv4(bytes[12], bytes[13], bytes[14], bytes[15]);
+  if (bytes[0] === 0x20 && bytes[1] === 0x02) return blockedIpv4(bytes[2], bytes[3], bytes[4], bytes[5]);
+  return bytes[0] === 0xfe && (bytes[1] & 0xc0) === 0x80;
+}
+
+/**
  * Whether a host is a metadata endpoint or a link-local literal. Loopback and LAN model servers stay allowed;
  * this blocks the classic SSRF targets without breaking Ollama/LM Studio (AUD-124).
  * @param {string} hostname URL hostname, IPv6 brackets included
  * @returns {boolean}
  */
 export function isMetadataHost(hostname) {
-  const host = hostname.replace(/^\[|\]$/g, '').toLowerCase();
-  return (
-    METADATA_HOSTS.has(host) ||
-    host === '0.0.0.0' ||
-    host === '::' ||
-    /^169\.254\.\d{1,3}\.\d{1,3}$/.test(host) ||
-    host.startsWith('fe80:')
-  );
+  const host = normaliseHost(hostname);
+  return METADATA_HOSTS.has(host) || isBlockedAddress(host);
 }
 
 /**

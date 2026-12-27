@@ -9,11 +9,14 @@
  * shape is testable without a socket; `fetchImpl` is injected.
  */
 
+import { lookup as lookupAddress } from 'node:dns/promises';
+import { isIP } from 'node:net';
 import {
   ProviderFailure,
   failedTest,
   keyMissingFailure,
 } from './provider-errors.js';
+import { isMetadataHost, normaliseHost } from './provider-models.js';
 import { scrub } from './scrub.js';
 
 /** Backoff base for a retry (§7 "backoff"); doubles per attempt. */
@@ -114,6 +117,7 @@ function sleep(ms) {
  * @param {(modelId: string) => {jsonMode?: {value: boolean}} | null} options.capabilitiesFor the stored capability record for a model
  * @param {() => Promise<string | null>} options.getKey reads the key at send time
  * @param {typeof fetch} [options.fetchImpl] injected in tests
+ * @param {(host: string, options: object) => Promise<{address: string}[]>} [options.lookupImpl] injected in tests
  */
 export function createProviderClient({
   providerId,
@@ -125,7 +129,37 @@ export function createProviderClient({
   capabilitiesFor,
   getKey,
   fetchImpl = fetch,
+  lookupImpl = lookupAddress,
 }) {
+  /** Resolved once per client: the host may not become a metadata address between two attempts (SEC-04). */
+  let addressGuard = null;
+
+  /**
+   * Refuse a base URL whose host resolves to a link-local or metadata address. A name that merely looks innocent is
+   * the classic SSRF entry: `metadata.google.internal.`, or a name whose DNS answer is 169.254.169.254 (SEC-04).
+   * @returns {Promise<void>}
+   */
+  function assertHostAllowed() {
+    addressGuard ??= (async () => {
+      const host = normaliseHost(new URL(baseUrl).hostname);
+      /** @param {string} address */
+      const refuse = (address) => {
+        throw new ProviderFailure('provider_error', 'PROVIDER_UNAVAILABLE', `The provider host resolves to a blocked address (${address}).`, { reason: 'private_address' });
+      };
+      if (isMetadataHost(host)) refuse(host);
+      if (isIP(host) !== 0) return;
+      let rows;
+      try {
+        rows = await lookupImpl(host, { all: true, verbatim: true });
+      } catch {
+        throw new ProviderFailure('unavailable', 'PROVIDER_UNAVAILABLE', 'The provider host could not be resolved.', { reason: 'dns_failed' });
+      }
+      for (const row of Array.isArray(rows) ? rows : [rows]) {
+        if (isMetadataHost(row.address)) refuse(row.address);
+      }
+    })();
+    return addressGuard;
+  }
   /**
    * One HTTP attempt, JSON body. Throws a `ProviderFailure` on any non-2xx,
    * timeout, connection error or non-JSON body.
@@ -134,6 +168,7 @@ export function createProviderClient({
    * @returns {Promise<any>}
    */
   async function send(path, { method = 'GET', body, key }) {
+    await assertHostAllowed();
     /** @type {Record<string, string>} */
     const requestHeaders = { accept: 'application/json', ...headers, authorization: `Bearer ${key}` };
     if (body !== undefined) requestHeaders['content-type'] = 'application/json';
