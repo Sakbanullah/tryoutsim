@@ -108,18 +108,12 @@ export function checkBaseUrl(value, errors, path) {
   return `${url.origin}${url.pathname.replace(/\/+$/, '').replace(/\/chat\/completions$/, '')}`;
 }
 
-/** Header names that carry a credential; they are built from the stored key at send time, never stored. */
-export const CREDENTIAL_HEADERS = Object.freeze([
-  'authorization',
-  'proxy-authorization',
-  'cookie',
-  'set-cookie',
-  'x-api-key',
-  'api-key',
-  'x-goog-api-key',
-  'x-auth-token',
-  'x-access-token',
-]);
+/**
+ * A credential is named by shape, not by a fixed list: a gateway may call its header `x-litellm-api-key` or
+ * `cf-aig-authorization`, and a literal list let those reach `headersJson` (SEC-05). The word boundary keeps
+ * ordinary names such as `max-tokens` out.
+ */
+const CREDENTIAL_NAME = /(?:^|[^a-z])(auth|key|token|secret|cookie|session)/;
 
 /**
  * Whether a header carries a credential. Such a header is built from the stored key at send time; storing or
@@ -128,7 +122,19 @@ export const CREDENTIAL_HEADERS = Object.freeze([
  * @returns {boolean}
  */
 export function isCredentialHeader(name) {
-  return CREDENTIAL_HEADERS.includes(name.toLowerCase());
+  return CREDENTIAL_NAME.test(name.toLowerCase());
+}
+
+/**
+ * Body parameters that carry a credential. Narrower than a header name on purpose: `max_tokens` is a legitimate
+ * chat option, so only the credential-shaped ones are refused and dropped from a stored row (SEC-05).
+ * @param {string} name
+ * @returns {boolean}
+ */
+export function isCredentialParam(name) {
+  return /(?:^|[^a-z])(authorization|api[-_]?key|access[-_]?token|auth[-_]?token|secret|cookie|session)/.test(
+    name.toLowerCase(),
+  );
 }
 
 /**

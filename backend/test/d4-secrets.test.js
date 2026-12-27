@@ -88,13 +88,41 @@ test('create input keeps the key only in the returned value, never in a field er
 test('a credential header cannot be stored; an ordinary header is kept', () => {
   const input = parseCreateProvider({ preset: 'custom', baseUrl: 'https://x.test/v1', headers: { 'x-app': 'tryoutsim' } });
   assert.deepEqual(input.headers, { 'x-app': 'tryoutsim' });
-  for (const name of ['Authorization', 'proxy-authorization', 'x-api-key', 'api-key', 'x-goog-api-key', 'cookie', 'x-auth-token']) {
+  // SEC-05: the rule is the name's shape, so a gateway header nobody enumerated is refused too.
+  for (const name of ['Authorization', 'proxy-authorization', 'x-api-key', 'api-key', 'x-goog-api-key', 'cookie', 'x-auth-token', 'x-litellm-api-key', 'cf-aig-authorization', 'X-Session-Id']) {
     assert.throws(
       () => parseCreateProvider({ preset: 'custom', baseUrl: 'https://x.test/v1', key: KEY, headers: { [name]: KEY } }),
       (error) => error.code === 'VALIDATION_FAILED',
       name,
     );
   }
+});
+
+test('a credential-shaped extraParams entry is refused, a token limit is not, and both are filtered on read', () => {
+  for (const name of ['api_key', 'apiKey', 'access_token', 'client-secret']) {
+    assert.throws(
+      () => parseCreateProvider({ preset: 'custom', baseUrl: 'https://x.test/v1', key: KEY, extraParams: { [name]: KEY } }),
+      (error) => error.code === 'VALIDATION_FAILED',
+      name,
+    );
+  }
+  const input = parseCreateProvider({ preset: 'custom', baseUrl: 'https://x.test/v1', extraParams: { max_tokens: 512 } });
+  assert.deepEqual(input.extraParams, { max_tokens: 512 });
+  const legacy = {
+    id: 'p-1',
+    preset: 'custom',
+    baseUrl: 'https://x.test/v1',
+    defaultModel: 'm',
+    timeoutMs: 60_000,
+    testedAt: null,
+    capabilityFlagsJson: '{}',
+    headersJson: JSON.stringify({ 'x-litellm-api-key': KEY, 'x-app': 'tryoutsim' }),
+    extraParamsJson: JSON.stringify({ api_key: KEY, max_tokens: 256 }),
+  };
+  const view = toProviderView(legacy, null);
+  assert.deepEqual(view.headers, { 'x-app': 'tryoutsim' });
+  assert.deepEqual(view.extraParams, { max_tokens: 256 });
+  assert.equal(JSON.stringify(view).includes(KEY), false);
 });
 
 test('an Ollama preset needs no key; OpenRouter does', () => {

@@ -8,7 +8,7 @@
  */
 
 import { FieldErrors, rejectUnknownFields } from '../http/validation.js';
-import { DEFAULT_TIMEOUT_MS, PRESETS, checkBaseUrl, checkHeaders, isCredentialHeader, presetBaseUrl } from './provider-models.js';
+import { DEFAULT_TIMEOUT_MS, PRESETS, checkBaseUrl, checkHeaders, isCredentialHeader, isCredentialParam, presetBaseUrl } from './provider-models.js';
 
 /**
  * Upper bound on `timeoutMs`. Not a canonical value: it exists so a typo cannot
@@ -162,6 +162,8 @@ function checkExtraParams(value, errors) {
   for (const name of Object.keys(/** @type {Record<string, unknown>} */ (value))) {
     if (reserved.has(name.toLowerCase())) {
       errors.add(`extraParams.${name}`, `${name} is set by the backend and cannot be overridden.`, 'reserved_field');
+    } else if (isCredentialParam(name)) {
+      errors.add(`extraParams.${name}`, 'A credential parameter is built from the stored key and cannot be stored.', 'credential_header');
     }
   }
   return /** @type {Record<string, unknown>} */ (value);
@@ -209,7 +211,10 @@ export function toProviderView(row, secret) {
     hasKey: secret !== null && secret.hasKey === 1,
     // A credential header stored before the write path rejected it is never echoed; the key is not re-derivable here.
     headers: Object.fromEntries(Object.entries(parsed(row.headersJson) ?? {}).filter(([name]) => !isCredentialHeader(name))),
-    extraParams: parsed(row.extraParamsJson) ?? {},
+    // Same rule on the way out: a row written before the guard existed keeps its secret out of every response.
+    extraParams: Object.fromEntries(
+      Object.entries(parsed(row.extraParamsJson) ?? {}).filter(([name]) => !isCredentialParam(name)),
+    ),
     testedAt: row.testedAt,
     // Last `POST …/models` result, so a reload shows the list again instead of an empty one.
     // Display only: it is never an allow-list (AI_PROVIDER_ARCHITECTURE §5).
