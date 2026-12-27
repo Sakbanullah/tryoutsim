@@ -21,17 +21,60 @@ const REASON_MESSAGE = {
   archive_meta_command: 'Arsip memuat perintah psql yang tidak diizinkan.',
   archive_copy_program: 'Arsip memuat COPY ... PROGRAM yang tidak diizinkan.',
   dump_incomplete: 'Arsip tidak lengkap.',
+  archive_outside_folder: 'Arsip harus berada di folder cadangan yang dikonfigurasi.',
+  archive_not_file: 'Arsip harus berupa satu berkas biasa.',
+  archive_too_large: 'Arsip melebihi batas ukuran.',
+  archive_root_unavailable: 'Folder cadangan tidak tersedia.',
+  archive_unreadable: 'Berkas arsip tidak ditemukan atau tidak bisa dibaca.',
 };
+
+/** An archive larger than this is refused before it is read, so a large file cannot exhaust memory. */
+const MAX_ARCHIVE_BYTES = 512 * 1024 * 1024;
+
+/**
+ * Resolve a client-supplied archive path against the configured backup folder. A path outside it, a UNC or device
+ * path, a directory and an oversized file are refused before any read: `psql --file` runs whatever it is given.
+ * @param {{archivePath: string, archiveRoot: string, fileSystem?: typeof fs}} input
+ * @returns {Promise<{ok: true, path: string} | {ok: false, reason: string}>}
+ */
+export async function confineArchive({ archivePath, archiveRoot, fileSystem = fs }) {
+  const raw = typeof archivePath === 'string' ? archivePath.trim() : '';
+  if (raw === '' || /^[\\/]{2}/.test(raw) || !path.isAbsolute(raw)) return { ok: false, reason: 'archive_outside_folder' };
+  const root = await fileSystem.realpath(archiveRoot).catch(() => null);
+  if (root === null) return { ok: false, reason: 'archive_root_unavailable' };
+  const resolved = await fileSystem.realpath(raw).catch(() => null);
+  if (resolved === null) return { ok: false, reason: 'archive_unreadable' };
+  const inside = process.platform === 'win32'
+    ? resolved.toLowerCase().startsWith(`${root.toLowerCase()}${path.sep}`)
+    : resolved.startsWith(`${root}${path.sep}`);
+  if (!inside) return { ok: false, reason: 'archive_outside_folder' };
+  const info = await fileSystem.stat(resolved).catch(() => null);
+  if (info === null || !info.isFile()) return { ok: false, reason: 'archive_not_file' };
+  if (info.size > MAX_ARCHIVE_BYTES) return { ok: false, reason: 'archive_too_large' };
+  return { ok: true, path: resolved };
+}
 
 /**
  * Validate an archive without writing anything (POST /restores/validate).
- * @param {{archivePath: string, schemaVersion: number, fs?: typeof fs}} input
+ * @param {{archivePath: string, archiveRoot: string, schemaVersion: number, fs?: typeof fs}} input
  * @returns {Promise<{compatible: boolean, schemaVersion: string, checks: {name: string, passed: boolean, message?: string}[]}>}
  */
-export async function validateRestore({ archivePath, schemaVersion, fs: fileSystem = fs }) {
+export async function validateRestore({ archivePath, archiveRoot, schemaVersion, fs: fileSystem = fs }) {
+  const confined = await confineArchive({ archivePath, archiveRoot, fileSystem });
+  if (!confined.ok) {
+    return {
+      compatible: false,
+      schemaVersion: '0',
+      checks: [{
+        name: confined.reason === 'archive_unreadable' ? 'readable' : 'location',
+        passed: false,
+        message: REASON_MESSAGE[confined.reason] ?? 'Berkas arsip ditolak.',
+      }],
+    };
+  }
   let text;
   try {
-    text = await fileSystem.readFile(archivePath, 'utf8');
+    text = await fileSystem.readFile(confined.path, 'utf8');
   } catch {
     return {
       compatible: false,
@@ -60,6 +103,7 @@ export async function validateRestore({ archivePath, schemaVersion, fs: fileSyst
  * Replace the database from an archive (POST /restores). The caller has confirmed explicitly.
  * @param {object} input
  * @param {string} input.archivePath
+ * @param {string} input.archiveRoot the configured backup folder the archive must live in
  * @param {string} input.databaseUrl
  * @param {string} input.directory recovery-dump folder
  * @param {number} input.schemaVersion
@@ -68,8 +112,14 @@ export async function validateRestore({ archivePath, schemaVersion, fs: fileSyst
  * @param {() => number} [input.now]
  * @returns {Promise<{restoreId: string, recoveryPath: string}>}
  */
-export async function performRestore({ archivePath, databaseUrl, directory, schemaVersion, prisma, notify, now = Date.now }) {
-  const text = await fs.readFile(archivePath, 'utf8').catch(() => {
+export async function performRestore({ archivePath, archiveRoot, databaseUrl, directory, schemaVersion, prisma, notify, now = Date.now }) {
+  const confined = await confineArchive({ archivePath, archiveRoot });
+  if (!confined.ok) {
+    throw new AppError('VALIDATION_FAILED', REASON_MESSAGE[confined.reason] ?? 'Berkas arsip ditolak.', {
+      fields: [{ field: 'archivePath', rule: confined.reason }],
+    });
+  }
+  const text = await fs.readFile(confined.path, 'utf8').catch(() => {
     throw new AppError('VALIDATION_FAILED', 'Berkas arsip tidak bisa dibaca.', { fields: [{ field: 'archivePath', rule: 'readable' }] });
   });
   const result = validateArchive({ text, currentSchemaVersion: schemaVersion });
@@ -83,7 +133,7 @@ export async function performRestore({ archivePath, databaseUrl, directory, sche
   const stamp = new Date(now()).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
   const recoveryPath = path.join(directory, `tryoutsim-pre-restore-${stamp}.sql`);
   await pgDumpTo({ targetPath: recoveryPath, databaseUrl });
-  await psqlRestore({ archivePath, databaseUrl });
+  await psqlRestore({ archivePath: confined.path, databaseUrl });
 
   const restoreId = `rst_${randomUUID()}`;
   await notify({ type: 'restore_completed', entityId: restoreId, params: { archive: path.basename(archivePath) } }).catch(() => undefined);

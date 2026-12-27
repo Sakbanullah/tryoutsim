@@ -34,7 +34,7 @@ test('a compatible archive passes every check and reports its schema version', a
   try {
     const file = path.join(directory, 'a.sql');
     await writeFile(file, withManifest(manifest(12), body()), 'utf8');
-    const result = await validateRestore({ archivePath: file, schemaVersion: 14 });
+    const result = await validateRestore({ archivePath: file, archiveRoot: directory, schemaVersion: 14 });
     assert.equal(result.compatible, true);
     assert.equal(result.schemaVersion, '12');
     assert.deepEqual(result.checks.map((check) => check.passed), [true, true, true, true]);
@@ -48,7 +48,7 @@ test('a newer archive is incompatible and the message names the cause', async ()
   try {
     const file = path.join(directory, 'newer.sql');
     await writeFile(file, withManifest(manifest(15), body()), 'utf8');
-    const result = await validateRestore({ archivePath: file, schemaVersion: 14 });
+    const result = await validateRestore({ archivePath: file, archiveRoot: directory, schemaVersion: 14 });
     assert.equal(result.compatible, false);
     assert.equal(result.checks.find((check) => check.name === 'schema').passed, false);
     assert.match(result.checks.at(-1).message, /versi aplikasi yang lebih baru/);
@@ -58,9 +58,36 @@ test('a newer archive is incompatible and the message names the cause', async ()
 });
 
 test('a missing archive is reported, never thrown', async () => {
-  const result = await validateRestore({ archivePath: path.join(tmpdir(), 'does-not-exist.sql'), schemaVersion: 14 });
-  assert.equal(result.compatible, false);
-  assert.equal(result.checks[0].name, 'readable');
+  const directory = await mkdtemp(path.join(tmpdir(), 'tryoutsim-restore-'));
+  try {
+    const result = await validateRestore({ archivePath: path.join(directory, 'does-not-exist.sql'), archiveRoot: directory, schemaVersion: 14 });
+    assert.equal(result.compatible, false);
+    assert.equal(result.checks[0].name, 'readable');
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test('an archive outside the configured folder, a relative path and a UNC path are refused before reading', async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), 'tryoutsim-restore-'));
+  const elsewhere = await mkdtemp(path.join(tmpdir(), 'tryoutsim-outside-'));
+  let escapePath = null;
+  try {
+    const outside = path.join(elsewhere, 'a.sql');
+    await writeFile(outside, withManifest(manifest(12), body()), 'utf8');
+    // An existing file that climbs out with `..` resolves outside the root, so the location check refuses it.
+    escapePath = path.join(directory, '..', `escape-${path.basename(directory)}.sql`);
+    await writeFile(escapePath, withManifest(manifest(12), body()), 'utf8');
+    for (const archivePath of [outside, 'a.sql', '\\\\server\\share\\a.sql', escapePath]) {
+      const result = await validateRestore({ archivePath, archiveRoot: directory, schemaVersion: 14 });
+      assert.equal(result.compatible, false, archivePath);
+      assert.equal(result.checks[0].name, 'location', archivePath);
+    }
+  } finally {
+    if (escapePath !== null) await rm(escapePath, { force: true });
+    await rm(directory, { recursive: true, force: true });
+    await rm(elsewhere, { recursive: true, force: true });
+  }
 });
 
 test('performing an incompatible restore refuses before the recovery dump or psql', async () => {
@@ -70,7 +97,7 @@ test('performing an incompatible restore refuses before the recovery dump or psq
     await writeFile(file, withManifest(manifest(99), body()), 'utf8');
     await assert.rejects(
       performRestore({
-        archivePath: file, databaseUrl: 'postgresql://unused', directory, schemaVersion: 14,
+        archivePath: file, archiveRoot: directory, databaseUrl: 'postgresql://unused', directory, schemaVersion: 14,
         prisma: {}, notify: async () => {}, now: () => Date.now(),
       }),
       (error) => error.code === 'VALIDATION_FAILED' && /versi aplikasi/.test(error.message),

@@ -183,8 +183,10 @@ Records, event types and delivery: [NOTIFICATION_SPECIFICATION](./NOTIFICATION_S
 with the recorded run (`409` while one is in flight); a failed run is a recorded `backup_record` with
 `status: "failed"`, not a request error. `GET /backups` returns `{ items }` in the `BackupRecord` shape.
 `PUT /settings/backup` validates the folder (absolute, existing, writable) and both retention ranges.
-`POST /restores/validate` never writes; `POST /restores` requires `confirm: true` and, because it needs the
-table owner, answers `UNSUPPORTED` unless the operator set `RESTORE_DATABASE_URL`.
+`POST /restores/validate` never writes; both restore routes accept only a regular `.sql` file that resolves
+inside the folder configured at `PUT /settings/backup`, and refuse an archive above 512 MiB before reading it.
+`POST /restores` requires `confirm: true` and, because it needs the table owner, answers `UNSUPPORTED` unless
+the operator set `RESTORE_DATABASE_URL`.
 | GET | `/health` | 200 | — | Readiness marker used by the launcher ([DEPLOYMENT_AND_BACKUP](../architecture/DEPLOYMENT_AND_BACKUP.md) §1.2) |
 
 Backup/restore rules: [DEPLOYMENT_AND_BACKUP](../architecture/DEPLOYMENT_AND_BACKUP.md) §2–§3.

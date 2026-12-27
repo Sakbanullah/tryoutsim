@@ -33,7 +33,8 @@ const config = loadConfig();
 const schemaVersion = (await readdir(new URL('../prisma/migrations/', import.meta.url)))
   .filter((name) => /^\d{14}_/.test(name)).length;
 
-const check = await validateRestore({ archivePath, schemaVersion });
+const archiveRoot = path.resolve(config.backupDir);
+const check = await validateRestore({ archivePath, archiveRoot, schemaVersion });
 if (!check.compatible) {
   console.error(`Refused: ${check.checks.at(-1)?.message ?? 'archive is not compatible'}. The live database was not touched.`);
   process.exit(1);
@@ -52,6 +53,7 @@ const prisma = new PrismaClient({ adapter: new PrismaPg(pool) });
 try {
   const result = await performRestore({
     archivePath,
+    archiveRoot,
     databaseUrl: process.env.DATABASE_URL,
     directory: config.backupDir,
     schemaVersion,

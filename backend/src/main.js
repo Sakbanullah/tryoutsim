@@ -160,7 +160,10 @@ async function main() {
     save: (input) => writeBackupSettings(prisma, input, () => new Date().toISOString()),
   };
   const restore = {
-    validate: (archivePath) => validateRestore({ archivePath, schemaVersion }),
+    validate: async (archivePath) => {
+      const current = await backupSettings.read();
+      return validateRestore({ archivePath, archiveRoot: current.folder, schemaVersion });
+    },
     perform: async (archivePath) => {
       // An unset RESTORE_DATABASE_URL keeps the documented rule: the serving process never holds the owner role.
       if (config.restoreDatabaseUrl === null) {
@@ -169,6 +172,7 @@ async function main() {
       const current = await backupSettings.read();
       return performRestore({
         archivePath,
+        archiveRoot: current.folder,
         databaseUrl: config.restoreDatabaseUrl,
         directory: current.folder,
         schemaVersion,
