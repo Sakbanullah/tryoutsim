@@ -205,6 +205,15 @@ are not reused.
 
 Boundaries and rules are [RECOMMENDATION_ENGINE.md](../ai/RECOMMENDATION_ENGINE.md).
 
+## 12. Fresh start (purge)
+
+| Method | Path | Success | Errors | Notes |
+|---|---|---|---|---|
+| GET | `/purge/preview` | 200 | — | Per-phase counts of what a fresh start would remove; no write |
+| POST | `/purge` | 200 | 400, 404, 409 | Requires `confirm: "HAPUS SEMUA DATA OPERASIONAL"`; optional `allowTriggerBypass`; one transaction |
+
+Owner-only. Scope, phases, guard restoration and refusals: [PURGE_SPEC](./PURGE_SPEC.md).
+
 ---
 
 ## Not in this file

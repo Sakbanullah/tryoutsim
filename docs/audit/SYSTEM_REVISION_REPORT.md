@@ -428,9 +428,9 @@ left to resolve. Q-9 and Q-10 were added by the same correction.
 | Q-5 | Default retention numbers (AS-6). | 7 backups / 30 days | Trivial |
 | Q-6 | May a **manual** question ever need sampling, e.g. after heavy editing of a TKP key? | No sampling for manual questions; key validation + T still required | Low - one validation rule |
 | Q-7 | Should the notification centre be reachable from the dock as a sixth item? | No - shell bell + `/lainnya/notifikasi` | Low - IA change, recorded in `docs/AUDIT.md` |
-| Q-8 | **Permanent purge** of a deleted session (including its tombstone). Is physical erasure ever required? | **Unresolved.** The MVP operation is a user deletion that leaves a content-free tombstone and removes the session from views and analytics. No purge route, control or migration exists | If approved: a new destructive operation with its own confirmation, audit rule and backup caveat |
+| Q-8 | **Permanent purge** of a deleted session (including its tombstone). Is physical erasure ever required? | **Unresolved.** The MVP operation is a user deletion that leaves a content-free tombstone and removes the session from views and analytics. **Corrected 2026-12-27:** the whole-database fresh start *is* implemented (`GET /purge/preview`, `POST /purge`, owner-only, [PURGE_SPEC](../backend/PURGE_SPEC.md)); what remains unresolved is a targeted purge of one deleted session's tombstone | If approved: a per-session destructive operation with its own confirmation, audit rule and backup caveat |
 | Q-9 | Should **hide** ship as a user-visible, reversible filter in addition to delete? | Not in MVP; documented only (AS-12) | Low - a filter plus a label distinction on history rows |
-| Q-10 | **Delete-everything app data** - is a bulk "erase all data" control wanted beyond per-result deletion? | Not specified. No such route exists | Medium - affects backup/restore and audit rules |
+| Q-10 | **Delete-everything app data** - is a bulk "erase all data" control wanted beyond per-result deletion? | Shipped as the fresh start (`GET /purge/preview`, `POST /purge`, [PURGE_SPEC](../backend/PURGE_SPEC.md)); the UI control was not part of that decision | Medium - affects backup/restore and audit rules |
 
 Pre-existing owner items still open and **not** decided by this revision: U-2, U-3, U-4 of
 `AUDIT_FINDINGS_RESOLUTION.md` §10 (U-1 is superseded by the Materi decision). Nothing in this revision
@@ -487,7 +487,8 @@ What the owner is being asked to approve:
 2. **The 2026-11-08 correction** in §12 - cancel removed, sampling quota unresolved, Rencana Belajar out of
    MVP, deletion semantics separated, config resolution internal.
 3. **Q-2, Q-4, Q-5, Q-6, Q-7, Q-8, Q-9, Q-10** - or an explicit "accept the documented default" for any of
-   them. Q-4 (sampling quota) and Q-8 (permanent purge) are the two that hold a shipped behaviour open.
+   them. Q-4 (sampling quota) and Q-8 (per-session tombstone erasure; the whole-database fresh start shipped) are
+   the two that hold a shipped behaviour open.
 4. **U-2, U-3, U-4** - still open from `AUDIT_FINDINGS_RESOLUTION.md` §10. Nothing here depends on them,
    but they block the corresponding backend screens.
 
@@ -575,7 +576,7 @@ AS-8 and AS-10 are withdrawn. Historical audit records of the proposal are retai
 |---|---|---|
 | **Hide** | none - a view filter over rows still present and still counted | documented, not shipped (Q-9) |
 | **User deletion** (MVP) | session, answers, snapshot and result removed in one transaction; one content-free `session_deletion` tombstone retained | in scope |
-| **Permanent purge** | physical erasure including the tombstone | **unresolved, not implemented** (Q-8) |
+| **Permanent purge** | physical erasure including the tombstone | **not implemented per session**; the whole-database fresh start that removes every session row *is* implemented (Q-8, [PURGE_SPEC](../backend/PURGE_SPEC.md)) |
 
 - The earlier claim that deletion makes the data "gone permanently" is **withdrawn** everywhere
   (`ANALYTICS_ENGINE`, `SCORING_METHODOLOGY` §7, `FRONTEND_RESULTS_ANALYTICS` §5.3, `DATABASE_SCHEMA`,
@@ -648,9 +649,9 @@ Nothing else is blocked. These are the items on which this revision deliberately
 | # | Decision | Why it is open |
 |---|---|---|
 | Q-4 | Sampling quota for a generated batch | The workflow is specified; the number is not approved and no replacement is assumed |
-| Q-8 | Whether permanent purge of a deleted session must ever exist | Tombstoning is not permanent deletion; no purge is implemented until approved |
+| Q-8 | Whether permanent purge of a deleted session must ever exist | Tombstoning is not permanent deletion. A whole-database fresh start is implemented (`POST /purge`); a per-session tombstone purge is not, and would need its own approval |
 | Q-9 | Whether a reversible "hide" ships alongside delete | Only the distinction is documented today |
-| Q-10 | Whether a bulk "erase all app data" control is wanted | Not specified; no route exists |
+| Q-10 | Whether a bulk "erase all app data" control is wanted | The route shipped as `POST /purge`; a UI control is still undecided |
 | Q-2 | Whether Progres must name the config version when a comparison is blocked | Prose today, to keep config out of Belajar |
 | Q-5 | Retention defaults (7 backups / 30 days) | Product constant, owner may change freely |
 | Q-6 | Whether an edited manual question ever needs sampling | Not required today |

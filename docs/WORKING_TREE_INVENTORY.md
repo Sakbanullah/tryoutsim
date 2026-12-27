@@ -36,15 +36,15 @@ relies on.
 `validateAndRecord`), generation counters (`produced/rejected`), `GENERATION_JOBS`, `QUESTION_GENERATION`.
 **State:** compiles; AI path not exercised end-to-end (no provider configured).
 
-## Group C — Fresh start and bulk delete (purge) — **inactive in the shipped backend**
+## Group C — Fresh start and bulk delete (purge) — **live**
 
 **What:** `repositories/purge.js` (new), `routes/purge.js` (new), `routes/packages.js`
 (`POST /packages/bulk-delete`), `config.js` (`DATABASE_URL_SERVE`), `main.js`, `scripts/fresh-start.js`,
 tests `purge-plan.test.js`; docs `PURGE_SPEC` references, `API_ENDPOINTS`.
-**State:** mounted only when `main.js` passes `purge: true`; the running backend answers `GET
-/purge/preview` with 404. Bulk delete is live.
-**Disposition:** needs a decision on mounting `purge: true` (destructive; confirmation phrase
-`HAPUS SEMUA DATA OPERASIONAL`).
+**State (updated 2026-12-27):** `main.js` passes `purge: true`, so `GET /purge/preview` and `POST /purge` are
+live and owner-only; bulk delete is live. Contract: [PURGE_SPEC](../backend/PURGE_SPEC.md).
+**Disposition:** mounted by decision; the destructive call requires the confirmation phrase
+`HAPUS SEMUA DATA OPERASIONAL`.
 
 ## Group D — Frontend: configuration, packages, questions management
 
