@@ -7,8 +7,8 @@
  * nothing else is. `selected` is A–E or `null`; membership in the question's own frozen keys is checked against the
  * snapshot by `saveAnswer` and `submitSession`, not guessed here.
  *
- * Response caveat: `src/http/server.js` sends no `Cache-Control`, so a 200 is cacheable by default. Reported as an
- * open item rather than edited, because that file is outside this task.
+ * Responses are not cacheable: `src/http/server.js` writes `cache-control: no-store` on every response, including
+ * the `204` writes.
  */
 
 import { AppError, notFound, validationError } from '../errors.js';
