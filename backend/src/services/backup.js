@@ -14,6 +14,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { AppError, conflict } from '../errors.js';
 import { backupFileName, buildManifest, prunePlan, validateArchive, withManifest } from '../domain/backup.js';
+import { assertReservedFile, reserveFile } from './exclusive-file.js';
 
 /** Archive mode values the record accepts. */
 const MODES = new Set(['automatic', 'manual']);
@@ -92,7 +93,11 @@ export function createBackupService({ prisma, directory, schemaVersion, dump, no
     const temporary = `${target}.part`;
     try {
       await fileSystem.mkdir(folder, { recursive: true });
+      // Reserve the predictable `.part` name so a planted link cannot redirect the dump; the identity check
+      // catches a swap between the reservation and pg_dump's write (SEC-17).
+      const reserved = await reserveFile(temporary);
       await dump(temporary);
+      await assertReservedFile(temporary, reserved);
       const sql = await fileSystem.readFile(temporary, 'utf8');
       if (sql.trim().length === 0) throw new Error('pg_dump wrote an empty archive');
       const sha256 = createHash('sha256').update(sql).digest('hex');

@@ -10,6 +10,7 @@ import path from 'node:path';
 import { AppError } from '../errors.js';
 import { validateArchive } from '../domain/backup.js';
 import { pgDumpTo, psqlRestore } from './pg-tools.js';
+import { assertReservedFile, reserveFile } from './exclusive-file.js';
 
 /** The reason code a client shows for a refused archive (VALIDATION.md restore rows). */
 const REASON_MESSAGE = {
@@ -132,7 +133,9 @@ export async function performRestore({ archivePath, archiveRoot, databaseUrl, di
   await fs.mkdir(directory, { recursive: true });
   const stamp = new Date(now()).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
   const recoveryPath = path.join(directory, `tryoutsim-pre-restore-${stamp}.sql`);
+  const reserved = await reserveFile(recoveryPath);
   await pgDumpTo({ targetPath: recoveryPath, databaseUrl });
+  await assertReservedFile(recoveryPath, reserved);
   await psqlRestore({ archivePath: confined.path, databaseUrl });
 
   const restoreId = `rst_${randomUUID()}`;
