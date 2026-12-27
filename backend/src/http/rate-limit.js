@@ -8,13 +8,16 @@
 
 /**
  * @param {{ratePerSecond?: number, burst?: number, now?: () => number, maxKeys?: number}} [options]
- * @returns {{take: (key: string) => boolean}}
+ * @returns {{take: (key: string) => boolean, size: () => number}}
  */
 export function createWriteThrottle({ ratePerSecond = 10, burst = 30, now = Date.now, maxKeys = 10_000 } = {}) {
   /** @type {Map<string, {tokens: number, at: number}>} */
   const buckets = new Map();
 
-  /** Drop buckets that would refill fully anyway, so memory follows active learners, not all learners ever seen. */
+  /**
+   * Keep the map bounded even when every key is fresh: drop buckets that would refill fully anyway, then the least
+   * recently seen ones (SEC-07). A fresh key per request must not be able to grow the map without limit.
+   */
   function trim() {
     if (buckets.size <= maxKeys) return;
     const at = now();
@@ -22,6 +25,10 @@ export function createWriteThrottle({ ratePerSecond = 10, burst = 30, now = Date
       if (at - bucket.at > (burst / ratePerSecond) * 1000) buckets.delete(key);
       if (buckets.size <= maxKeys) return;
     }
+    const overflow = buckets.size - maxKeys;
+    if (overflow <= 0) return;
+    const oldest = [...buckets.entries()].sort((a, b) => a[1].at - b[1].at).slice(0, overflow);
+    for (const [key] of oldest) buckets.delete(key);
   }
 
   /**
@@ -42,5 +49,5 @@ export function createWriteThrottle({ ratePerSecond = 10, burst = 30, now = Date
     return true;
   }
 
-  return { take };
+  return { take, size: () => buckets.size };
 }

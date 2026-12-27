@@ -35,6 +35,20 @@ function cookieToken(setCookie) {
   return setCookie.slice(`${PARTICIPANT_COOKIE}=`.length).split(';')[0];
 }
 
+test('a mint can be refused before the row exists', async () => {
+  const { prisma, rows } = fakeParticipants();
+  const store = createParticipantStore({ prisma });
+  await assert.rejects(
+    store.resolve(undefined, {
+      beforeIssue: () => {
+        throw new Error('mint refused');
+      },
+    }),
+    /mint refused/,
+  );
+  assert.equal(rows.size, 0, 'the refused request created no participant');
+});
+
 test('a first request issues one HttpOnly cookie and stores only its hash', async () => {
   const { prisma, rows } = fakeParticipants();
   const store = createParticipantStore({ prisma, secure: true });

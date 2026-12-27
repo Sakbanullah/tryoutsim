@@ -25,6 +25,13 @@ test('each learner has an independent bucket', () => {
   assert.equal(throttle.take('b'), true, 'another learner is unaffected');
 });
 
+test('fresh keys cannot grow the map past maxKeys', () => {
+  const clock = 1_000;
+  const throttle = createWriteThrottle({ ratePerSecond: 10, burst: 1, now: () => clock, maxKeys: 3 });
+  for (let index = 0; index < 50; index += 1) throttle.take(`fresh-${index}`);
+  assert.equal(throttle.size(), 3, 'the least recently seen buckets are evicted');
+});
+
 test('the bucket map is bounded by dropping fully refilled entries', () => {
   let clock = 1_000;
   const throttle = createWriteThrottle({ ratePerSecond: 10, burst: 1, now: () => clock, maxKeys: 2 });

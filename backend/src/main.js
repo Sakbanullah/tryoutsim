@@ -184,6 +184,11 @@ async function main() {
   const ownerAuth = createOwnerAuth({ prisma });
   const participants = createParticipantStore({ prisma, secure: config.cookieSecure });
   const writes = createWriteThrottle();
+  // A rotated cookie must not buy a fresh write bucket or an unlimited number of participant rows (SEC-07). The global
+  // bucket covers identity rotation, and minting is capped because one learner profile is created per browser. The
+  // burst covers a QA sweep with fresh profiles; past it, a rotated cookie creates nothing and answers 429.
+  const allWrites = createWriteThrottle({ ratePerSecond: 60, burst: 300, maxKeys: 1 });
+  const mints = createWriteThrottle({ ratePerSecond: 1 / 60, burst: 120, maxKeys: 1 });
   // One snapshot entry: /bootstrap is the slow read, and every successful write clears it (onMutation below).
   const bootstrapCache = createCache({ ttlMs: 15_000, max: 4 });
   const router = buildRouter({
@@ -211,11 +216,17 @@ async function main() {
       // Reads that carry no learner identity skip the cookie round-trip: /bootstrap is a global snapshot and the
       // cheapest page load must not wait on a remote participant lookup.
       if (!path.startsWith('/auth/') && !PARTICIPANT_FREE_PATHS.has(path)) {
-        const { participantId, setCookie } = await participants.resolve(req.headers.cookie);
+        const { participantId, setCookie } = await participants.resolve(req.headers.cookie, {
+          beforeIssue: () => {
+            if (!mints.take('mint')) {
+              throw new AppError('RATE_LIMITED', 'Too many new learners are being created. Retry shortly.', { retryAfterMs: 60_000 });
+            }
+          },
+        });
         if (setCookie !== null) res.setHeader('set-cookie', setCookie);
         /** @type {any} */ (req).participantId = participantId;
-        // Reads stay free; a write from one learner is capped so a retry loop cannot starve the pool (AUD-139).
-        if (method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS' && !writes.take(participantId)) {
+        // Reads stay free; a write is capped per learner and globally, so dropping the cookie cannot reset the cap.
+        if (method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS' && !(allWrites.take('global') && writes.take(participantId))) {
           throw new AppError('RATE_LIMITED', 'Too many writes from this learner. Retry shortly.', { retryAfterMs: 1_000 });
         }
       }

@@ -23,16 +23,18 @@ const TOUCH_MS = 60 * 60 * 1000;
  * @param {any} deps.prisma
  * @param {() => number} [deps.now]
  * @param {boolean} [deps.secure]
- * @returns {{resolve: (cookieHeader: string | undefined) => Promise<{participantId: string, setCookie: string | null}>}}
+ * @returns {{resolve: (cookieHeader: string | undefined, options?: {beforeIssue?: () => void}) => Promise<{participantId: string, setCookie: string | null}>}}
  */
 export function createParticipantStore({ prisma, now = Date.now, secure = false }) {
   /**
    * Resolve a request's cookie to a participant, issuing one when there is none, on an unknown token, or on an
    * expired/missing row.
    * @param {string | undefined} cookieHeader
+   * @param {{beforeIssue?: () => void}} [options] called only when a row would be created, so the caller can refuse
+   *   the mint before it happens (SEC-07: a rotated cookie must not create a row per request)
    * @returns {Promise<{participantId: string, setCookie: string | null}>}
    */
-  async function resolve(cookieHeader) {
+  async function resolve(cookieHeader, { beforeIssue } = {}) {
     const token = parseCookies(cookieHeader)[PARTICIPANT_COOKIE] ?? '';
     if (token !== '') {
       const row = await prisma.participant.findUnique({ where: { tokenHash: tokenHash(token) } });
@@ -43,11 +45,12 @@ export function createParticipantStore({ prisma, now = Date.now, secure = false 
         return { participantId: row.id, setCookie: null };
       }
     }
-    return issue();
+    return issue(beforeIssue);
   }
 
   /** Create a participant row and the cookie that identifies it. */
-  async function issue() {
+  async function issue(beforeIssue) {
+    beforeIssue?.();
     const token = randomBytes(32).toString('base64url');
     const at = new Date(now()).toISOString();
     const id = `prt_${randomUUID()}`;
