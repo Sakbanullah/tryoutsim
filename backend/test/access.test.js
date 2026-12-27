@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import { isAdminPath } from '../src/auth/access.js';
 
 test('learner routes are public; management routes are owner-only', () => {
-  for (const path of ['/health', '/bootstrap', '/taxonomy', '/sessions/ses_1', '/sessions', '/analytics', '/recommendations/drill', '/notifications', '/notifications/n1']) {
+  for (const path of ['/health', '/bootstrap', '/competencies', '/latihan/submateri', '/sessions/ses_1', '/sessions', '/analytics', '/recommendations/drill', '/notifications', '/notifications/n1']) {
     assert.equal(isAdminPath('GET', path), false, path);
   }
   for (const path of ['/exam-configs', '/exam-configs/cpns/approval', '/providers', '/ai-routing', '/generation-jobs', '/questions', '/questions/q1', '/purge', '/purge/preview']) {

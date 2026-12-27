@@ -8,7 +8,8 @@
 const LEARNER_PREFIXES = Object.freeze([
   '/health',
   '/bootstrap',
-  '/taxonomy',
+  '/competencies',
+  '/latihan',
   '/analytics',
   '/recommendations',
   '/sessions',
