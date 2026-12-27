@@ -25,6 +25,10 @@ test('materials and packages are readable by a learner and writable only by the 
   assert.equal(isAdminPath('GET', '/packages/pkg_1'), false);
   assert.equal(isAdminPath('POST', '/packages'), true);
   assert.equal(isAdminPath('DELETE', '/packages/pkg_1'), true);
+  // The start route is the learner entry: it must resolve the participant cookie and bind the session to it (SEC-02).
+  assert.equal(isAdminPath('POST', '/packages/pkg_1/sessions'), false);
+  assert.equal(isAdminPath('POST', '/packages/pkg_1/sessions/'), false);
+  assert.equal(isAdminPath('POST', '/packages/pkg_1/retire'), true);
 });
 
 test('auth entry points are public except password rotation, and unknown routes default to admin', () => {

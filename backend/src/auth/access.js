@@ -29,6 +29,9 @@ export function isAdminPath(method, path) {
   if (PUBLIC_AUTH_PATHS.includes(clean)) return false;
   if (clean === '/auth/password') return true;
   if (clean.startsWith('/auth/')) return true;
+  // Starting a session is a learner action that happens to live under /packages (FRONTEND_API_MAPPING E12, class L):
+  // the handler binds the caller's participant, so it must run after participant resolution, not as the owner.
+  if (method.toUpperCase() === 'POST' && /^\/packages\/[^/]+\/sessions$/.test(clean)) return false;
   if (clean === '/materials' || clean.startsWith('/materials/')) return method.toUpperCase() === 'GET' ? false : true;
   if (clean === '/packages' || clean.startsWith('/packages/')) return method.toUpperCase() === 'GET' ? false : true;
   if (LEARNER_PREFIXES.some((prefix) => clean === prefix || clean.startsWith(`${prefix}/`))) return false;
