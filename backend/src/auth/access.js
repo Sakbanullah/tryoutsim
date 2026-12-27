@@ -43,7 +43,8 @@ export function isAdminPath(method, path) {
   // Starting a session is a learner action that happens to live under /packages (FRONTEND_API_MAPPING E12, class L):
   // the handler binds the caller's participant, so it must run after participant resolution, not as the owner.
   if (method.toUpperCase() === 'POST' && /^\/packages\/[^/]+\/sessions$/.test(clean)) return false;
-  if (clean === '/materials' || clean.startsWith('/materials/')) return method.toUpperCase() === 'GET' ? false : true;
+  // Materials are owner-only, reads included (SEC-09): a draft body and its version history are not learner content,
+  // and the learner reaches approved material through `GET /recommendations/materials` (class L).
   if (clean === '/packages' || clean.startsWith('/packages/')) return method.toUpperCase() === 'GET' ? false : true;
   if (LEARNER_PREFIXES.some((prefix) => clean === prefix || clean.startsWith(`${prefix}/`))) return false;
   return true;

@@ -24,9 +24,11 @@ test('learner routes are public; management routes are owner-only', () => {
   }
 });
 
-test('materials and packages are readable by a learner and writable only by the owner', () => {
-  assert.equal(isAdminPath('GET', '/materials'), false);
-  assert.equal(isAdminPath('GET', '/materials/m1'), false);
+test('materials are owner-only; packages are readable by a learner and writable only by the owner', () => {
+  // SEC-09: a draft body and its version history are not learner content; the learner offer is class L.
+  assert.equal(isAdminPath('GET', '/materials'), true);
+  assert.equal(isAdminPath('GET', '/materials/m1'), true);
+  assert.equal(isAdminPath('GET', '/recommendations/materials'), false);
   assert.equal(isAdminPath('POST', '/materials'), true);
   assert.equal(isAdminPath('PATCH', '/materials/m1'), true);
   assert.equal(isAdminPath('GET', '/packages'), false);
