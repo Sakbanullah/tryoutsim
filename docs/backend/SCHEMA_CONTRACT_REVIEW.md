@@ -1,8 +1,10 @@
 # Schema Contract & Migration Workflow Review
 
-Pre-implementation technical review for the Prisma ORM 7 data layer. **Status: review only.** No backend
-code, Prisma schema, migration, database, role, credential or installation exists because of this document,
-and none may be created until the Product Owner opens Gate 3 and authorises backend work.
+**Status: retired as a review (2026-12-27) — kept as the record of the pre-implementation analysis.** The work
+it anticipated has shipped: 16 committed migrations, a Prisma 7 schema, a provisioned database and the backend
+test suite exist (Gate 3 opened 2026-11-10, AUD-84). The rules it derived were promoted into the canonical docs
+([DATABASE_SCHEMA](./DATABASE_SCHEMA.md), [MIGRATION_STRATEGY](./MIGRATION_STRATEGY.md)); where this record and
+those disagree, the canonical docs win.
 
 - **Date**: 2026-11-10 (round 2 — five PO directives evaluated)
 - **Decisions reviewed as fixed** (Product Owner): PostgreSQL 18 · Prisma ORM 7.10.1 · Node.js 24 ·
@@ -752,20 +754,21 @@ helpers live in `backend/test/` and are backend code — not created until Gate 
 
 | # | Blocker (ADR-011 §7) | Plan | Status |
 |---|---|---|---|
-| 1 | Windows smoke test | §5.1 | **open** — nothing installed or run |
+| 1 | Windows smoke test | §5.1 | **done** — `prisma migrate deploy` applied the committed history on Windows (P3-D1-05) |
 | 2 | Advisory-lock timeout at 10 s | §5.2 | **open** — documented (10 s, not configurable); app behaviour not exercised |
 | 3 | Shadow-database provisioning | §2.3, §2.6 | **resolved by directive** — migrator holds `CREATEDB`, app does not (§5.5 confirms D vs E) |
-| 4 | `node:test` isolation | §4.2 decision B | **open** — decided on paper, not built |
+| 4 | `node:test` isolation | §4.2 decision B | **built** — the backend suite runs under `node:test` (30+ files, DB suites included) |
 | 5 | `partialIndexes` preview flag | §1.10 | **closed by PO** — custom SQL, flag not used |
-| 6 | Trigger replay under `migrate dev` | §5.3 | **open, and now the top risk** — v7 does not document custom-object drift behaviour (§2.4) |
-| 7 | Trigger ↔ legitimate-write interaction | §1.3, §1.7 | **design closed** — zero-GUC, privilege + `SECURITY DEFINER` function; not tested |
+| 6 | Trigger replay under `migrate dev` | §5.3 | **open** — the drift smoke test is READY but not run (P3-D1-06) |
+| 7 | Trigger ↔ legitimate-write interaction | §1.3, §1.7 | **implemented** — zero-GUC, privilege + `SECURITY DEFINER` function in the baseline migration; exercised by the DB suite where it runs |
 
-Two blockers are closed by directive, five remain open. The one that could invalidate the whole custom-SQL
-approach is **#6**: if a replayed trigger shows up as drift, every `migrate dev` offers to drop the database.
+Four blockers are closed (#1, #3, #4, #5) and #7 is implemented. Two remain open: **#6** is the one that could
+invalidate the whole custom-SQL approach — if a replayed trigger shows up as drift, every `migrate dev` offers to
+drop the database — and **#2** (advisory-lock behaviour) is still unexercised.
 
-### 5.1 Windows smoke test — concrete steps (next stage, after PO approval)
+### 5.1 Windows smoke test — concrete steps (executed; kept as the original plan)
 
-Run in `backend/` only after Gate 3 opens and after PO approves installing dependencies:
+Run in `backend/` (executed 2026-11 as part of P3-D1-05):
 
 1. `npm init -y` → add the four packages per ADR-011 §4.1 (versions from §6.1).
 2. Throwaway `schema.prisma` with one model (e.g. `Probe{ id String @id }`) and a `prisma.config.ts` pointing
