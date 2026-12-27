@@ -20,13 +20,23 @@ const LEARNER_PREFIXES = Object.freeze([
 const PUBLIC_AUTH_PATHS = Object.freeze(['/auth/setup', '/auth/login', '/auth/logout', '/auth/status']);
 
 /**
+ * Strip trailing slashes so `/bootstrap/` and `/bootstrap` are one path. A caller that compares paths as strings
+ * (the participant-free set) must normalise first, or the extra slash silently takes the expensive branch (INFO-03).
+ * @param {string} path
+ * @returns {string}
+ */
+export function normalisePath(path) {
+  return path.replace(/\/+$/, '') || '/';
+}
+
+/**
  * Whether a request needs the owner session. `path` is the API path without `/api/v1`.
  * @param {string} method
  * @param {string} path
  * @returns {boolean}
  */
 export function isAdminPath(method, path) {
-  const clean = path.replace(/\/+$/, '') || '/';
+  const clean = normalisePath(path);
   if (PUBLIC_AUTH_PATHS.includes(clean)) return false;
   if (clean === '/auth/password') return true;
   if (clean.startsWith('/auth/')) return true;

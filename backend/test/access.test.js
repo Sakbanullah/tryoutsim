@@ -5,7 +5,15 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { isAdminPath } from '../src/auth/access.js';
+import { isAdminPath, normalisePath } from '../src/auth/access.js';
+
+test('a trailing slash is not a different path', () => {
+  assert.equal(normalisePath('/bootstrap/'), '/bootstrap');
+  assert.equal(normalisePath('/sessions//'), '/sessions');
+  assert.equal(normalisePath('/'), '/');
+  assert.equal(isAdminPath('GET', '/bootstrap/'), false);
+  assert.equal(isAdminPath('GET', '/sessions/ses_1/'), false);
+});
 
 test('learner routes are public; management routes are owner-only', () => {
   for (const path of ['/health', '/bootstrap', '/competencies', '/latihan/submateri', '/sessions/ses_1', '/sessions', '/analytics', '/recommendations/drill', '/notifications', '/notifications/n1']) {

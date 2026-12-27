@@ -18,7 +18,7 @@ import { createHttpServer } from './http/server.js';
 import { createShutdown } from './shutdown.js';
 import { createOwnerAuth, OWNER_COOKIE, parseCookies } from './auth/owner.js';
 import { createParticipantStore } from './auth/participant.js';
-import { isAdminPath } from './auth/access.js';
+import { isAdminPath, normalisePath } from './auth/access.js';
 import { AppError } from './errors.js';
 import { createWriteThrottle } from './http/rate-limit.js';
 import { createCache } from './http/cache.js';
@@ -215,7 +215,8 @@ async function main() {
       // A learner is identified, never authenticated (AUD-136): the cookie is issued on the first learner request.
       // Reads that carry no learner identity skip the cookie round-trip: /bootstrap is a global snapshot and the
       // cheapest page load must not wait on a remote participant lookup.
-      if (!path.startsWith('/auth/') && !PARTICIPANT_FREE_PATHS.has(path)) {
+      // A trailing slash must not turn a free path into an identity lookup (INFO-03).
+      if (!path.startsWith('/auth/') && !PARTICIPANT_FREE_PATHS.has(normalisePath(path))) {
         const { participantId, setCookie } = await participants.resolve(req.headers.cookie, {
           beforeIssue: () => {
             if (!mints.take('mint')) {
