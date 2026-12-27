@@ -16,6 +16,10 @@ const REASON_MESSAGE = {
   manifest_unreadable: 'Manifest arsip tidak terbaca.',
   schema_version_unknown: 'Versi skema arsip tidak dikenal.',
   archive_newer_than_app: 'Arsip dibuat oleh versi aplikasi yang lebih baru.',
+  archive_checksum_mismatch: 'Isi arsip tidak cocok dengan checksum di manifest.',
+  archive_size_mismatch: 'Ukuran isi arsip tidak cocok dengan manifest.',
+  archive_meta_command: 'Arsip memuat perintah psql yang tidak diizinkan.',
+  archive_copy_program: 'Arsip memuat COPY ... PROGRAM yang tidak diizinkan.',
   dump_incomplete: 'Arsip tidak lengkap.',
 };
 

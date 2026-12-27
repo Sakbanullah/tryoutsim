@@ -8,7 +8,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { buildManifest, REQUIRED_TABLES, withManifest } from '../src/domain/backup.js';
+import { archiveChecksum, buildManifest, REQUIRED_TABLES, withManifest } from '../src/domain/backup.js';
 import { performRestore, validateRestore } from '../src/services/restore.js';
 
 const body = () => [
@@ -17,8 +17,17 @@ const body = () => [
   '-- PostgreSQL database dump complete',
 ].join('\n');
 
-/** A manifest for the given schema version. */
-const manifest = (schemaVersion) => buildManifest({ schemaVersion, createdAt: '2026-12-26T09:00:00.000Z', sha256: 'a'.repeat(64), bytes: 1, format: 'plain-sql' });
+/** A manifest for the given schema version, over the body it names. */
+const manifest = (schemaVersion) => {
+  const sql = body();
+  return buildManifest({
+    schemaVersion,
+    createdAt: '2026-12-26T09:00:00.000Z',
+    sha256: archiveChecksum(sql),
+    bytes: Buffer.byteLength(sql, 'utf8'),
+    format: 'plain-sql',
+  });
+};
 
 test('a compatible archive passes every check and reports its schema version', async () => {
   const directory = await mkdtemp(path.join(tmpdir(), 'tryoutsim-restore-'));

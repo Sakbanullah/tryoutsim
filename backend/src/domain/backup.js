@@ -7,6 +7,20 @@
  * `psql --single-transaction` restores it and a reader can see what it is before opening it.
  */
 
+import { createHash } from 'node:crypto';
+
+/** psql meta-commands a genuine plain dump may carry; anything else is refused before it can run. */
+const ALLOWED_META_COMMANDS = new Set(['\\.', '\\restrict', '\\unrestrict', '\\connect']);
+
+/**
+ * SHA-256 of a dump body, the value `buildManifest` records.
+ * @param {string} sql
+ * @returns {string}
+ */
+export function archiveChecksum(sql) {
+  return createHash('sha256').update(sql).digest('hex');
+}
+
 /** Tables a restorable archive must create (DEPLOYMENT_AND_BACKUP §2.1: database contents). */
 export const REQUIRED_TABLES = Object.freeze([
   'exam_config', 'question', 'package', 'package_version', 'session', 'session_snapshot',
@@ -68,7 +82,9 @@ export function readManifest(text) {
 /**
  * Compatibility validation before any write (DEPLOYMENT_AND_BACKUP §3 step 2). A downgrade is refused,
  * a missing table is refused, and a dump whose body does not create them is refused even if the
- * manifest claims otherwise.
+ * manifest claims otherwise. The body must match the manifest checksum and size, and may carry only
+ * the meta-commands a plain `pg_dump` emits: `psql --file` runs `\!`, `\o`, `\copy … program` as well,
+ * so an archive that was edited after it was written is not trusted.
  * @param {{text: string, currentSchemaVersion: number}} input
  * @returns {{ok: true, manifest: object} | {ok: false, reason: string}}
  */
@@ -78,9 +94,23 @@ export function validateArchive({ text, currentSchemaVersion }) {
   if (!Number.isInteger(manifest.schemaVersion) || manifest.schemaVersion < 1) return { ok: false, reason: 'schema_version_unknown' };
   if (manifest.schemaVersion > currentSchemaVersion) return { ok: false, reason: 'archive_newer_than_app' };
   const body = text.slice(text.indexOf('\n') + 1);
+  if (typeof manifest.sha256 !== 'string' || manifest.sha256 !== archiveChecksum(body)) {
+    return { ok: false, reason: 'archive_checksum_mismatch' };
+  }
+  if (!Number.isInteger(manifest.bytes) || manifest.bytes !== Buffer.byteLength(body, 'utf8')) {
+    return { ok: false, reason: 'archive_size_mismatch' };
+  }
+  for (const line of body.split('\n')) {
+    const trimmed = line.trimStart();
+    if (!trimmed.startsWith('\\')) continue;
+    if (!ALLOWED_META_COMMANDS.has(trimmed.split(/\s+/, 1)[0])) return { ok: false, reason: 'archive_meta_command' };
+  }
+  if (/^\s*copy\b.*\bprogram\b/im.test(body)) return { ok: false, reason: 'archive_copy_program' };
   for (const table of REQUIRED_TABLES) {
-    // pg_dump qualifies each table with its schema and quotes only when needed; accept both forms.
-    if (!new RegExp(`CREATE TABLE public\\."?${table}"? \\(`).test(body)) return { ok: false, reason: `table_missing:${table}` };
+    // A real statement, not a name inside a comment: pg_dump qualifies each table and quotes only when needed.
+    if (!new RegExp(`^CREATE TABLE (?:IF NOT EXISTS )?public\\."?${table}"? \\(`, 'm').test(body)) {
+      return { ok: false, reason: `table_missing:${table}` };
+    }
   }
   // pg_dump 18 ends with `\unrestrict <key>`; older releases end with the completion comment. Accept both.
   const lastLine = body.trimEnd().split('\n').at(-1) ?? '';
