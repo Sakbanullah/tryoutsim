@@ -25,20 +25,22 @@ export function roundPercent(ratio) {
 /**
  * One cell of §3.2 in precedence order: an under-sampled cell is `insufficient_data` whatever its
  * ratio (`percent` is `null` iff the state is `insufficient_data`); a sampled all-zero result is
- * `zero_attainment` (TKP earned 0) or `zero_correct` (TWK/TIU correctCount 0); else `reportable`.
+ * `zero_attainment` for attainment (TKP, earned 0) or `zero_correct` for accuracy (TWK/TIU,
+ * correctCount 0); else `reportable`. `kind` is required because TKP scoring sets `correct: null`
+ * for every question, so `correctCount` is always 0 there and cannot be used as an accuracy signal.
  * The numerator/denominator pair is always present, so no reader ever recovers the ratio.
  * @param {{earned: number, possible: number, answeredCount: number, correctCount: number}} bucket
+ * @param {'accuracy' | 'attainment'} kind the metric kind of this cell (§2.1)
  * @returns {{percent: number | null, numerator: number, denominator: number, answeredCount: number,
  *   state: 'reportable' | 'insufficient_data' | 'zero_correct' | 'zero_attainment'}}
  */
-export function metricOf(bucket) {
+export function metricOf(bucket, kind) {
+  const zero = kind === 'attainment' ? bucket.earned === 0 : bucket.correctCount === 0;
   const state = bucket.answeredCount < MIN_SAMPLE
     ? 'insufficient_data'
-    : bucket.earned === 0
-      ? 'zero_attainment'
-      : bucket.correctCount === 0
-        ? 'zero_correct'
-        : 'reportable';
+    : zero
+      ? (kind === 'attainment' ? 'zero_attainment' : 'zero_correct')
+      : 'reportable';
   return {
     percent: state === 'insufficient_data' ? null : roundPercent(bucket.earned / bucket.possible),
     numerator: bucket.earned,

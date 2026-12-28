@@ -145,29 +145,30 @@ export async function buildAnalyticsSnapshot(prisma, participantId = null) {
     correctCount: Number(row?.correctCount ?? 0),
     sessionCount: Number(row?.sessionCount ?? 0),
   });
-  /** @param {ReturnType<typeof bucketOf>} bucket */
-  const cell = (bucket) => ({
-    ...metricOf(bucket),
+  /** @param {ReturnType<typeof bucketOf>} bucket @param {'accuracy' | 'attainment'} metric */
+  const cell = (bucket, metric) => ({
+    ...metricOf(bucket, metric),
     sessionCount: bucket.sessionCount,
     ...(aggregate ? { sampleNote: SAMPLE_NOTE } : {}),
   });
 
   const perTest = {};
   for (const test of TESTS) {
-    perTest[test] = { metric: TEST_METRIC[test], ...cell(bucketOf(perTestRows.find((row) => row.test === test))) };
+    const metric = TEST_METRIC[test];
+    perTest[test] = { metric, ...cell(bucketOf(perTestRows.find((row) => row.test === test)), metric) };
   }
 
   const perCompetency = {};
   for (const row of perCompetencyRows) {
     const metric = TEST_METRIC[testOf.get(row.id) ?? 'TWK'];
-    perCompetency[row.id] = { metric, ...cell(bucketOf(row)) };
+    perCompetency[row.id] = { metric, ...cell(bucketOf(row), metric) };
   }
 
   const difficulty = {};
   for (const test of TESTS) {
     difficulty[test] = {};
     for (const band of BANDS) {
-      difficulty[test][band] = cell(bucketOf(difficultyRows.find((row) => row.test === test && row.band === band)));
+      difficulty[test][band] = cell(bucketOf(difficultyRows.find((row) => row.test === test && row.band === band)), TEST_METRIC[test]);
     }
   }
 
