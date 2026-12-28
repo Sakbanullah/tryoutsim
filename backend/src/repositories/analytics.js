@@ -236,20 +236,36 @@ export async function buildTrendSeries(prisma, competencyId, participantId = nul
     return { competencyId, points: [], state: 'insufficient_data', direction: 'stable' };
   }
 
+  // §5 comparability gate: pick the latest-submitted session's triple among the sessions touching
+  // this competency, then plot only that triple. A trend below three sessions of the same triple
+  // stays `insufficient_data`; no direction is ever computed across mixed rule sets.
   const rows = await prisma.$queryRaw`
-    SELECT s.id AS "sessionId", s."submittedAt" AS "finishedAt",
-           sum((e.value->>'earned')::int)::int AS earned,
-           sum((e.value->>'possible')::int)::int AS possible,
-           sum((e.value->>'answeredCount')::int)::int AS "answeredCount"
-    FROM "session" s
-    JOIN "score_result" r ON r."sessionId" = s.id
-    CROSS JOIN LATERAL jsonb_each(r."byCompetencyJson"::jsonb) e
-    WHERE s.status = 'submitted'
-      AND (${participantId}::text IS NULL OR s."participantId" = ${participantId}::text)
-      AND e.key = ANY(${scope}::text[])
-    GROUP BY s.id, s."submittedAt"
-    HAVING sum((e.value->>'possible')::int) > 0
-    ORDER BY s."submittedAt" ASC, s.id ASC
+    WITH candidates AS (
+      SELECT s.id AS "sessionId", s."submittedAt" AS "finishedAt",
+             s."examConfigId" AS "configId", s."configVersion", s."scoringVersion",
+             sum((e.value->>'earned')::int)::int AS earned,
+             sum((e.value->>'possible')::int)::int AS possible,
+             sum((e.value->>'answeredCount')::int)::int AS "answeredCount"
+      FROM "session" s
+      JOIN "score_result" r ON r."sessionId" = s.id
+      CROSS JOIN LATERAL jsonb_each(r."byCompetencyJson"::jsonb) e
+      WHERE s.status = 'submitted'
+        AND (${participantId}::text IS NULL OR s."participantId" = ${participantId}::text)
+        AND e.key = ANY(${scope}::text[])
+      GROUP BY s.id, s."submittedAt", s."examConfigId", s."configVersion", s."scoringVersion"
+      HAVING sum((e.value->>'possible')::int) > 0
+    ), chosen AS (
+      SELECT "configId", "configVersion", "scoringVersion"
+      FROM candidates
+      ORDER BY "finishedAt" DESC, "sessionId" DESC
+      LIMIT 1
+    )
+    SELECT c."sessionId", c."finishedAt", c.earned, c.possible, c."answeredCount"
+    FROM candidates c
+    JOIN chosen t
+      ON (c."configId", c."configVersion", c."scoringVersion") =
+         (t."configId", t."configVersion", t."scoringVersion")
+    ORDER BY c."finishedAt" ASC, c."sessionId" ASC
   `;
 
   /** @type {{sessionId: string, finishedAt: string, percent: number | null, answeredCount: number}[]} */

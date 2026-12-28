@@ -478,3 +478,75 @@ test('analytics: a snapshot with two version triples never averages across them'
   assert.equal(snapshot.responseTime.answeredCount, 5, 'response time is scoped to the same triple');
   assert.deepEqual(Object.keys(snapshot.perCompetency), [fA.competencyId], 'competency cells exclude the other triple');
 });
+
+/**
+ * ANALYTICS_ENGINE §5: a trend series plots one version triple — the latest-submitted session's —
+ * and stays `insufficient_data` below three sessions of that same triple. Mixed triples must never
+ * produce a reportable direction.
+ */
+test('analytics: trend ignores sessions from other version triples', { skip: SKIP }, async (t) => {
+  const { db, reason } = await database();
+  if (db === null) return t.skip(reason);
+  const prisma = /** @type {any} */ (db.prisma);
+  const tag = taxonomyTag('ANT');
+  const migrator = await migratorConnection();
+  /** @type {string[]} */
+  const sessionIds = [];
+  /** @type {string[]} */
+  const configIds = [];
+  /** @type {string[]} */
+  const packageIds = [];
+  t.after(async () => {
+    await cleanup(migrator, prisma, { packageIds, configIds, sessionIds });
+    for (const prefix of ['A', 'B']) {
+      await prisma.question.deleteMany({ where: { id: { startsWith: `q-${tag}${prefix}-` } } }).catch(() => undefined);
+    }
+    await prisma.competency.deleteMany({ where: { id: { startsWith: `TWK.${tag}` } } }).catch(() => undefined);
+    await migrator.end();
+    await db.close();
+  });
+
+  // One competency shared by both fixtures, so the trend scope covers sessions from both triples.
+  const competencyId = `TWK.${tag}${randomUUID().replaceAll('-', '').slice(0, 6).toUpperCase()}`;
+  await prisma.competency.create({
+    data: { id: competencyId, test: 'TWK', label: 'uji', goal: 'uji', tier: 'EVIDENCE-BACKED-NOT-CPNS-2026', parentId: null },
+  });
+  const buildTriple = async (suffix, configVersion) => {
+    const f = await fixture(prisma, { tag: `${tag}${suffix}`, questionCount: 5 });
+    await prisma.question.updateMany({ where: { competencyId: f.competencyId }, data: { competencyId } });
+    await prisma.examConfig.update({ where: { id: f.configId }, data: { configVersion } });
+    await prisma.packageVersion.update({
+      where: { packageId_version: { packageId: f.version.packageId, version: 1 } },
+      data: { examConfigVersion: configVersion },
+    });
+    await approveConfig(prisma, f.configId, { configId: f.configId, acknowledgedWarnings: ACKS }, new Date().toISOString());
+    configIds.push(f.configId);
+    packageIds.push(f.version.packageId);
+    return f;
+  };
+  const fA = await buildTriple('A', 1);
+  const fB = await buildTriple('B', 2_000_000_001);
+  const base = Date.parse('2026-11-10T08:00:00.000Z');
+  const score = async (f, selected, offset) => {
+    const { session } = await createSession(prisma, f, 'tryout', new Date(base + offset).toISOString());
+    sessionIds.push(session.id);
+    await scoreSessionFixture(prisma, session, selected, base + offset);
+    return session.id;
+  };
+
+  // Two sessions of triple A (older) and one session of triple B (latest).
+  const a1 = await score(fA, 'A', 0);
+  const a2 = await score(fA, 'B', 1000);
+  const b1 = await score(fB, 'A', 2000);
+  const short = await buildTrendSeries(prisma, competencyId);
+  assert.equal(short.state, 'insufficient_data', 'one session of the latest triple is below the ≥3 gate');
+  assert.deepEqual(short.points.map((p) => p.sessionId), [b1], 'the latest triple is chosen');
+
+  // Two more sessions of triple B make that triple reportable on its own (3 sessions of B).
+  const b2 = await score(fB, 'A', 3000);
+  const b3 = await score(fB, 'A', 4000);
+  const trend = await buildTrendSeries(prisma, competencyId);
+  assert.equal(trend.state, 'reportable');
+  assert.deepEqual(trend.points.map((p) => p.sessionId), [b1, b2, b3], 'only the chosen triple is plotted');
+  assert.ok(!trend.points.some((p) => p.sessionId === a1 || p.sessionId === a2), 'older triple sessions are excluded');
+});
