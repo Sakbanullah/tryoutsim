@@ -62,7 +62,7 @@ async function database() {
 /** A migrator connection: the append-only guards and the approval rows are the owner's to change. */
 async function migratorConnection() {
   const { default: pg } = await import('pg');
-  const client = new pg.Client({ connectionString: process.env.DATABASE_URL });
+  const client = new pg.Client({ connectionString: process.env.DATABASE_URL || process.env.DATABASE_URL_APP });
   await client.connect();
   return { client, end: () => client.end() };
 }

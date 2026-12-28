@@ -96,7 +96,7 @@ async function fixture(prisma, tag) {
 async function cleanup(prisma, tag) {
   await prisma.session.deleteMany({ where: { packageId: `pkg-${tag}` } }).catch(() => undefined);
   // `package_version` is append-only; the guard is stepped over for this fixture's rows only (fixture-cleanup.js).
-  const guard = new pg.Client({ connectionString: process.env.DATABASE_URL });
+  const guard = new pg.Client({ connectionString: process.env.DATABASE_URL || process.env.DATABASE_URL_APP });
   await guard.connect();
   try {
     await deleteGuarded(guard, 'package_version', 'package_version_append_only', '"packageId" = $1', [`pkg-${tag}`]);
@@ -136,7 +136,7 @@ test('BUG-002: a session waits for a retire in flight and is refused once it com
   if (db === null) return t.skip(reason);
   const prisma = /** @type {any} */ (db.prisma);
   const tag = `rr${Date.now()}`;
-  const other = new pg.Client({ connectionString: process.env.DATABASE_URL });
+  const other = new pg.Client({ connectionString: process.env.DATABASE_URL || process.env.DATABASE_URL_APP });
   await other.connect();
   t.after(async () => {
     await cleanup(prisma, tag);
@@ -172,7 +172,7 @@ test('BUG-002: a retire waits for an open session transaction and then succeeds'
   if (db === null) return t.skip(reason);
   const prisma = /** @type {any} */ (db.prisma);
   const tag = `rr${Date.now()}b`;
-  const other = new pg.Client({ connectionString: process.env.DATABASE_URL });
+  const other = new pg.Client({ connectionString: process.env.DATABASE_URL || process.env.DATABASE_URL_APP });
   await other.connect();
   t.after(async () => {
     await cleanup(prisma, tag);

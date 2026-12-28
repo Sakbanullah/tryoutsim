@@ -33,9 +33,9 @@ async function database() {
 
 /** One statement as the migrator role (the app role cannot remove an append-only package version). Tests only. */
 async function withMigrator(sql, params) {
-  if (!process.env.DATABASE_URL) return;
+  if (!process.env.DATABASE_URL && !process.env.DATABASE_URL_APP) return;
   const { default: pg } = await import('pg');
-  const client = new pg.Client({ connectionString: process.env.DATABASE_URL });
+  const client = new pg.Client({ connectionString: process.env.DATABASE_URL || process.env.DATABASE_URL_APP });
   await client.connect();
   try {
     await client.query(sql, params);

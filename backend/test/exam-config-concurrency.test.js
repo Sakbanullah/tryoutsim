@@ -53,7 +53,7 @@ async function database() {
 async function clients(count) {
   const list = [];
   for (let i = 0; i < count; i += 1) {
-    const client = new pg.Client({ connectionString: process.env.DATABASE_URL });
+    const client = new pg.Client({ connectionString: process.env.DATABASE_URL || process.env.DATABASE_URL_APP });
     await client.connect();
     list.push(client);
   }

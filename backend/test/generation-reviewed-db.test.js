@@ -32,7 +32,7 @@ async function database() {
 /** A migrator-role connection, for fixture deletes the app role is forbidden (append-only tables). */
 async function migratorConnection() {
   const { default: pg } = await import('pg');
-  const client = new pg.Client({ connectionString: process.env.DATABASE_URL });
+  const client = new pg.Client({ connectionString: process.env.DATABASE_URL || process.env.DATABASE_URL_APP });
   await client.connect();
   return { client, end: () => client.end() };
 }

@@ -34,7 +34,8 @@ const ACKS = ACKNOWLEDGEMENT_WARNINGS.map((w) => w.id);
  */
 async function migratorConnection() {
   const { default: pg } = await import('pg');
-  const client = new pg.Client({ connectionString: process.env.DATABASE_URL });
+  // The CI job exports a single migrator URL; fall back to the app URL so local `test-env.sh` still works.
+  const client = new pg.Client({ connectionString: process.env.DATABASE_URL || process.env.DATABASE_URL_APP });
   await client.connect();
   return {
     execute: async (sql, params) => { await client.query(sql, params); },

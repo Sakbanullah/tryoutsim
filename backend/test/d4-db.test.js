@@ -25,7 +25,7 @@ const silent = { info: () => {}, error: () => {} };
  */
 async function migratorConnection() {
   const { default: pg } = await import('pg');
-  const client = new pg.Client({ connectionString: process.env.DATABASE_URL });
+  const client = new pg.Client({ connectionString: process.env.DATABASE_URL || process.env.DATABASE_URL_APP });
   await client.connect();
   return { client, end: () => client.end() };
 }

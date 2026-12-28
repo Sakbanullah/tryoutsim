@@ -19,7 +19,7 @@ const silent = { info: () => {}, error: () => {} };
 
 /** One statement as the migrator role (package versions are append-only for the app role). Tests only. */
 async function withMigrator(sql, params) {
-  const client = new pg.Client({ connectionString: process.env.DATABASE_URL });
+  const client = new pg.Client({ connectionString: process.env.DATABASE_URL || process.env.DATABASE_URL_APP });
   await client.connect();
   try {
     await client.query(sql, params);

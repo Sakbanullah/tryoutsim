@@ -36,9 +36,9 @@ async function database() {
 
 /** One statement as the migrator role (the app role cannot remove an append-only package version). Tests only. */
 async function withMigrator(sql, params) {
-  if (!process.env.DATABASE_URL) return;
+  if (!process.env.DATABASE_URL && !process.env.DATABASE_URL_APP) return;
   const { default: pg } = await import('pg');
-  const client = new pg.Client({ connectionString: process.env.DATABASE_URL });
+  const client = new pg.Client({ connectionString: process.env.DATABASE_URL || process.env.DATABASE_URL_APP });
   await client.connect();
   try {
     await client.query(sql, params);
@@ -194,7 +194,7 @@ test('TS-01: a submit refused at the claim writes no score result', { skip: SKIP
   const { session } = await approvedSession(prisma, tag, sessionIds, now);
 
   // A second submitter holds the session row, as if its claim were already in flight.
-  other = new pg.Client({ connectionString: process.env.DATABASE_URL });
+  other = new pg.Client({ connectionString: process.env.DATABASE_URL || process.env.DATABASE_URL_APP });
   await other.connect();
   await other.query('BEGIN');
   await other.query('SELECT "id" FROM "session" WHERE "id" = $1 FOR UPDATE', [session.id]);

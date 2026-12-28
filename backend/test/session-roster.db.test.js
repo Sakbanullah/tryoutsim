@@ -65,7 +65,7 @@ async function packageFixture(prisma, tag, { suffix, count, pinned, probe }) {
 test('a session freezes exactly its own roster, and every frozen id exists and is answerable', { skip: SKIP }, async (t) => {
   const db = connect(loadConfig());
   const prisma = /** @type {any} */ (db.prisma);
-  const client = new pg.Client({ connectionString: process.env.DATABASE_URL });
+  const client = new pg.Client({ connectionString: process.env.DATABASE_URL || process.env.DATABASE_URL_APP });
   await client.connect();
   const tag = `ro${Date.now()}`;
   /** @type {string[]} */
