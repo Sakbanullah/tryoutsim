@@ -6,9 +6,10 @@
  * Pure over stored rows — never re-scores (ANALYTICS_ENGINE §1). Deleted history never enters: a
  * session row and its stored result are removed together (§7.4), so absent rows are excluded by
  * construction, not by a filter. The snapshot's `configId`/`configVersion`/`scoringVersion` are
- * the first comparability triple's (§6.2: one snapshot per triple; the learner area offers no
- * config filter, so the first triple names the set). Trend series gate on one triple the same way
- * (§5). Aggregate cells carry `sampleNote`
+ * the first comparability triple's, and **every** metric query is scoped to that same triple, so
+ * no cell averages across incompatible rule sets (§5–§6.2). `comparability.versions` still lists
+ * every triple with its session count. The learner area offers no config filter, so the first
+ * triple names the snapshot. Trend series gate on one triple the same way (§5). Aggregate cells carry `sampleNote`
  * "butuh ≥3 sesi" whenever fewer than three sessions contribute (§3.3).
  *
  * The sums are computed by PostgreSQL (AUD-10): one request reads the stored JSON aggregates and
@@ -31,19 +32,29 @@ const SAMPLE_NOTE = 'butuh ≥3 sesi';
  * @returns {Promise<object>}
  */
 export async function buildAnalyticsSnapshot(prisma, participantId = null) {
+  // §5–§6.2: one snapshot per (configId, configVersion, scoringVersion) triple. Every metric query
+  // is scoped to the first triple, the one this snapshot's configId/configVersion/scoringVersion
+  // name; merging all triples here was how TWK percentages mixed incompatible rule sets.
+  const versions = await prisma.$queryRaw`
+    SELECT s."examConfigId" AS "configId", s."configVersion" AS "configVersion",
+           s."scoringVersion" AS "scoringVersion", count(*)::int AS "sessionCount"
+    FROM "session" s
+    JOIN "score_result" r ON r."sessionId" = s.id
+    WHERE s.status = 'submitted'
+      AND (${participantId}::text IS NULL OR s."participantId" = ${participantId}::text)
+    GROUP BY 1, 2, 3
+    ORDER BY min(s."submittedAt") ASC, min(s.id) ASC
+  `;
+  const scope = versions[0] ?? null;
+  const scopeConfigId = scope?.configId ?? null;
+  const scopeConfigVersion = Number(scope?.configVersion ?? 0);
+  const scopeScoringVersion = Number(scope?.scoringVersion ?? 0);
+  const totalSessions = Number(scope?.sessionCount ?? 0);
+  const aggregate = totalSessions < MIN_TREND_SESSIONS;
+
   // Every query aggregates in the database and returns a handful of rows; the JSON blobs are
   // expanded there, never transferred (AUD-10).
-  const [versions, perTestRows, perCompetencyRows, difficultyRows, response, deletions, competencies] = await Promise.all([
-    prisma.$queryRaw`
-      SELECT s."examConfigId" AS "configId", s."configVersion" AS "configVersion",
-             s."scoringVersion" AS "scoringVersion", count(*)::int AS "sessionCount"
-      FROM "session" s
-      JOIN "score_result" r ON r."sessionId" = s.id
-      WHERE s.status = 'submitted'
-        AND (${participantId}::text IS NULL OR s."participantId" = ${participantId}::text)
-      GROUP BY 1, 2, 3
-      ORDER BY min(s."submittedAt") ASC, min(s.id) ASC
-    `,
+  const [perTestRows, perCompetencyRows, difficultyRows, response, deletions, competencies] = await Promise.all([
     prisma.$queryRaw`
       SELECT e.key AS test,
              sum((e.value->>'earned')::int)::int AS earned,
@@ -56,6 +67,7 @@ export async function buildAnalyticsSnapshot(prisma, participantId = null) {
       CROSS JOIN LATERAL jsonb_each(r."byTestJson"::jsonb) e
       WHERE s.status = 'submitted'
         AND (${participantId}::text IS NULL OR s."participantId" = ${participantId}::text)
+        AND (${scopeConfigId}::text IS NULL OR (s."examConfigId", s."configVersion", s."scoringVersion") = (${scopeConfigId}::text, ${scopeConfigVersion}, ${scopeScoringVersion}))
       GROUP BY e.key
     `,
     // A leaf's sums reach each ancestor once; `count(DISTINCT s.id)` keeps the ancestor's session
@@ -80,6 +92,7 @@ export async function buildAnalyticsSnapshot(prisma, participantId = null) {
       JOIN ancestry a ON a.leaf = e.key
       WHERE s.status = 'submitted'
         AND (${participantId}::text IS NULL OR s."participantId" = ${participantId}::text)
+        AND (${scopeConfigId}::text IS NULL OR (s."examConfigId", s."configVersion", s."scoringVersion") = (${scopeConfigId}::text, ${scopeConfigVersion}, ${scopeScoringVersion}))
       GROUP BY a.node
     `,
     // §4.1 joins: the frozen roster names each question's authoring difficulty; the stored result
@@ -102,6 +115,7 @@ export async function buildAnalyticsSnapshot(prisma, participantId = null) {
       ) qd ON TRUE
       WHERE s.status = 'submitted'
         AND (${participantId}::text IS NULL OR s."participantId" = ${participantId}::text)
+        AND (${scopeConfigId}::text IS NULL OR (s."examConfigId", s."configVersion", s."scoringVersion") = (${scopeConfigId}::text, ${scopeConfigVersion}, ${scopeScoringVersion}))
         AND qd.band IN ('easy', 'medium', 'hard')
       GROUP BY 1, 2
     `,
@@ -115,14 +129,13 @@ export async function buildAnalyticsSnapshot(prisma, participantId = null) {
       WHERE a."selectedOption" IS NOT NULL
         AND s.status = 'submitted'
         AND (${participantId}::text IS NULL OR s."participantId" = ${participantId}::text)
+        AND (${scopeConfigId}::text IS NULL OR (s."examConfigId", s."configVersion", s."scoringVersion") = (${scopeConfigId}::text, ${scopeConfigVersion}, ${scopeScoringVersion}))
     `,
     prisma.sessionDeletion.findMany({ orderBy: { deletedAt: 'desc' }, select: { deletedAt: true } }),
     prisma.competency.findMany({ select: { id: true, parentId: true, test: true } }),
   ]);
 
   const testOf = new Map(competencies.map((c) => [c.id, c.test]));
-  const totalSessions = versions.reduce((sum, row) => sum + Number(row.sessionCount), 0);
-  const aggregate = totalSessions < MIN_TREND_SESSIONS;
 
   /** @typedef {{earned: number, possible: number, answeredCount: number, correctCount: number, sessionCount: number}} Sums */
   const bucketOf = (/** @type {Sums | undefined} */ row) => ({

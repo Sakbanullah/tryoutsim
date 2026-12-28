@@ -421,3 +421,60 @@ test('recommendations: materialOffer returns all three union states', { skip: SK
   const stale = await materialOffer(db.pool, competencyId);
   assert.equal(stale.status, 'draft_available', 'the approval no longer binds the current version');
 });
+
+/**
+ * E78 / ANALYTICS_ENGINE §5–§6.2: with two distinct version triples in the set, the snapshot's
+ * perTest cells describe only the first triple rather than averaging across incompatible rule sets;
+ * `comparability` still lists every triple present.
+ */
+test('analytics: a snapshot with two version triples never averages across them', { skip: SKIP }, async (t) => {
+  const { db, reason } = await database();
+  if (db === null) return t.skip(reason);
+  const prisma = /** @type {any} */ (db.prisma);
+  const tag = taxonomyTag('ANM');
+  const migrator = await migratorConnection();
+  /** @type {string[]} */
+  const sessionIds = [];
+  t.after(async () => {
+    await cleanup(migrator, prisma, {
+      packageIds: [`pkg-${tag}A`, `pkg-${tag}B`],
+      configIds: [`cfg-${tag}A`, `cfg-${tag}B`],
+      sessionIds,
+    });
+    await prisma.question.deleteMany({ where: { id: { startsWith: `q-${tag}A-` } } }).catch(() => undefined);
+    await prisma.question.deleteMany({ where: { id: { startsWith: `q-${tag}B-` } } }).catch(() => undefined);
+    await prisma.competency.deleteMany({ where: { id: { startsWith: `TWK.${tag}` } } }).catch(() => undefined);
+    await migrator.end();
+    await db.close();
+  });
+
+  const fA = await fixture(prisma, { tag: `${tag}A`, questionCount: 5 });
+  await approveConfig(prisma, fA.configId, { configId: fA.configId, acknowledgedWarnings: ACKS }, new Date().toISOString());
+  const base = Date.parse('2026-11-10T08:00:00.000Z');
+  // First triple (A): every answer keyed B → 100% TWK accuracy.
+  const first = await createSession(prisma, fA, 'tryout', new Date(base).toISOString());
+  sessionIds.push(first.session.id);
+  const resultA = await scoreSessionFixture(prisma, first.session, 'B', base);
+
+  // Second triple (B): a different configId/version, every answer keyed A → 0% TWK accuracy.
+  // Its competency is a different leaf so it cannot affect A's perCompetency bucket.
+  const fB = await fixture(prisma, { tag: `${tag}B`, questionCount: 5 });
+  await prisma.examConfig.update({ where: { id: fB.configId }, data: { configVersion: 2_000_000_001 } });
+  await prisma.packageVersion.update({ where: { packageId_version: { packageId: fB.version.packageId, version: 1 } }, data: { examConfigVersion: 2_000_000_001 } });
+  await approveConfig(prisma, fB.configId, { configId: fB.configId, acknowledgedWarnings: ACKS }, new Date().toISOString());
+  const second = await createSession(prisma, fB, 'tryout', new Date(base + 1000).toISOString());
+  sessionIds.push(second.session.id);
+  await scoreSessionFixture(prisma, second.session, 'A', base + 1000);
+
+  const snapshot = await buildAnalyticsSnapshot(prisma);
+  assert.equal(snapshot.configId, fA.configId, 'the snapshot names the first triple');
+  assert.equal(snapshot.comparability.mixed, true);
+  assert.equal(snapshot.comparability.versions.length, 2);
+  assert.equal(snapshot.comparability.versions.reduce((sum, v) => sum + v.sessionCount, 0), 2);
+  // Regression (e4704be5): the old code merged A and B → 50% TWK with sessionCount 2.
+  assert.equal(snapshot.perTest.TWK.percent, resultA.byTest.TWK.earned > 0 ? 100 : 0);
+  assert.equal(snapshot.perTest.TWK.sessionCount, 1);
+  assert.equal(snapshot.perTest.TWK.answeredCount, 5);
+  assert.equal(snapshot.responseTime.answeredCount, 5, 'response time is scoped to the same triple');
+  assert.deepEqual(Object.keys(snapshot.perCompetency), [fA.competencyId], 'competency cells exclude the other triple');
+});
