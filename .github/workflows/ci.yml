@@ -87,9 +87,6 @@ jobs:
 
   audit:
     runs-on: ubuntu-latest
-    # AUD-18 (cross-spawn advisory via Prisma) makes the high-level audit fail; keep it visible but non-blocking
-    # until it is resolved. Remove `continue-on-error` and re-block when AUD-18 is closed.
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

@@ -26,5 +26,8 @@
   "allowScripts": {
     "prisma@7.10.1": true,
     "@prisma/engines@7.10.1": true
+  },
+  "overrides": {
+    "cross-spawn": "^7.1.2"
   }
 }
