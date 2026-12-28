@@ -54,9 +54,6 @@ jobs:
           --health-timeout 5s
           --health-retries 20
     env:
-      PGHOST: localhost
-      PGUSER: postgres
-      PGPASSWORD: postgres
       # The app role serves; the migrator role owns the fixture writes the app role is forbidden.
       DATABASE_URL_APP: postgresql://tryoutsim_app:app@localhost:5432/tryoutsim_test
       DATABASE_URL: postgresql://tryoutsim_migrator:migrator@localhost:5432/tryoutsim_test
@@ -71,7 +68,14 @@ jobs:
       - run: npm ci
       - name: every source file parses
         run: find src scripts -name '*.js' -print0 | xargs -0 -n1 node --check
+      - name: generate the Prisma client
+        run: npx prisma generate
       - name: provision the roles and the test database
+        # PG* are scoped to this step only; exported job-wide they break tests that assert on a clean env.
+        env:
+          PGHOST: localhost
+          PGUSER: postgres
+          PGPASSWORD: postgres
         run: |
           psql -v ON_ERROR_STOP=1 -c "CREATE ROLE tryoutsim_migrator LOGIN PASSWORD 'migrator' CREATEDB"
           psql -v ON_ERROR_STOP=1 -c "CREATE ROLE tryoutsim_app LOGIN PASSWORD 'app'"
@@ -79,6 +83,10 @@ jobs:
       - name: apply every migration
         run: npm run migrate:deploy
       - name: grant the app role
+        env:
+          PGHOST: localhost
+          PGUSER: postgres
+          PGPASSWORD: postgres
         run: |
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 \
             -v app_role=tryoutsim_app -v migrator_role=tryoutsim_migrator -v database=tryoutsim_test \
