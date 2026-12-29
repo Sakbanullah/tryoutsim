@@ -49,6 +49,21 @@ async function migratorConnection() {
   return { client, end: () => client.end() };
 }
 
+/**
+ * A unique participant row so an analytics test reads only its own sessions. The snapshot and the
+ * trend both default to the whole database, and the DB suites run concurrently on one schema, so
+ * without this filter another suite's submitted session lands in the assertions (03385a56).
+ * @param {any} prisma
+ * @param {string} tag
+ * @returns {Promise<string>} the participant id
+ */
+async function participantFor(prisma, tag) {
+  const id = `pt-${tag}`;
+  const now = new Date().toISOString();
+  await prisma.participant.create({ data: { id, tokenHash: `th-${tag}`, createdAt: now, lastSeenAt: now } });
+  return id;
+}
+
 /** Connect as the app role, or `null` with the reason. */
 async function database() {
   if (!process.env.DATABASE_URL_APP) return { db: null, reason: 'DATABASE_URL_APP is not set' };
@@ -173,6 +188,7 @@ test('analytics: reportable cells, zero_correct, TKP-free snapshot fields and th
     await cleanup(migrator, prisma, { packageIds: [`pkg-${tag}`], configIds: [`cfg-${tag}`], sessionIds });
     await prisma.question.deleteMany({ where: { id: { startsWith: `q-${tag}-` } } }).catch(() => undefined);
     await prisma.competency.deleteMany({ where: { id: { startsWith: `TWK.${tag}` } } }).catch(() => undefined);
+    await prisma.participant.deleteMany({ where: { id: { startsWith: `pt-${tag}` } } }).catch(() => undefined);
     await migrator.end();
     await db.close();
   });
@@ -182,13 +198,14 @@ test('analytics: reportable cells, zero_correct, TKP-free snapshot fields and th
   await prisma.competency.create({
     data: { id: parentId, test: 'TWK', label: 'domain uji', goal: 'uji', tier: 'EVIDENCE-BACKED-NOT-CPNS-2026', parentId: null },
   });
+  const participantId = await participantFor(prisma, tag);
   const f = await fixture(prisma, { tag, questionCount: 5, parentId });
   await approveConfig(prisma, f.configId, { configId: f.configId, acknowledgedWarnings: ACKS }, new Date().toISOString());
-  const { session } = await createSession(prisma, f, 'tryout', new Date().toISOString());
+  const { session } = await createSession(prisma, f, 'tryout', new Date().toISOString(), participantId);
   sessionIds.push(session.id);
   const result = await scoreSessionFixture(prisma, session, 'B', Date.parse('2026-11-10T08:00:00.000Z'));
 
-  const snapshot = await buildAnalyticsSnapshot(prisma);
+  const snapshot = await buildAnalyticsSnapshot(prisma, participantId);
   // Per test: TWK accuracy from the fixture's stored result (5 answered, all keyed B = correct).
   assert.equal(snapshot.perTest.TWK.metric, 'accuracy');
   assert.deepEqual(
@@ -234,16 +251,18 @@ test('analytics: one answered TWK question is insufficient_data, three scored se
     await cleanup(migrator, prisma, { packageIds: [`pkg-${tag}`], configIds: [`cfg-${tag}`], sessionIds });
     await prisma.question.deleteMany({ where: { id: { startsWith: `q-${tag}-` } } }).catch(() => undefined);
     await prisma.competency.deleteMany({ where: { id: { startsWith: `TWK.${tag}` } } }).catch(() => undefined);
+    await prisma.participant.deleteMany({ where: { id: { startsWith: `pt-${tag}` } } }).catch(() => undefined);
     await migrator.end();
     await db.close();
   });
+  const participantId = await participantFor(prisma, tag);
   const f = await fixture(prisma, { tag, questionCount: 1 });
   await approveConfig(prisma, f.configId, { configId: f.configId, acknowledgedWarnings: ACKS }, new Date().toISOString());
-  const { session } = await createSession(prisma, f, 'tryout', new Date().toISOString());
+  const { session } = await createSession(prisma, f, 'tryout', new Date().toISOString(), participantId);
   sessionIds.push(session.id);
   await scoreSessionFixture(prisma, session, 'A', Date.parse('2026-11-10T08:00:00.000Z'));
 
-  const snapshot = await buildAnalyticsSnapshot(prisma);
+  const snapshot = await buildAnalyticsSnapshot(prisma, participantId);
   // n=1 < 5: the cell keeps its counts but hides the percent and never ranks (§3.1).
   const cell = snapshot.perCompetency[f.competencyId];
   assert.deepEqual(
@@ -266,30 +285,32 @@ test('analytics: trend needs three sessions of one triple, and stays insufficien
     await cleanup(migrator, prisma, { packageIds: [`pkg-${tag}`], configIds: [`cfg-${tag}`], sessionIds });
     await prisma.question.deleteMany({ where: { id: { startsWith: `q-${tag}-` } } }).catch(() => undefined);
     await prisma.competency.deleteMany({ where: { id: { startsWith: `TWK.${tag}` } } }).catch(() => undefined);
+    await prisma.participant.deleteMany({ where: { id: { startsWith: `pt-${tag}` } } }).catch(() => undefined);
     await migrator.end();
     await db.close();
   });
+  const participantId = await participantFor(prisma, tag);
   const f = await fixture(prisma, { tag, questionCount: 5 });
   await approveConfig(prisma, f.configId, { configId: f.configId, acknowledgedWarnings: ACKS }, new Date().toISOString());
   const base = Date.parse('2026-11-10T08:00:00.000Z');
 
   // Two sessions: below the ≥3 gate.
   for (let i = 0; i < 2; i += 1) {
-    const { session } = await createSession(prisma, f, 'tryout', new Date(base + i * 1000).toISOString());
+    const { session } = await createSession(prisma, f, 'tryout', new Date(base + i * 1000).toISOString(), participantId);
     sessionIds.push(session.id);
     await scoreSessionFixture(prisma, session, i === 0 ? 'B' : 'A', base + i * 1000);
   }
-  const short = await buildTrendSeries(prisma, f.competencyId);
+  const short = await buildTrendSeries(prisma, f.competencyId, participantId);
   assert.equal(short.state, 'insufficient_data');
   assert.equal(short.points.length, 2, 'the points are still listed with their counts');
   assert.equal(short.direction, 'stable');
 
   // Third session: reportable now, direction from the ordered percents (60 → 0 → 0 declines… the
   // exact value is fixed by the fixture: every answer keyed to the same option letter).
-  const { session } = await createSession(prisma, f, 'tryout', new Date(base + 2000).toISOString());
+  const { session } = await createSession(prisma, f, 'tryout', new Date(base + 2000).toISOString(), participantId);
   sessionIds.push(session.id);
   await scoreSessionFixture(prisma, session, 'A', base + 2000);
-  const trend = await buildTrendSeries(prisma, f.competencyId);
+  const trend = await buildTrendSeries(prisma, f.competencyId, participantId);
   assert.equal(trend.state, 'reportable');
   assert.equal(trend.points.length, 3);
   assert.ok(trend.points.every((p) => Number.isInteger(p.percent) && typeof p.answeredCount === 'number'));
@@ -444,15 +465,17 @@ test('analytics: a snapshot with two version triples never averages across them'
     await prisma.question.deleteMany({ where: { id: { startsWith: `q-${tag}A-` } } }).catch(() => undefined);
     await prisma.question.deleteMany({ where: { id: { startsWith: `q-${tag}B-` } } }).catch(() => undefined);
     await prisma.competency.deleteMany({ where: { id: { startsWith: `TWK.${tag}` } } }).catch(() => undefined);
+    await prisma.participant.deleteMany({ where: { id: { startsWith: `pt-${tag}` } } }).catch(() => undefined);
     await migrator.end();
     await db.close();
   });
 
+  const participantId = await participantFor(prisma, tag);
   const fA = await fixture(prisma, { tag: `${tag}A`, questionCount: 5 });
   await approveConfig(prisma, fA.configId, { configId: fA.configId, acknowledgedWarnings: ACKS }, new Date().toISOString());
   const base = Date.parse('2026-11-10T08:00:00.000Z');
   // First triple (A): every answer keyed B → 100% TWK accuracy.
-  const first = await createSession(prisma, fA, 'tryout', new Date(base).toISOString());
+  const first = await createSession(prisma, fA, 'tryout', new Date(base).toISOString(), participantId);
   sessionIds.push(first.session.id);
   const resultA = await scoreSessionFixture(prisma, first.session, 'B', base);
 
@@ -462,11 +485,11 @@ test('analytics: a snapshot with two version triples never averages across them'
   await prisma.examConfig.update({ where: { id: fB.configId }, data: { configVersion: 2_000_000_001 } });
   await prisma.packageVersion.update({ where: { packageId_version: { packageId: fB.version.packageId, version: 1 } }, data: { examConfigVersion: 2_000_000_001 } });
   await approveConfig(prisma, fB.configId, { configId: fB.configId, acknowledgedWarnings: ACKS }, new Date().toISOString());
-  const second = await createSession(prisma, fB, 'tryout', new Date(base + 1000).toISOString());
+  const second = await createSession(prisma, fB, 'tryout', new Date(base + 1000).toISOString(), participantId);
   sessionIds.push(second.session.id);
   await scoreSessionFixture(prisma, second.session, 'A', base + 1000);
 
-  const snapshot = await buildAnalyticsSnapshot(prisma);
+  const snapshot = await buildAnalyticsSnapshot(prisma, participantId);
   assert.equal(snapshot.configId, fA.configId, 'the snapshot names the first triple');
   assert.equal(snapshot.comparability.mixed, true);
   assert.equal(snapshot.comparability.versions.length, 2);
@@ -502,11 +525,13 @@ test('analytics: trend ignores sessions from other version triples', { skip: SKI
       await prisma.question.deleteMany({ where: { id: { startsWith: `q-${tag}${prefix}-` } } }).catch(() => undefined);
     }
     await prisma.competency.deleteMany({ where: { id: { startsWith: `TWK.${tag}` } } }).catch(() => undefined);
+    await prisma.participant.deleteMany({ where: { id: { startsWith: `pt-${tag}` } } }).catch(() => undefined);
     await migrator.end();
     await db.close();
   });
 
   // One competency shared by both fixtures, so the trend scope covers sessions from both triples.
+  const participantId = await participantFor(prisma, tag);
   const competencyId = `TWK.${tag}${randomUUID().replaceAll('-', '').slice(0, 6).toUpperCase()}`;
   await prisma.competency.create({
     data: { id: competencyId, test: 'TWK', label: 'uji', goal: 'uji', tier: 'EVIDENCE-BACKED-NOT-CPNS-2026', parentId: null },
@@ -528,7 +553,7 @@ test('analytics: trend ignores sessions from other version triples', { skip: SKI
   const fB = await buildTriple('B', 2_000_000_001);
   const base = Date.parse('2026-11-10T08:00:00.000Z');
   const score = async (f, selected, offset) => {
-    const { session } = await createSession(prisma, f, 'tryout', new Date(base + offset).toISOString());
+    const { session } = await createSession(prisma, f, 'tryout', new Date(base + offset).toISOString(), participantId);
     sessionIds.push(session.id);
     await scoreSessionFixture(prisma, session, selected, base + offset);
     return session.id;
@@ -538,14 +563,14 @@ test('analytics: trend ignores sessions from other version triples', { skip: SKI
   const a1 = await score(fA, 'A', 0);
   const a2 = await score(fA, 'B', 1000);
   const b1 = await score(fB, 'A', 2000);
-  const short = await buildTrendSeries(prisma, competencyId);
+  const short = await buildTrendSeries(prisma, competencyId, participantId);
   assert.equal(short.state, 'insufficient_data', 'one session of the latest triple is below the ≥3 gate');
   assert.deepEqual(short.points.map((p) => p.sessionId), [b1], 'the latest triple is chosen');
 
   // Two more sessions of triple B make that triple reportable on its own (3 sessions of B).
   const b2 = await score(fB, 'A', 3000);
   const b3 = await score(fB, 'A', 4000);
-  const trend = await buildTrendSeries(prisma, competencyId);
+  const trend = await buildTrendSeries(prisma, competencyId, participantId);
   assert.equal(trend.state, 'reportable');
   assert.deepEqual(trend.points.map((p) => p.sessionId), [b1, b2, b3], 'only the chosen triple is plotted');
   assert.ok(!trend.points.some((p) => p.sessionId === a1 || p.sessionId === a2), 'older triple sessions are excluded');
