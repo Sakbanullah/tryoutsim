@@ -45,6 +45,23 @@ async function database() {
 /** A unique install id so runs do not collide. */
 const installId = `test-${Date.now()}`;
 
+/**
+ * Wait for a generation job to reach a terminal status. A deadline, not an attempt count: the runner polls every
+ * 25 ms, so a fixed number of attempts turns a slow CI machine into a failure.
+ * @param {any} prisma
+ * @param {string} jobId
+ * @param {number} [timeoutMs]
+ * @returns {Promise<object>} the last row read
+ */
+async function waitForJob(prisma, jobId, timeoutMs = 30000) {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const row = await prisma.generationJob.findUnique({ where: { id: jobId } });
+    if (row.status === 'completed' || row.status === 'failed' || Date.now() > deadline) return row;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+}
+
 test('provider store: create / update / delete in DB-4 order', { skip: !process.env.DATABASE_URL_APP && 'DATABASE_URL_APP is not set' }, async (t) => {
   const { db, reason } = await database();
   if (db === null) return t.skip(reason);
@@ -145,11 +162,7 @@ test('generation: batches, partial output and the report', { skip: !process.env.
 
   // A competency leaf must exist for the route's check; pick any leaf.
   const { jobId } = await generation.createJob({ competencyIds: [leaf.id], count: 4 });
-  for (let attempt = 0; attempt < 100; attempt += 1) {
-    const row = await prisma.generationJob.findUnique({ where: { id: jobId } });
-    if (row.status === 'completed' || row.status === 'failed') break;
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
+  await waitForJob(prisma, jobId);
   const report = await generation.getReport(jobId);
   assert.equal(report.status, 'completed');
   assert.equal(report.partial, true, 'one batch failed, one produced');
@@ -258,11 +271,7 @@ test('AUD-95: the AI seam stores a passing question active with its record, and 
     }),
   });
   const { jobId } = await generation.createJob({ competencyIds: [leafId], count: 3 });
-  for (let attempt = 0; attempt < 200; attempt += 1) {
-    const row = await prisma.generationJob.findUnique({ where: { id: jobId } });
-    if (row.status === 'completed' || row.status === 'failed') break;
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
+  await waitForJob(prisma, jobId);
   const report = await generation.getReport(jobId);
   assert.equal(report.status, 'completed');
   assert.deepEqual(
@@ -297,11 +306,7 @@ test('AUD-95: the AI seam stores a passing question active with its record, and 
     }),
   });
   const again = await second.generation.createJob({ competencyIds: [leafId], count: 1 });
-  for (let attempt = 0; attempt < 200; attempt += 1) {
-    const row = await prisma.generationJob.findUnique({ where: { id: again.jobId } });
-    if (row.status === 'completed' || row.status === 'failed') break;
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
+  await waitForJob(prisma, again.jobId);
   const againReport = await second.generation.getReport(again.jobId);
   assert.deepEqual({ created: againReport.created, rejected: againReport.rejected }, { created: 1, rejected: 1 },
     'the same scene with new figures is refused as a duplicate');
