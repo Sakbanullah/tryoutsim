@@ -305,8 +305,9 @@ export function createProviderStore({ prisma, secretStore, installId, logger = c
  * @param {object} options.row a `provider` row
  * @param {(providerId: string) => Promise<string | null>} options.readKey
  * @param {typeof fetch} [options.fetchImpl]
+ * @param {typeof import('node:dns').lookup} [options.lookupImpl] the address guard's resolver; tests inject one
  */
-export async function transportFor({ row, readKey, fetchImpl }) {
+export async function transportFor({ row, readKey, fetchImpl, lookupImpl }) {
   let flags = {};
   try {
     flags = JSON.parse(row.capabilityFlagsJson);
@@ -323,5 +324,6 @@ export async function transportFor({ row, readKey, fetchImpl }) {
     capabilitiesFor: () => flags,
     getKey: () => readKey(row.id),
     fetchImpl,
+    lookupImpl,
   });
 }

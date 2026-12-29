@@ -14,7 +14,7 @@ import { createMemorySecretStore } from '../src/secrets/secret-store.js';
 import { loadConfig } from '../src/config.js';
 import { loadRouting, saveRouting } from '../src/repositories/routing.js';
 import { AppError } from '../src/errors.js';
-import { deleteGuarded } from './fixture-cleanup.js';
+import { deleteGuarded, seedUsableConfig } from './fixture-cleanup.js';
 
 const KEY = 'sk-db-0123456789abcdefQRST';
 const silent = { info: () => {}, error: () => {} };
@@ -214,6 +214,8 @@ test('AUD-95: the AI seam stores a passing question active with its record, and 
   };
   const refused = { ...good, stem: '' };
   await prisma.competency.create({ data: { id: leafId, test: 'TIU', label: 'uji', goal: 'uji', tier: 'EVIDENCE-BACKED-NOT-CPNS-2026', parentId: null } });
+  // The seam reads the live scoring version from a usable CPNS config; a fresh database has none.
+  const configId = await seedUsableConfig(prisma, tag);
   const provider = await store.create({
     preset: 'openrouter', baseUrl: 'https://probe.invalid/v1', defaultModel: 'm',
     timeoutMs: 1000, headers: {}, extraParams: {}, key: KEY,
@@ -233,6 +235,7 @@ test('AUD-95: the AI seam stores a passing question active with its record, and 
     await deleteGuarded(migrator.client, 'question_version', 'question_version_append_only', '"questionId" = ANY($1::text[])', [ids]);
     await prisma.question.deleteMany({ where: { competencyId: leafId } });
     await prisma.competency.deleteMany({ where: { id: leafId } });
+    await prisma.examConfig.deleteMany({ where: { id: configId } });
     await migrator.end();
     await db.close();
   });
@@ -246,6 +249,9 @@ test('AUD-95: the AI seam stores a passing question active with its record, and 
     secretStore: secrets,
     installId, logger: silent,
     // The transport answers one valid candidate, one invalid one and one entry that is not an object at all.
+    // SEC-04 resolves the base host; a test name does not exist in DNS, so answer it here.
+    lookupImpl: async () => [{ address: '203.0.113.7', family: 4 }],
+    lookupImpl: async () => [{ address: '203.0.113.7', family: 4 }],
     fetchImpl: async () => ({
       ok: true, status: 200, headers: { get: () => null },
       text: async () => JSON.stringify({ choices: [{ message: { content: JSON.stringify({ questions: [good, refused, 'junk'] }) }, finish_reason: 'stop' }] }),
@@ -284,6 +290,7 @@ test('AUD-95: the AI seam stores a passing question active with its record, and 
   };
   const second = createAiServices({
     prisma, pool: db.pool, secretStore: secrets, installId, logger: silent,
+    lookupImpl: async () => [{ address: '203.0.113.7', family: 4 }],
     fetchImpl: async () => ({
       ok: true, status: 200, headers: { get: () => null },
       text: async () => JSON.stringify({ choices: [{ message: { content: JSON.stringify({ questions: [sameScene] }) }, finish_reason: 'stop' }] }),

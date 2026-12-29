@@ -49,6 +49,25 @@ export async function demoteThenDeleteConfigs(client, configIds) {
 }
 
 /**
+ * The usable CPNS config the AI seam reads its scoring version from (`src/routes/index.js` `scoringVersionFor`).
+ * A fixture that generates or validates questions needs one to exist; a fresh test database has none.
+ * @param {any} prisma
+ * @param {string} tag
+ * @returns {Promise<string>} the config id, to remove in the teardown
+ */
+export async function seedUsableConfig(prisma, tag) {
+  const id = `cfg-${tag}`;
+  await prisma.examConfig.create({
+    data: {
+      id, pathway: 'CPNS', examYear: 2026, state: 'provisional', dataProvenance: 'seed', durationMinutes: null,
+      itemCount: 1, twkCount: 1, tiuCount: 0, tkpCount: 0, twkWeight: 5, tiuWeight: 5, tkpWeightMin: 1, tkpWeightMax: 5,
+      maxScore: 5, notice: `UNV-01 ${tag}`, scoringVersion: 1, configVersion: 1, regulatoryBasisHash: `rh-${tag}`,
+    },
+  });
+  return id;
+}
+
+/**
  * Delete rows from an append-only table, scoped by the caller's own predicate.
  * @param {import('pg').Client} client a migrator-role connection (the table owner)
  * @param {string} table

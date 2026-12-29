@@ -283,7 +283,7 @@ async function writeValidatedQuestion(tx, { question, competencyId, difficulty, 
  *   logger?: {info: Function, error: Function}, fetchImpl?: typeof fetch}} deps
  * @returns {{providerStore: any, generation: any}}
  */
-export function createAiServices({ prisma, pool, secretStore, installId, logger = console, fetchImpl }) {
+export function createAiServices({ prisma, pool, secretStore, installId, logger = console, fetchImpl, lookupImpl }) {
   const providerStore = createProviderStore({ prisma, secretStore, installId, logger });
   const generation = createGenerationService({
     prisma,
@@ -291,7 +291,7 @@ export function createAiServices({ prisma, pool, secretStore, installId, logger 
     loadRouting: () => loadRouting(prisma),
     seams: {
       readKey: (providerId) => providerStore.readKey(providerId),
-      transportFor: (row) => transportFor({ row, readKey: providerStore.readKey, fetchImpl }),
+      transportFor: (row) => transportFor({ row, readKey: providerStore.readKey, fetchImpl, lookupImpl }),
       loadCompetency: async (competencyId) => {
         const row = await prisma.competency.findUnique({ where: { id: competencyId } });
         if (row === null) throw conflict('competency', 'not_found', 'The competency no longer exists.');

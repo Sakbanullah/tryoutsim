@@ -12,7 +12,7 @@ import { connect } from '../src/db/client.js';
 import { createProviderStore } from '../src/repositories/provider.js';
 import { createMemorySecretStore } from '../src/secrets/secret-store.js';
 import { loadConfig } from '../src/config.js';
-import { deleteGuarded } from './fixture-cleanup.js';
+import { deleteGuarded, seedUsableConfig } from './fixture-cleanup.js';
 
 const KEY = 'sk-dbrev-0123456789abcdefQRST';
 const silent = { info: () => {}, error: () => {} };
@@ -72,6 +72,8 @@ test('reviewed_v1: PASS stores the planned difficulty, logs events, and refuses 
   await prisma.competency.create({
     data: { id: leafId, test: 'TWK', label: 'latihan', goal: 'latihan', tier: 'EVIDENCE-BACKED-NOT-CPNS-2026', parentId: null },
   });
+  // The seam reads the live scoring version from a usable CPNS config; a fresh database has none.
+  const configId = await seedUsableConfig(prisma, tag);
   const provider = await store.create({
     preset: 'openrouter', baseUrl: 'https://probe.invalid/v1', defaultModel: 'm',
     timeoutMs: 1000, headers: {}, extraParams: {}, key: KEY,
@@ -106,7 +108,7 @@ test('reviewed_v1: PASS stores the planned difficulty, logs events, and refuses 
   };
 
   const { createAiServices } = await import('../src/routes/index.js');
-  const { generation } = createAiServices({ prisma, pool: db.pool, secretStore, installId: 'rev', logger: silent, fetchImpl });
+  const { generation } = createAiServices({ prisma, pool: db.pool, secretStore, installId: 'rev', logger: silent, lookupImpl: async () => [{ address: '203.0.113.7', family: 4 }], fetchImpl });
   // A planned `easy` slot while the candidate claims `hard`: the plan wins. The job row is created
   // directly so the test never writes the shared `ai_routing` table (the other DB suites do).
   const jobId = `rev-${randomUUID()}`;
@@ -152,7 +154,7 @@ test('reviewed_v1: PASS stores the planned difficulty, logs events, and refuses 
 
   // The same scene in a second job is refused before storage: the duplicate check is a
   // `duplicate` event, and the bank keeps its one question.
-  const second = createAiServices({ prisma, pool: db.pool, secretStore, installId: 'rev2', logger: silent, fetchImpl });
+  const second = createAiServices({ prisma, pool: db.pool, secretStore, installId: 'rev2', logger: silent, lookupImpl: async () => [{ address: '203.0.113.7', family: 4 }], fetchImpl });
   const againId = `rev2-${randomUUID()}`;
   await prisma.generationJob.create({
     data: {
