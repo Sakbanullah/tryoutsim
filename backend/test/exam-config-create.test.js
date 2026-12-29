@@ -85,7 +85,7 @@ async function cleanup(migrator, configIds) {
     await client.query('DELETE FROM "provisional_approval" WHERE "configId" = ANY($1::text[])', [configIds]);
     if (guard) await client.query(`ALTER TABLE "public"."provisional_approval" ENABLE ${guard.tgenabled === 'O' ? 'ORIGIN' : 'ALWAYS'} TRIGGER "provisional_approval_append_only"`);
     await demoteThenDeleteConfigs(client, configIds);
-    await assertUsableConfigRemains(client);
+    await assertUsableConfigRemains(client, configIds);
     await client.query('COMMIT');
   } catch (error) {
     await client.query('ROLLBACK').catch(() => undefined);

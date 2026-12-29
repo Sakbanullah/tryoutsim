@@ -120,7 +120,7 @@ async function cleanup(migrator, prisma, { packageIds, configIds, sessionIds }) 
       await migrator.client.query(`ALTER TABLE "public"."provisional_approval" ENABLE ${mode}TRIGGER "provisional_approval_append_only"`);
     }
     await demoteThenDeleteConfigs(migrator.client, configIds);
-    await assertUsableConfigRemains(migrator.client);
+    await assertUsableConfigRemains(migrator.client, configIds);
     await migrator.client.query('COMMIT');
   } catch (error) {
     await migrator.client.query('ROLLBACK').catch(() => {});

@@ -70,7 +70,7 @@ async function cleanupFixture(migrator, prisma, tag, { sessionIds = [], configId
     }
     // `basis_ref` and `thresholds` cascade with the config; the approval guard is back before this runs.
     await demoteThenDeleteConfigs(migrator.client, configIds);
-    await assertUsableConfigRemains(migrator.client);
+    await assertUsableConfigRemains(migrator.client, configIds);
     await migrator.client.query('COMMIT');
   } catch (error) {
     await migrator.client.query('ROLLBACK').catch(() => {});

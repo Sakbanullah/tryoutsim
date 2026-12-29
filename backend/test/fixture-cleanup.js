@@ -21,15 +21,19 @@ export async function lockExamConfigs(client) {
 }
 
 /**
- * Finish a fixture teardown that removed `exam_config` rows: refuse to commit when no usable config is left (the same
- * invariant the DELETE route enforces) and refuse to remove the config the resolver would pick if a usable one remains.
+ * Finish a fixture teardown that removed `exam_config` rows: refuse to commit when the removal would leave the database
+ * without a usable config it did not create itself. The invariant protects the developer's data; a disposable test
+ * database starts with no config at all, so a fixture's own row is not something to protect.
  * @param {import('pg').Client} client the connection whose transaction is open
+ * @param {string[]} [ownConfigIds] ids this fixture created; they do not count as protected rows
  * @returns {Promise<void>}
  */
-export async function assertUsableConfigRemains(client) {
+export async function assertUsableConfigRemains(client, ownConfigIds = []) {
   const { rows } = await client.query(
     `SELECT count(*)::int AS n FROM "exam_config"
-      WHERE "pathway" = 'CPNS' AND "dataProvenance" = 'seed' AND "state" IN ('official_verified', 'provisional')`,
+      WHERE "pathway" = 'CPNS' AND "dataProvenance" = 'seed' AND "state" IN ('official_verified', 'provisional')
+        AND "id" <> ALL($1::text[])`,
+    [ownConfigIds],
   );
   if (rows[0].n === 0) throw new Error('fixture teardown would leave no usable exam config; rolling back');
 }

@@ -79,7 +79,7 @@ async function cleanup(migrator, { sessionIds = [], configIds = [], packageIds =
       await client.query('DELETE FROM "package" WHERE "id" = $1', [packageId]);
     }
     await demoteThenDeleteConfigs(client, configIds);
-    await assertUsableConfigRemains(client);
+    await assertUsableConfigRemains(client, configIds);
     await client.query('COMMIT');
   } catch (error) {
     await client.query('ROLLBACK').catch(() => undefined);
