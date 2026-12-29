@@ -166,9 +166,12 @@ function send(res, status, body) {
  * @param {() => void} [options.onMutation]
  *   called after a non-GET handler succeeds, so a read cache never serves a snapshot older than a write. Omitted by
  *   tests that do not cache
+ * @param {((req: import('node:http').IncomingMessage, res: import('node:http').ServerResponse, pathname: string) => Promise<boolean>) | null} [options.serveStatic]
+ *   serves the built frontend on this origin (AUD-20); `null` keeps the process API-only. Loopback and `Host` checks
+ *   still run first, so a page cannot be loaded from a rebound domain
  * @returns {import('node:http').Server}
  */
-export function createHttpServer({ router, logger = console, authorize = async () => true, onMutation }) {
+export function createHttpServer({ router, logger = console, authorize = async () => true, onMutation, serveStatic = null }) {
   return createServer(async (req, res) => {
     const requestId = newRequestId();
     const startedAt = Date.now();
@@ -178,6 +181,11 @@ export function createHttpServer({ router, logger = console, authorize = async (
       const method = (req.method ?? 'GET').toUpperCase();
       const url = new URL(req.url ?? '/', 'http://127.0.0.1');
       if (!url.pathname.startsWith('/api/v1/')) {
+        // The built UI shares this origin, so its `/api/v1` calls are same-site and no CORS grant exists (AUD-20).
+        if (serveStatic !== null && (await serveStatic(req, res, url.pathname))) {
+          logger.info({ event: 'request', method, path: url.pathname, status: res.statusCode, ms: Date.now() - startedAt });
+          return;
+        }
         throw new AppError('NOT_FOUND', 'No such route.', { resource: 'route', id: url.pathname });
       }
 

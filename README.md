@@ -418,6 +418,24 @@ Then restart `npm run dev`. The proxy sends `/api/v1` to `http://127.0.0.1:4317`
 be running on its default port. The browser stays same-origin; the backend does not send CORS
 headers.
 
+#### Single-origin start (no Vite)
+
+`npm start` serves the built UI from the same origin as the API, so the app needs no dev server and no
+CORS grant (AUD-20):
+
+```powershell
+cd frontend
+npm run build          # once per change, and after every `npm ci`
+cd ..\backend
+. .\db\Load-Env.ps1
+npm start
+```
+
+Open **http://127.0.0.1:4317**. The ready line names the folder being served (`"ui":"…frontend\\dist"`),
+or `"ui":"api-only"` when no build exists. `UI_DIR` overrides that folder. A page route falls back to
+`index.html`, a missing asset stays a `404`, and the built app shares the loopback-only, `Host`-checked,
+CSRF-header rules the API already enforces.
+
 ### 10. Run the tests and checks
 
 Frontend:

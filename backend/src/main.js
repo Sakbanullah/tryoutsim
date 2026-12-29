@@ -8,13 +8,14 @@
  * migrations are an operator step under the migration role (MIGRATION_STRATEGY §7).
  */
 
-import { mkdir, open, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, open, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { loadConfig } from './config.js';
 import { createPool, ping } from './db/pool.js';
 import { assertMigrationsApplied } from './db/migrations.js';
 import { createHttpServer } from './http/server.js';
+import { createStaticHandler } from './http/static.js';
 import { createShutdown } from './shutdown.js';
 import { createOwnerAuth, OWNER_COOKIE, parseCookies } from './auth/owner.js';
 import { createParticipantStore } from './auth/participant.js';
@@ -205,9 +206,16 @@ async function main() {
     restore,
     bootstrapCache,
   });
+  // AUD-20: one origin for the UI and the API. The built frontend is served here when it exists, so a reload of a
+  // client-side route and every `/api/v1` call stay same-site and need no CORS grant.
+  const uiRoot = resolve(process.env.UI_DIR ?? join(import.meta.dirname, '..', '..', 'frontend', 'dist'));
+  const serveStatic = await stat(join(uiRoot, 'index.html'))
+    .then(() => createStaticHandler({ root: uiRoot }))
+    .catch(() => null);
   const server = createHttpServer({
     router,
     onMutation: () => bootstrapCache.clear(),
+    serveStatic,
     authorize: async (req, res, method, path) => {
       if (isAdminPath(method, path)) {
         return ownerAuth.authenticate(parseCookies(req.headers.cookie)[OWNER_COOKIE] ?? null);
@@ -241,6 +249,7 @@ async function main() {
 
   console.log(JSON.stringify({
     level: 'info', event: 'ready', host: config.host, port: config.port,
+    ui: serveStatic === null ? 'api-only' : uiRoot,
   }));
 
   const shutdown = createShutdown({
