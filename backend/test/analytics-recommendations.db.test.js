@@ -140,18 +140,21 @@ async function cleanup(migrator, prisma, { packageIds, configIds, sessionIds }) 
  * @param {{tag: string, questionCount?: number, parentId?: string | null}} input
  * @returns {Promise<{competencyId: string, configId: string, pkg: object, version: object}>}
  */
-async function fixture(prisma, { tag, questionCount = 5, parentId = null }) {
+async function fixture(prisma, { tag, questionCount = 5, parentId = null, competencyId = null }) {
   const configId = `cfg-${tag}`;
   // The id is a legal taxonomy segment (uppercase letters/digits, no separators), so the drill
-  // route's format check accepts the fixture's own leaf.
-  const competencyId = `TWK.${tag}${randomUUID().replaceAll('-', '').slice(0, 6).toUpperCase()}`;
-  await prisma.competency.create({
-    data: { id: competencyId, test: 'TWK', label: 'uji', goal: 'uji', tier: 'EVIDENCE-BACKED-NOT-CPNS-2026', parentId },
-  });
+  // route's format check accepts the fixture's own leaf. A caller may pass its own leaf so two
+  // fixtures share one competency; the config snapshot then already lists it.
+  const leafId = competencyId ?? `TWK.${tag}${randomUUID().replaceAll('-', '').slice(0, 6).toUpperCase()}`;
+  if (competencyId === null) {
+    await prisma.competency.create({
+      data: { id: leafId, test: 'TWK', label: 'uji', goal: 'uji', tier: 'EVIDENCE-BACKED-NOT-CPNS-2026', parentId },
+    });
+  }
   for (let i = 0; i < questionCount; i += 1) {
     await prisma.question.create({
       data: {
-        id: `q-${tag}-${i}`, test: 'TWK', competencyId, stimulus: '', stem: `s${i}`,
+        id: `q-${tag}-${i}`, test: 'TWK', competencyId: leafId, stimulus: '', stem: `s${i}`,
         optionsJson: JSON.stringify({ options: ['A', 'B', 'C', 'D', 'E'].map((key) => ({ key, text: key })) }),
         answerKeyJson: JSON.stringify({ optionScores: { A: 0, B: 5, C: 0, D: 0, E: 0 }, unansweredScore: 0, maxScore: 5, scoringVersion: 1 }),
         explanation: 'e', difficultyAiInitial: 'easy', lifecycle: 'active', dynamicEligible: 1,
@@ -174,11 +177,11 @@ async function fixture(prisma, { tag, questionCount = 5, parentId = null }) {
   const version = await prisma.packageVersion.create({
     data: {
       packageId: `pkg-${tag}`, version: 1, titleId: `paket ${tag}`, createdAt: new Date().toISOString(),
-      definitionJson: JSON.stringify({ kind: 'subtest', test: 'TWK', itemCount: questionCount, competencyIds: [competencyId] }),
+      definitionJson: JSON.stringify({ kind: 'subtest', test: 'TWK', itemCount: questionCount, competencyIds: [leafId] }),
       examConfigId: configId, examConfigVersion: 1,
     },
   });
-  return { competencyId, configId, pkg, version };
+  return { competencyId: leafId, configId, pkg, version };
 }
 
 /**
@@ -487,11 +490,10 @@ test('analytics: a snapshot with two version triples never averages across them'
   sessionIds.push(first.session.id);
   const resultA = await scoreSessionFixture(prisma, first.session, 'B', base);
 
-  // Second triple (B): a different configId/version, every answer keyed A → 0% TWK accuracy.
+  // Second triple (B): a different configId, every answer keyed A → 0% TWK accuracy. A distinct config id
+  // is already a distinct (configId, configVersion, scoringVersion) triple, so no version has to be faked.
   // Its competency is a different leaf so it cannot affect A's perCompetency bucket.
   const fB = await fixture(prisma, { tag: `${tag}B`, questionCount: 5 });
-  await prisma.examConfig.update({ where: { id: fB.configId }, data: { configVersion: 2_000_000_001 } });
-  await prisma.packageVersion.update({ where: { packageId_version: { packageId: fB.version.packageId, version: 1 } }, data: { examConfigVersion: 2_000_000_001 } });
   await approveConfig(prisma, fB.configId, { configId: fB.configId, acknowledgedWarnings: ACKS }, new Date().toISOString());
   const second = await createSession(prisma, fB, 'tryout', new Date(base + 1000).toISOString(), participantId);
   sessionIds.push(second.session.id);
@@ -542,21 +544,18 @@ test('analytics: trend ignores sessions from other version triples', { skip: SKI
   await prisma.competency.create({
     data: { id: competencyId, test: 'TWK', label: 'uji', goal: 'uji', tier: 'EVIDENCE-BACKED-NOT-CPNS-2026', parentId: null },
   });
-  const buildTriple = async (suffix, configVersion) => {
-    const f = await fixture(prisma, { tag: `${tag}${suffix}`, questionCount: 5 });
-    await prisma.question.updateMany({ where: { competencyId: f.competencyId }, data: { competencyId } });
-    await prisma.examConfig.update({ where: { id: f.configId }, data: { configVersion } });
-    await prisma.packageVersion.update({
-      where: { packageId_version: { packageId: f.version.packageId, version: 1 } },
-      data: { examConfigVersion: configVersion },
-    });
+  // Two fixtures with distinct config ids are two distinct triples; only the competency is shared, because
+  // the trend series is asked about one competency across both. 15 questions each so each package can fill
+  // up to three sessions of five.
+  const buildTriple = async (suffix) => {
+    const f = await fixture(prisma, { tag: `${tag}${suffix}`, questionCount: 15, competencyId });
     await approveConfig(prisma, f.configId, { configId: f.configId, acknowledgedWarnings: ACKS }, new Date().toISOString());
     configIds.push(f.configId);
     packageIds.push(f.version.packageId);
     return f;
   };
-  const fA = await buildTriple('A', 1);
-  const fB = await buildTriple('B', 2_000_000_001);
+  const fA = await buildTriple('A');
+  const fB = await buildTriple('B');
   const base = Date.parse('2026-11-10T08:00:00.000Z');
   const score = async (f, selected, offset) => {
     const { session } = await createSession(prisma, f, 'tryout', new Date(base + offset).toISOString(), participantId);
