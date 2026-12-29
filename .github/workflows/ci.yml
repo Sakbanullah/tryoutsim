@@ -91,7 +91,9 @@ jobs:
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 \
             -v app_role=tryoutsim_app -v migrator_role=tryoutsim_migrator -v database=tryoutsim_test \
             -f db/provision-grants.sql
-      - run: npm test
+      - name: test
+        # A bounded wall clock: a leaked handle must fail the job in minutes, never hold it for hours.
+        run: timeout --preserve-status 900 npm test
 
   audit:
     runs-on: ubuntu-latest
