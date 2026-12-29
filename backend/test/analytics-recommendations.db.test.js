@@ -64,6 +64,26 @@ async function participantFor(prisma, tag) {
   return id;
 }
 
+/**
+ * Wrap a test's cleanup so the migrator connection and the app pool close even when a step inside
+ * throws. A leaked socket keeps the runner's event loop alive after every test reported, which is
+ * what turned one failed assertion into an hour-long stall (03385a56).
+ * @param {{end: () => Promise<void>}} migrator
+ * @param {{close: () => Promise<void>}} db
+ * @param {() => Promise<void>} body
+ * @returns {() => Promise<void>}
+ */
+function releaseAfter(migrator, db, body) {
+  return async () => {
+    try {
+      await body();
+    } finally {
+      await migrator.end().catch(() => {});
+      await db.close().catch(() => {});
+    }
+  };
+}
+
 /** Connect as the app role, or `null` with the reason. */
 async function database() {
   if (!process.env.DATABASE_URL_APP) return { db: null, reason: 'DATABASE_URL_APP is not set' };
@@ -184,14 +204,12 @@ test('analytics: reportable cells, zero_correct, TKP-free snapshot fields and th
   const migrator = await migratorConnection();
   /** @type {string[]} */
   const sessionIds = [];
-  t.after(async () => {
+  t.after(releaseAfter(migrator, db, async () => {
     await cleanup(migrator, prisma, { packageIds: [`pkg-${tag}`], configIds: [`cfg-${tag}`], sessionIds });
     await prisma.question.deleteMany({ where: { id: { startsWith: `q-${tag}-` } } }).catch(() => undefined);
     await prisma.competency.deleteMany({ where: { id: { startsWith: `TWK.${tag}` } } }).catch(() => undefined);
     await prisma.participant.deleteMany({ where: { id: { startsWith: `pt-${tag}` } } }).catch(() => undefined);
-    await migrator.end();
-    await db.close();
-  });
+  }));
 
   // A domain above the fixture's leaf, so the ANA-1 roll-up has an ancestor to emit.
   const parentId = `TWK.P${tag}`;
@@ -247,14 +265,12 @@ test('analytics: one answered TWK question is insufficient_data, three scored se
   const migrator = await migratorConnection();
   /** @type {string[]} */
   const sessionIds = [];
-  t.after(async () => {
+  t.after(releaseAfter(migrator, db, async () => {
     await cleanup(migrator, prisma, { packageIds: [`pkg-${tag}`], configIds: [`cfg-${tag}`], sessionIds });
     await prisma.question.deleteMany({ where: { id: { startsWith: `q-${tag}-` } } }).catch(() => undefined);
     await prisma.competency.deleteMany({ where: { id: { startsWith: `TWK.${tag}` } } }).catch(() => undefined);
     await prisma.participant.deleteMany({ where: { id: { startsWith: `pt-${tag}` } } }).catch(() => undefined);
-    await migrator.end();
-    await db.close();
-  });
+  }));
   const participantId = await participantFor(prisma, tag);
   const f = await fixture(prisma, { tag, questionCount: 1 });
   await approveConfig(prisma, f.configId, { configId: f.configId, acknowledgedWarnings: ACKS }, new Date().toISOString());
@@ -281,14 +297,12 @@ test('analytics: trend needs three sessions of one triple, and stays insufficien
   const migrator = await migratorConnection();
   /** @type {string[]} */
   const sessionIds = [];
-  t.after(async () => {
+  t.after(releaseAfter(migrator, db, async () => {
     await cleanup(migrator, prisma, { packageIds: [`pkg-${tag}`], configIds: [`cfg-${tag}`], sessionIds });
     await prisma.question.deleteMany({ where: { id: { startsWith: `q-${tag}-` } } }).catch(() => undefined);
     await prisma.competency.deleteMany({ where: { id: { startsWith: `TWK.${tag}` } } }).catch(() => undefined);
     await prisma.participant.deleteMany({ where: { id: { startsWith: `pt-${tag}` } } }).catch(() => undefined);
-    await migrator.end();
-    await db.close();
-  });
+  }));
   const participantId = await participantFor(prisma, tag);
   const f = await fixture(prisma, { tag, questionCount: 5 });
   await approveConfig(prisma, f.configId, { configId: f.configId, acknowledgedWarnings: ACKS }, new Date().toISOString());
@@ -327,13 +341,11 @@ test('recommendations: drill creates a startable latihan submateri package + ses
   const sessionIds = [];
   /** @type {string[]} */
   const drillPackageIds = [];
-  t.after(async () => {
+  t.after(releaseAfter(migrator, db, async () => {
     await cleanup(migrator, prisma, { packageIds: [`pkg-${tag}`, ...drillPackageIds], configIds: [`cfg-${tag}`], sessionIds });
     await prisma.question.deleteMany({ where: { id: { startsWith: `q-${tag}-` } } }).catch(() => undefined);
     await prisma.competency.deleteMany({ where: { id: { startsWith: `TWK.${tag}` } } }).catch(() => undefined);
-    await migrator.end();
-    await db.close();
-  });
+  }));
   const f = await fixture(prisma, { tag, questionCount: 3 });
 
   const { registerAnalyticsRoutes } = await import('../src/routes/analytics.js');
@@ -391,7 +403,7 @@ test('recommendations: materialOffer returns all three union states', { skip: SK
   const tag = taxonomyTag('ANE');
   const migrator = await migratorConnection();
   const materialIds = [];
-  t.after(async () => {
+  t.after(releaseAfter(migrator, db, async () => {
     await cleanup(migrator, prisma, { packageIds: [], configIds: [], sessionIds: [] });
     await prisma.material.deleteMany({ where: { id: { in: materialIds } } }).catch(() => undefined);
     await migrator.client.query(
@@ -399,9 +411,7 @@ test('recommendations: materialOffer returns all three union states', { skip: SK
       [materialIds],
     ).catch(() => undefined);
     await prisma.competency.deleteMany({ where: { id: { startsWith: `TWK.${tag}` } } }).catch(() => undefined);
-    await migrator.end();
-    await db.close();
-  });
+  }));
 
   const competencyId = `TWK.${tag}-${randomUUID().slice(0, 8)}`;
   const parentId = `TWK.P${tag}`;
@@ -456,7 +466,7 @@ test('analytics: a snapshot with two version triples never averages across them'
   const migrator = await migratorConnection();
   /** @type {string[]} */
   const sessionIds = [];
-  t.after(async () => {
+  t.after(releaseAfter(migrator, db, async () => {
     await cleanup(migrator, prisma, {
       packageIds: [`pkg-${tag}A`, `pkg-${tag}B`],
       configIds: [`cfg-${tag}A`, `cfg-${tag}B`],
@@ -466,9 +476,7 @@ test('analytics: a snapshot with two version triples never averages across them'
     await prisma.question.deleteMany({ where: { id: { startsWith: `q-${tag}B-` } } }).catch(() => undefined);
     await prisma.competency.deleteMany({ where: { id: { startsWith: `TWK.${tag}` } } }).catch(() => undefined);
     await prisma.participant.deleteMany({ where: { id: { startsWith: `pt-${tag}` } } }).catch(() => undefined);
-    await migrator.end();
-    await db.close();
-  });
+  }));
 
   const participantId = await participantFor(prisma, tag);
   const fA = await fixture(prisma, { tag: `${tag}A`, questionCount: 5 });
@@ -519,16 +527,14 @@ test('analytics: trend ignores sessions from other version triples', { skip: SKI
   const configIds = [];
   /** @type {string[]} */
   const packageIds = [];
-  t.after(async () => {
+  t.after(releaseAfter(migrator, db, async () => {
     await cleanup(migrator, prisma, { packageIds, configIds, sessionIds });
     for (const prefix of ['A', 'B']) {
       await prisma.question.deleteMany({ where: { id: { startsWith: `q-${tag}${prefix}-` } } }).catch(() => undefined);
     }
     await prisma.competency.deleteMany({ where: { id: { startsWith: `TWK.${tag}` } } }).catch(() => undefined);
     await prisma.participant.deleteMany({ where: { id: { startsWith: `pt-${tag}` } } }).catch(() => undefined);
-    await migrator.end();
-    await db.close();
-  });
+  }));
 
   // One competency shared by both fixtures, so the trend scope covers sessions from both triples.
   const participantId = await participantFor(prisma, tag);
