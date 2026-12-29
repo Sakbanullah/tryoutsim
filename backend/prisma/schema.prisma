@@ -507,10 +507,12 @@ model PackageVersion {
 }
 
 model ObservedQuestionHistory {
-  questionId     String @id
+  participantId  String @default("")
+  questionId     String
   lastAnsweredAt String?
   answerCount    Int
 
+  @@id([participantId, questionId])
   @@map("observed_question_history")
 }
 

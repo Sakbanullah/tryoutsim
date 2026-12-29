@@ -72,16 +72,18 @@ async function eligibleQuestions(prisma, definition) {
 }
 
 /**
- * Answered-before index for a set of question ids (§4.2 partition).
+ * Answered-before index for one learner's set of question ids (§4.2 partition). The index is keyed by
+ * participant: another learner's attempt must never make a question read as "seen" here (SEC-14).
  * @param {import('../generated/prisma/client.ts').PrismaClient} prisma
  * @param {string[]} questionIds
+ * @param {string | null} participantId the session's owner, `null` for the pre-participant bucket
  * @returns {Promise<Map<string, {lastAnsweredAt: string | null, answerCount: number}>>}
  */
-async function answeredHistory(prisma, questionIds) {
+async function answeredHistory(prisma, questionIds, participantId = null) {
   if (questionIds.length === 0) return new Map();
   const rows = await prisma.$queryRaw`
     SELECT "questionId", "lastAnsweredAt", "answerCount" FROM "observed_question_history"
-    WHERE "questionId" = ANY(${questionIds}::text[])`;
+    WHERE "participantId" = ${participantId ?? ''} AND "questionId" = ANY(${questionIds}::text[])`;
   return new Map(rows.map((row) => [row.questionId, { lastAnsweredAt: row.lastAnsweredAt, answerCount: row.answerCount }]));
 }
 
@@ -248,6 +250,43 @@ function testsOf(definition) {
 }
 
 /**
+ * Select an exact curated roster in its authored order, under the same rules the drawn roster follows
+ * (PACKAGE_SPECIFICATION §4): a repeated id counts once, a question outside the definition's tests is
+ * never seated, and each test the definition draws must reach its count — a short test is a shortfall
+ * named after the test, never after a question id (SEC-13).
+ * @param {import('../generated/prisma/client.ts').PrismaClient} prisma
+ * @param {object} definition the package definition
+ * @param {object} config the resolved `exam_config` row
+ * @param {string[]} ids the pinned ids, already truncated to the roster cap
+ * @returns {Promise<{selected: object[], repeatCount: number, required: number, eligible: number, shortfall: {test: string, required: number, eligible: number}[]}>}
+ */
+async function selectPinnedRoster(prisma, definition, config, ids, participantId) {
+  // First occurrence wins: a duplicated id may not occupy two slots (PF-00 rejects a duplicate roster).
+  const uniqueIds = [...new Set(ids)];
+  const rows = await prisma.$queryRaw`
+    SELECT q."id" AS "questionId", q."test", q."competencyId", q."optionsJson", q."answerKeyJson",
+           q."contentVersion" AS "version", q."contentHash", q."stem", q."assetJson",
+           q."difficultyAiInitial", q."provenanceJson"
+    FROM "question" q
+    WHERE q."id" = ANY(${uniqueIds}::text[]) AND q."lifecycle" = 'active' AND q."dynamicEligible" = 1
+    ORDER BY array_position(${uniqueIds}::text[], q."id")`;
+  const allowed = testsOf(definition);
+  const expected = definition.kind === 'full_simulation'
+    ? { TWK: config.twkCount, TIU: config.tiuCount, TKP: config.tkpCount }
+    : { [allowed[0]]: definition.itemCount ?? uniqueIds.length };
+  // A pin outside the definition's tests is not seated, so its test cannot fill and the shortfall says so.
+  const selected = rows.filter((row) => allowed.includes(row.test));
+  const shortfall = [];
+  for (const test of allowed) {
+    const filled = selected.filter((row) => row.test === test).length;
+    if (filled < (expected[test] ?? 0)) shortfall.push({ test, required: expected[test], eligible: filled });
+  }
+  const history = await answeredHistory(prisma, selected.map((row) => row.questionId), participantId);
+  const repeatCount = selected.filter((row) => history.has(row.questionId)).length;
+  return { selected, repeatCount, required: uniqueIds.length, eligible: rows.length, shortfall };
+}
+
+/**
  * The roster for one definition (PACKAGE_SPECIFICATION §4). A full simulation must be the SKD it claims to be: its
  * questions are partitioned by test and each test fills `counts[test]` from the config that backs the package. A
  * stock short in any test starts nothing (`409 shortfall`) instead of a shorter exam; a repeat under
@@ -258,9 +297,13 @@ function testsOf(definition) {
  * @returns {Promise<{selected: object[], repeatCount: number, required: number, eligible: number, shortfall?: {test: string, required: number, eligible: number}[]}>}
  *   `shortfall` is present only for a full simulation; it is empty when every test is filled
  */
-export async function planRoster(prisma, definition, config) {
+export async function planRoster(prisma, definition, config, participantId = null) {
+  if (Array.isArray(definition.questionIds) && definition.questionIds.length > 0) {
+    const ids = definition.questionIds.slice(0, Math.min(definition.itemCount ?? definition.questionIds.length, MAX_ROSTER));
+    return selectPinnedRoster(prisma, definition, config, ids, participantId);
+  }
   const eligible = await eligibleQuestions(prisma, definition);
-  const history = await answeredHistory(prisma, eligible.map((q) => q.questionId));
+  const history = await answeredHistory(prisma, eligible.map((q) => q.questionId), participantId);
   const required = definition.itemCount ?? 0;
   if (definition.kind !== 'full_simulation') {
     const { selected, repeatCount } = selectRoster(eligible, required, definition.repeatPolicy, history);
@@ -300,7 +343,7 @@ export async function createSession(prisma, { pkg, version }, mode, nowIso, part
 
   // The roster follows the config the session will bind, so the config is resolved first (it is also frozen below).
   const { config, resolution: configResolution } = await resolveConfig(prisma, version);
-  const plan = await planRoster(prisma, definition, config);
+  const plan = await planRoster(prisma, definition, config, participantId);
   if (plan.selected.length === 0) {
     throw new AppError('CONFLICT', 'No eligible question can fill this package.', {
       resource: 'package',
@@ -717,15 +760,15 @@ async function recordAnsweredHistory(tx, rows) {
   // Derived, not incremented (DATABASE_SCHEMA "rebuilt on demand"): the row is recomputed from every submitted
   // answer sheet, so a retried or repeated finalisation cannot inflate the count (AUD-119).
   await tx.$executeRaw`
-    INSERT INTO "observed_question_history" ("questionId", "lastAnsweredAt", "answerCount")
-    SELECT a."questionId", max(s."submittedAt"), count(*)::int
+    INSERT INTO "observed_question_history" ("participantId", "questionId", "lastAnsweredAt", "answerCount")
+    SELECT coalesce(s."participantId", ''), a."questionId", max(s."submittedAt"), count(*)::int
     FROM "answer_sheet" a
     JOIN "session" s ON s."id" = a."sessionId"
     WHERE a."questionId" IN (SELECT value FROM jsonb_array_elements_text(${JSON.stringify(answered)}::jsonb))
       AND a."selectedOption" IS NOT NULL
       AND s."status" = 'submitted'
-    GROUP BY a."questionId"
-    ON CONFLICT ("questionId") DO UPDATE SET
+    GROUP BY 1, a."questionId"
+    ON CONFLICT ("participantId", "questionId") DO UPDATE SET
       "lastAnsweredAt" = EXCLUDED."lastAnsweredAt",
       "answerCount" = EXCLUDED."answerCount"
   `;
