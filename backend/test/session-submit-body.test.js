@@ -100,7 +100,7 @@ async function fixture(prisma, tag) {
   const version = await prisma.packageVersion.create({
     data: {
       packageId: `pkg-${tag}`, version: 1, titleId: `paket ${tag}`, createdAt: new Date().toISOString(),
-      definitionJson: JSON.stringify({ kind: 'subtest', test: 'TWK', itemCount: 3 }),
+      definitionJson: JSON.stringify({ kind: 'subtest', test: 'TWK', itemCount: 3, competencyIds: [`TWK.${tag}`] }),
       examConfigId: `cfg-${tag}`, examConfigVersion: configVersion,
     },
   });

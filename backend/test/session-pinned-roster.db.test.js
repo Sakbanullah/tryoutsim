@@ -34,6 +34,13 @@ async function database() {
  */
 async function fixture(prisma, { tag, questionIds, itemCount }) {
   const ids = { twk: [`q-${tag}-0`, `q-${tag}-1`], tiu: `q-${tag}-tiu` };
+  // The competencies come first: `question.competencyId` is a foreign key.
+  await prisma.competency.create({
+    data: { id: `TWK.${tag}`, test: 'TWK', label: 'uji', goal: 'uji', tier: 'EVIDENCE-BACKED-NOT-CPNS-2026', parentId: null },
+  });
+  await prisma.competency.create({
+    data: { id: `TIU.${tag}`, test: 'TIU', label: 'uji', goal: 'uji', tier: 'EVIDENCE-BACKED-NOT-CPNS-2026', parentId: null },
+  });
   for (const [index, id] of ids.twk.entries()) {
     await prisma.question.create({
       data: {
@@ -53,12 +60,6 @@ async function fixture(prisma, { tag, questionIds, itemCount }) {
       explanation: 'e', difficultyAiInitial: 'easy', lifecycle: 'active', dynamicEligible: 1,
       provenanceJson: JSON.stringify({ kind: 'human' }), contentHash: `h-${tag}-tiu`, taxonomyVersion: '2026', contentVersion: 1,
     },
-  });
-  await prisma.competency.create({
-    data: { id: `TWK.${tag}`, test: 'TWK', label: 'uji', goal: 'uji', tier: 'EVIDENCE-BACKED-NOT-CPNS-2026', parentId: null },
-  });
-  await prisma.competency.create({
-    data: { id: `TIU.${tag}`, test: 'TIU', label: 'uji', goal: 'uji', tier: 'EVIDENCE-BACKED-NOT-CPNS-2026', parentId: null },
   });
   await prisma.examConfig.create({
     data: {
@@ -80,6 +81,7 @@ async function fixture(prisma, { tag, questionIds, itemCount }) {
 
 /** Remove everything a case created, in foreign-key order. */
 async function cleanup(prisma, tag) {
+  await prisma.packageVersion.deleteMany({ where: { packageId: { startsWith: `pkg-${tag}` } } }).catch(() => undefined);
   for (const prefix of ['q-', 'TWK.', 'TIU.', 'cfg-', 'pkg-']) {
     const table = { 'q-': 'question', 'TWK.': 'competency', 'TIU.': 'competency', 'cfg-': 'examConfig', 'pkg-': 'package' }[prefix];
     const column = { question: 'id', competency: 'id', examConfig: 'id', package: 'id' }[table];
