@@ -108,7 +108,7 @@ function lockedJobUpdate(tx, jobId, data) {
  * @param {GenerationSeams} deps.seams
  * @param {() => Promise<import('../domain/routing.js').Routing>} deps.loadRouting
  */
-export function createGenerationService({ prisma, seams, loadRouting }) {
+export function createGenerationService({ prisma, seams, loadRouting, logger = console }) {
   /** Jobs this process runs now, so a retry or a second start cannot double-run one. */
   const active = new Set();
   /** Creation is serialized so the quota read and the insert cannot interleave (AUD-14, single-process target). */
