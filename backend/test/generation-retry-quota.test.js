@@ -28,12 +28,12 @@ function fakePrisma({ active, today }) {
     writes,
     generationJob: {
       ...empty(),
-      findUnique: async ({ where }) => (where.id === 'job-1' ? { id: 'job-1', status: 'failed', workflowVersion: 'legacy_v1', providerId: 'p-1', taskModel: 'm-1', partial: 1 } : null),
+      findUnique: async ({ where }) => (where.id === 'job-1' ? { id: 'job-1', status: 'failed', workflowVersion: 'reviewed_v1', providerId: 'p-1', taskModel: 'm-1', difficultyPlanJson: JSON.stringify({ difficulty: 'medium' }), competencyIdsJson: JSON.stringify(['TWK.PILAR_NEGARA']), count: 1, partial: 1 } : null),
       count: async ({ where }) => (where.status?.in === undefined ? today : active),
       findFirst: async () => null,
     },
     provider: { ...empty(), findUnique: async () => ({ id: 'p-1', testedAt: '2026-12-26T00:00:00.000Z', defaultModel: 'm-1' }) },
-    generationBatch: empty(),
+    generationAttempt: { ...empty(), findMany: async () => [] },
     $executeRawUnsafe: async (sql, id, ...values) => {
       writes.push({ sql, id, values });
       return 1;

@@ -220,8 +220,6 @@ export function createPurgeService({ pool, isJobRunning = () => false, logger = 
             [jobIds, LIVE_JOB_STATUSES],
           );
         }
-        // `generation_batch` cascades from its job; the explicit delete keeps the reported count honest.
-        await remove(tx, `DELETE FROM "generation_batch" WHERE "jobId" = ANY($1::text[])`, [jobIds]);
         return remove(tx, `DELETE FROM "generation_job" WHERE id = ANY($1::text[])`, [jobIds]);
       },
     });

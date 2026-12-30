@@ -77,9 +77,7 @@ flowchart TD
    ([GENERATION_JOBS.md](../backend/GENERATION_JOBS.md) §1,
    [NOTIFICATION_SPECIFICATION.md](../backend/NOTIFICATION_SPECIFICATION.md) §2).
 
-Legacy jobs created before this workflow keep the old batch runner
-([GENERATION_JOBS.md](../backend/GENERATION_JOBS.md) §7). New jobs record
-`workflowVersion = 'reviewed_v1'`.
+All jobs record `workflowVersion = 'reviewed_v1'`.
 
 ## 2. Provenance on arrival
 

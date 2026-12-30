@@ -393,7 +393,7 @@ type GenerationRequest = {
 
 type GenerationJob = {             // backend `JobReport`/`GenerationJobSummary` — GENERATION_JOBS §3, API_SPECIFICATION §7.8
   jobId: string
-  workflowVersion: 'legacy' | 'reviewed_v1'
+  workflowVersion: 'reviewed_v1'
   status: 'queued' | 'running' | 'completed' | 'failed' | 'interrupted'   // no cancel/pause state (GENERATION_JOBS §2)
   requested: number        // slots planned (= count)
   created: number          // generator returned a candidate
@@ -434,10 +434,8 @@ type GenerationAttempt = {
 }
 ```
 
-A job created before `reviewed_v1` (`workflowVersion: 'legacy'`) keeps the batch-shaped report of
-[GENERATION_JOBS](../backend/GENERATION_JOBS.md) §7 — only there do per-batch `produced` / `rejected` /
-`unparsed` counts exist. `unparsed` is **not** a `reviewed_v1` field. Count semantics, the review gate and
-the partial-result rules are canonical in [GENERATION_JOBS](../backend/GENERATION_JOBS.md) §1–§3 and
+`unparsed` is **not** a `reviewed_v1` field. Count semantics, the review gate and the partial-result rules
+are canonical in [GENERATION_JOBS](../backend/GENERATION_JOBS.md) §1–§3 and
 [API_SPECIFICATION](../backend/API_SPECIFICATION.md) §7.8 and are not restated here.
 
 `Provenance`, `ReviewHistory` and `ValidationRecord` are imported verbatim from

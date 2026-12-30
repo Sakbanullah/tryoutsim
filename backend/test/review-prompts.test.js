@@ -5,7 +5,6 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { QUESTION_PROMPT as QUESTION_V2, buildQuestionMessages as buildV2 } from '../src/prompts/question.v2.js';
 import { QUESTION_PROMPT, buildQuestionMessages } from '../src/prompts/question.v3.js';
 import { QUESTION_PROMPT as QUESTION_V4, buildQuestionMessages as buildV4 } from '../src/prompts/question.v4.js';
 import {
@@ -44,10 +43,9 @@ const solver = {
 
 const competency = { id: 'c1', label: 'Aritmetika', goal: 'Menghitung penjumlahan dasar', test: 'TIU' };
 
-test('question prompt v3 is a new version; v2 is unchanged', () => {
+test('question prompt v3 is a previous version of the same template id', () => {
   assert.equal(QUESTION_PROMPT.id, 'question.twk_2026');
   assert.equal(QUESTION_PROMPT.version, '3');
-  assert.equal(QUESTION_V2.version, '2');
 });
 
 test('question prompt v4 requires optionRationale and a structured visualSpec', () => {

@@ -386,11 +386,10 @@ model GenerationJob {
   quarantinedCount    Int
   partial             Int
   difficultyPlanJson  String?
-  workflowVersion     String @default("legacy")
+  workflowVersion     String @default("reviewed_v1")
   createdAt           String
 
   provider Provider @relation(fields: [providerId], references: [id], onDelete: Restrict)
-  batches  GenerationBatch[]
   attempts GenerationAttempt[]
 
   @@index([createdAt])
@@ -425,19 +424,6 @@ model GenerationAttempt {
 
   @@unique([jobId, slotIndex, attemptNo, kind])
   @@map("generation_attempt")
-}
-
-model GenerationBatch {
-  id                String @id
-  jobId             String
-  status            String
-  failureCategory   String?
-  rawResponseRef    String?
-  draftQuestionIds  String
-
-  job GenerationJob @relation(fields: [jobId], references: [id], onDelete: Cascade)
-
-  @@map("generation_batch")
 }
 
 model Notification {

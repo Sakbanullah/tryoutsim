@@ -142,9 +142,9 @@ Version 4 removes the two places where model prose and model geometry could disa
 | `visualSpec` | Closed vocabulary only: `kind: "shape_sequence"`, 2–10 `sequence` glyphs, five `options` glyphs, and an `answer`. The server renders it; the model's `answer` is a cross-check, never read by the renderer. The glyph list and V-17 are canonical in [QUESTION_SVG_ASSET_SPECIFICATION.md](../examination/QUESTION_SVG_ASSET_SPECIFICATION.md) §3 |
 | `assets`, `stemAsset`, `optionAssets` | Forbidden in a v4 response. Raw model SVG is refused (`raw_svg_not_allowed`); only the server renderer produces assets |
 
-The v4 prompt keeps the v3 difficulty anchors and regeneration block. A legacy v2/v3 path remains
-selectable only for a job whose recorded `promptVersion` ends in `3`/`2`; new reviewed jobs record
-`question.twk_2026@4`.
+The v4 prompt keeps the v3 difficulty anchors and regeneration block. New jobs record
+`question.twk_2026@4`; the v3 prompt stays only for a job already recorded at `@3` when
+v4 was introduced.
 
 ## 4. Fallback when JSON mode unsupported
 

@@ -94,12 +94,9 @@ composes `explanation` from `optionRationale`; the renderer, not the model, prod
 model's raw explanation and raw SVG are never trusted. A v3 job in flight keeps the v3 contract and
 skips AI-09/AI-10 and V-15a/b/c; the v4 job uses them ([QUESTION_GENERATION.md](./QUESTION_GENERATION.md) §5).
 
-**Outcome mapping.** In the `reviewed_v1` workflow these checks are part of the technical validation that
-follows a reviewer PASS: a failure records `technical_reject` on the attempt and the slot regenerates
-([GENERATION_JOBS.md](../backend/GENERATION_JOBS.md) §4). In legacy
-jobs an item the shape checks cannot identify (AI-02) is counted `unparsed`, and a recognisable question
-that violates a blocking rule is `rejected` with the check id; those two words belong to the legacy
-report only ([QUESTION_GENERATION.md](./QUESTION_GENERATION.md) §4 and §6).
+**Outcome mapping.** These checks are part of the technical validation that follows a reviewer PASS:
+a failure records `technical_reject` on the attempt and the slot regenerates
+([GENERATION_JOBS.md](../backend/GENERATION_JOBS.md) §4).
 
 **One candidate never blocks another.** Each slot is validated and stored on its own; a refused
 attempt leaves no question row behind ([QUESTION_GENERATION.md](./QUESTION_GENERATION.md) §3).

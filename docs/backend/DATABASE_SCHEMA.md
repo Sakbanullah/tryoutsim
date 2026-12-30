@@ -359,7 +359,7 @@ orphaned key, which is the leak class NFR-7 forbids:
   job is `queued`/`running` (403-style `409 CONFLICT` at the endpoint). The ERD states the rule in
   one line; the schema owns the detail here.
 
-### `generation_job` / `generation_batch` / `generation_attempt`
+### `generation_job` / `generation_attempt`
 
 | column | type | notes |
 |---|---|---|
@@ -367,14 +367,10 @@ orphaned key, which is the leak class NFR-7 forbids:
 | `generation_job.competencyIdsJson`, `count`, `status` | TEXT/INT/TEXT | `status` ∈ the five statuses of [GENERATION_JOBS](./GENERATION_JOBS.md) §2 |
 | `generation_job.providerId`, `taskModel`, `promptVersion` | TEXT | |
 | `generation_job.producedCount`, `quarantinedCount`, `partial` | INT | partial output is reported, never discarded (§3 there) |
-| `generation_job.difficultyPlanJson` | TEXT (nullable) | the planned slots of a `reviewed_v1` job (`[{slotIndex, competencyId, difficulty, agent, replacesSlotIndex?}]`); `NULL` for legacy jobs |
-| `generation_job.workflowVersion` | TEXT NOT NULL, default `'legacy'` | `'legacy'` \| `'reviewed_v1'`; new jobs are `reviewed_v1` ([GENERATION_JOBS](./GENERATION_JOBS.md) §7) |
-| `generation_batch.jobId` | TEXT FK | legacy jobs only |
-| `generation_batch.status`, `failureCategory` | TEXT | `completed` \| `failed` \| `interrupted`; one batch → N drafts |
-| `generation_batch.rawResponseRef` | TEXT (nullable) | **scrubbed** provider response, kept for inspection |
-| `generation_batch.draftQuestionIds` | TEXT | array of `question.id` |
+| `generation_job.difficultyPlanJson` | TEXT (nullable) | the planned slots (`[{slotIndex, competencyId, difficulty, agent, replacesSlotIndex?}]`) |
+| `generation_job.workflowVersion` | TEXT NOT NULL, default `'reviewed_v1'` | always `'reviewed_v1'` ([GENERATION_JOBS](./GENERATION_JOBS.md) §1) |
 
-### `generation_attempt` (append-only, `reviewed_v1`)
+### `generation_attempt` (append-only)
 
 One row per attempt event; **append-only by rule** — no route updates or deletes an attempt, and the
 unique key below makes a crash-retry idempotent. The only removal is the job-deletion FK cascade. It is
@@ -407,9 +403,9 @@ the durable log from which each slot's next action is derived
 for a slot is impossible. `questionId` is not a FK: a generated question may later be archived, and the
 event log is history, not a live reference.
 
-Job persistence shape ([GENERATION_JOBS](./GENERATION_JOBS.md) §6): `reviewed_v1` uses
-`generation_job` + `generation_attempt`; legacy jobs keep `generation_job` + `generation_batch`. Restart
-and crash recovery derive slot state from the attempt log ([GENERATION_JOBS](./GENERATION_JOBS.md) §5).
+Job persistence shape ([GENERATION_JOBS](./GENERATION_JOBS.md) §6):
+`generation_job` + `generation_attempt`. Restart and crash recovery derive slot state
+from the attempt log ([GENERATION_JOBS](./GENERATION_JOBS.md) §5).
 
 ### `notification`
 
@@ -524,12 +520,11 @@ change together in one commit.
 | C-16 | `provider.preset` | 4 values |
 | C-17 | `secret_ref.storeKind` | 3 values |
 | C-18 | `generation_job.status` | 5 values |
-| C-19 | `generation_batch.status` | 3 values |
 | C-20 | `notification.severity` · `type` | 4 values / [NOTIFICATION_SPECIFICATION](./NOTIFICATION_SPECIFICATION.md) §2 |
 | C-21 | `backup_record.mode` · `status` | 2 / 2 values |
 | C-22 | `package.mode` · `source` | 2 / 3 values |
 | C-23 | `material.contentType` · `status` | 6 / 3 values |
-| C-24 | `generation_job.workflowVersion` | `legacy` \| `reviewed_v1`, NOT NULL default `legacy` |
+| C-24 | `generation_job.workflowVersion` | `reviewed_v1`, NOT NULL default `reviewed_v1` |
 | C-25 | `generation_attempt.kind` · `agent` · `difficulty` · `decision` | 6 / 2 / 3 / `pass`\|`reject`\|NULL values (§2 `generation_attempt`) |
 
 ### 3.2 Bounds and pairings
@@ -581,7 +576,7 @@ which a restore may set. Each forbids `UPDATE`, `DELETE` and `TRUNCATE` on its t
 | T-13 | `thresholds` | INSERT | UPDATE, DELETE once the owning config version is historical |
 
 **No trigger** on `question`, `exam_config`, `provider`, `notification`, `backup_record`, `generation_job`,
-`generation_batch`, `package`, `material`, `observed_question_history`, `ai_routing`, `secret_ref`,
+`package`, `material`, `observed_question_history`, `ai_routing`, `secret_ref`,
 `competency`, `basis_ref` — these legitimately update, and their history constraints are version rows or
 business rules.
 

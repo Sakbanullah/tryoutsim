@@ -33,10 +33,10 @@ function fakePrisma() {
     },
     generationJob: {
       create: async ({ data }) => {
-        jobs.set(data.id, { workflowVersion: 'legacy', difficultyPlanJson: null, ...data });
+        jobs.set(data.id, { workflowVersion: 'reviewed_v1', ...data });
         return data;
       },
-      findUnique: async ({ where }) => (jobs.has(where.id) ? { ...jobs.get(where.id), batches: [] } : null),
+      findUnique: async ({ where }) => (jobs.has(where.id) ? { ...jobs.get(where.id) } : null),
       findMany: async () => [...jobs.values()].map((job) => ({ ...job })),
       // The quota reads (AUD-14): status membership and a `createdAt` lower bound, which is all `assertJobQuota` asks.
       count: async ({ where = {} } = {}) => [...jobs.values()].filter((job) => {
@@ -52,10 +52,6 @@ function fakePrisma() {
         jobs.set(where.id, row);
         return row;
       },
-    },
-    generationBatch: {
-      findMany: async () => [],
-      deleteMany: async () => ({ count: 0 }),
     },
     generationAttempt: {
       create: async ({ data }) => {

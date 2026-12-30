@@ -214,8 +214,8 @@ erDiagram
     text id PK
     text providerId FK
     text status "queued/running/completed/failed/interrupted"
-    text workflowVersion "legacy or reviewed_v1"
-    text difficultyPlanJson "nullable - reviewed_v1 slot plan"
+    text workflowVersion "reviewed_v1"
+    text difficultyPlanJson "nullable - slot plan"
     int producedCount
     int quarantinedCount
   }

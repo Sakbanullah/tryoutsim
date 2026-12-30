@@ -459,8 +459,7 @@ Canonical lifecycle: [GENERATION_JOBS.md](./GENERATION_JOBS.md). Pipeline:
 | Provider | the global default model (`ai_routing`), task `question`; the two generator agents are the same model with separate contexts, never two providers |
 
 **`GET /generation-jobs/:id`** — `200` with `GenerationJobSummary` + `questions[]` (stored only);
-`404`. Legacy jobs (`workflowVersion: "legacy"`) keep the batch-shaped report of
-[GENERATION_JOBS.md](./GENERATION_JOBS.md) §7.
+`404`.
 
 ```ts
 type GenerationJobSummary = {

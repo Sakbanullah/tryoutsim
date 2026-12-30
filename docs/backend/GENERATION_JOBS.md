@@ -3,8 +3,7 @@
 Canonical source for the question-generation **job lifecycle and execution model**, and for how a job
 behaves across navigation, browser close and app restart. The AI-output pipeline (plan → generate →
 review → validate → store) is [QUESTION_GENERATION.md](../ai/QUESTION_GENERATION.md); this file is the
-**backend job** that runs it. New jobs run workflow `reviewed_v1`; pre-existing jobs keep the legacy
-batch runner (§7).
+**backend job** that runs it. All jobs run workflow `reviewed_v1`.
 
 ---
 
@@ -89,7 +88,7 @@ type JobStatus = 'queued' | 'running' | 'completed' | 'failed' | 'interrupted';
 ```ts
 type JobReport = {
   jobId: string;
-  workflowVersion: 'legacy' | 'reviewed_v1';
+  workflowVersion: 'reviewed_v1';
   status: JobStatus;
   requested: number;            // original slots planned (= count)
   created: number;              // generator returned a candidate (generated events)
@@ -183,8 +182,7 @@ Rules:
 ## 6. Persistence shape
 
 `generation_job` (job row, status, counters, `workflowVersion`, `difficultyPlanJson`, `createdAt`) and
-`generation_attempt` (the event log above). The legacy tables `generation_batch` remain for legacy jobs
-(§7). The shape is owned by [DATABASE_SCHEMA.md](./DATABASE_SCHEMA.md); the logical requirement here is
+`generation_attempt` (the event log above). The shape is owned by [DATABASE_SCHEMA.md](./DATABASE_SCHEMA.md); the logical requirement here is
 that **each slot is its own unit** — a question's row, its first version, its validation record and its
 `stored` event commit together, and a refused attempt leaves no question row behind. One slot's failure
 never rolls back another's.
@@ -195,15 +193,7 @@ starts are accepted in a rolling 24 hours counted from `createdAt`. Both refusal
 does not reset the allowance, and creation is serialized in the serving process so a double submit cannot slip
 between the count and the insert.
 
-## 7. Legacy jobs (`workflowVersion = 'legacy'`)
-
-Jobs created before `reviewed_v1` keep their original batch runner and their batch-shaped report: the
-backend still splits the request into batches sized by the model's `maxContextTokens`
-([AI_PROVIDER_ARCHITECTURE](../ai/AI_PROVIDER_ARCHITECTURE.md) §6) and validates each question
-technically on arrival. `generation_batch` rows stay readable; no `generation_attempt` row exists for a
-legacy job, and it is never migrated to `reviewed_v1`. New jobs always record `reviewed_v1`.
-
-## 8. Boundaries
+## 7. Boundaries
 
 - Pipeline stages and failure categories → [QUESTION_GENERATION.md](../ai/QUESTION_GENERATION.md).
 - Reviewer layers and prompt shapes → [AI_VALIDATION.md](../ai/AI_VALIDATION.md),

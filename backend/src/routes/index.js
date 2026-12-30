@@ -19,7 +19,7 @@ import { loadRouting } from '../repositories/routing.js';
 import { createGenerationService } from '../repositories/generation-job.js';
 import { createPurgeService, liveJobProbe } from '../repositories/purge.js';
 import { recordValidation, validateAndRecord } from '../repositories/question-validation.js';
-import { QUESTION_PROMPT } from '../prompts/question.v2.js';
+import { QUESTION_PROMPT } from '../prompts/question.v4.js';
 import { registerHealthRoutes } from './health.js';
 import { registerExamConfigRoutes } from './exam-configs.js';
 import { registerPackageRoutes } from './packages.js';
@@ -274,10 +274,10 @@ async function writeValidatedQuestion(tx, { question, competencyId, difficulty, 
  * and the prompt template.
  *
  * It lives here so `main.js` wires the same objects the tests do, and so the seams are stated
- * once: the legacy batch runner's `insertDraft` and the reviewed runner's `prepareDraft` /
- * `storeDraft` map a generated question onto D3's `insertQuestion` (`tx` is a Prisma transaction
- * client; the SQL goes through the same pool). `prepareDraft` reads only; `storeDraft` writes the
- * question, its validation record and the append-only `stored` event in one transaction.
+ * once: the reviewed runner's `prepareDraft` / `storeDraft` map a generated question onto D3's
+ * `insertQuestion` (`tx` is a Prisma transaction client; the SQL goes through the same pool).
+ * `prepareDraft` reads only; `storeDraft` writes the question, its validation record and the
+ * append-only `stored` event in one transaction.
  *
  * @param {{prisma: any, pool: import('pg').Pool, secretStore: any, installId: string,
  *   logger?: {info: Function, error: Function}, fetchImpl?: typeof fetch}} deps
@@ -296,32 +296,6 @@ export function createAiServices({ prisma, pool, secretStore, installId, logger 
         const row = await prisma.competency.findUnique({ where: { id: competencyId } });
         if (row === null) throw conflict('competency', 'not_found', 'The competency no longer exists.');
         return { competencyId: row.id, test: row.test, label: row.label, goal: row.goal };
-      },
-      /**
-       * Legacy batch seam (GENERATION_JOBS §4): store one generated question inside the
-       * caller's per-question transaction. It is written only when the shared validation run
-       * passes. A failed run returns `null`; the runner counts it `rejected` and writes no row.
-       */
-      insertDraft: async (prismaTx, { jobId, batchId, question, competencyId, index }) => {
-        void index;
-        if (typeof competencyId !== 'string' || competencyId === '') {
-          throw new TypeError(`insertDraft received no competencyId (got ${typeof competencyId}).`);
-        }
-        const provenance = {
-          kind: 'ai_generated',
-          providerId: question.providerId ?? null,
-          modelId: question.modelId ?? null,
-          promptTemplateId: QUESTION_PROMPT.id,
-          promptVersion: QUESTION_PROMPT.version,
-          generationId: jobId,
-          batchId,
-          generatedAt: nowIso(),
-        };
-        // Legacy rows keep the generator's own claim (the default was `medium`); new reviewed
-        // questions pass the planned slot difficulty to `storeDraft` instead.
-        const difficulty = question.difficultyAiInitial ?? 'medium';
-        const written = await writeValidatedQuestion(prismaTx, { question, competencyId, difficulty, provenance });
-        return written.record.result === 'pass' ? written.id : null;
       },
       /**
        * `reviewed_v1` technical pre-check: the same validation run, no locks and no writes.
