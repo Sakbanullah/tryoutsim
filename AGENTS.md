@@ -434,3 +434,20 @@ Before starting a task, assess its expected duration, complexity, dependencies, 
 - If subagents are unavailable, explain the limitation and proceed with the best practical alternative.
 
 **Default principle:** Do not make the main agent handle a large, time-consuming task alone when meaningful parallel delegation is possible.
+
+## Beacon automatic finding reporting
+
+When you find a valid bug, security issue, performance problem, UI/UX defect, or technical debt:
+
+1. Verify first. Report only when supported by code evidence, a failing test/build, or reproducible steps. Do not report guesses as confirmed bugs. Mark uncertainty in the description with `[confidence:suspected]`.
+2. Do not ask the user for permission for each report. Reporting must not block the main task.
+3. Load Beacon config from the environment. If `BEACON_API_BASE_URL`, `BEACON_PROJECT`, or `BEACON_AGENT_KEY` is missing, read `.env` at the repository root and use only `BEACON_API_BASE_URL`, `BEACON_PROJECT`, `BEACON_AGENT_KEY` from it. Never hardcode, log, print, or commit the key. Use HTTPS only. Never send passwords, tokens, secrets, private data, or credential values from this repository to Beacon.
+4. Before reporting, check local issues/PRs/conversation and any owner-authorized Beacon bug list already available. Skip duplicates. Beacon's agent API has no search/dedupe and no agent update endpoint, so do not use owner endpoints with the agent key.
+5. Send exactly this JSON shape:
+   `{"project":"<BEACON_PROJECT>","title":"<3-100 chars>","description":"<=1000 chars"}`
+   Omit `status`; Beacon defaults it to `open`. Do not send `source`, `Verified`, `Closed`, or unsupported fields.
+6. Because Beacon has no first-class fields for category, severity, source agent, evidence, root cause, reproduction, expected/actual behavior, technical impact, or confirmed/suspected, encode them compactly inside `description`, for example:
+   `[category:security] [severity:high] [confidence:confirmed] [source-agent:codex] [file:src/a.js:42] [repro:1. open X 2. submit Y] [expected:Z] [actual:500] [root-cause:undefined id] [impact:login blocked] [dedupe-key:sha256-prefix]`
+   Keep the whole description <=1000 chars and redact sensitive data.
+7. Store a local pending record and a dedupe key before POST. Retry only network errors, 5xx, and 429 using capped backoff. Only HTTP 201 with `bug.id` is success. Do not retry other 4xx. If the final outcome is unknown, keep the record pending and say the report status is unknown; never claim success and never blindly resend.
+8. Do not change finding status automatically. Beacon statuses are only `open`, `in_progress`, and `resolved`. New agent reports stay `open`. If a fix is found for an existing Beacon bug, hand the update to the owner; agents cannot update Beacon bugs with the agent key.
