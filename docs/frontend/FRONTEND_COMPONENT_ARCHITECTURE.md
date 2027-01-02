@@ -57,7 +57,7 @@ an option's weight (FRONTEND_RESULTS_ANALYTICS §2.2.1).
 | progres | `ProgresPage`, `CompetencyDetail`, `StudyPlan` | renders `AnalyticsSnapshot` verbatim |
 | lainnya | `LainnyaPage` | navigation index |
 | soal | `QuestionList`, `QuestionDetail`, `QuestionForm` | lifecycle actions, filters, manual create |
-| review | `ReviewQueue`, `ReportQueue` | report triage and quarantine |
+| review | `ReportQueue` | report triage and quarantine (manual sampling workflow withdrawn, AUD-95) |
 | materi | `MaterialList`, `MaterialDetail` | versions, sources, approval |
 | generasi | `GenerateSetup`, `JobProgress` | job polling, retry |
 | ai | `ProviderList`, `ProviderForm`, `RoutingForm` | masked key display, default + overrides |

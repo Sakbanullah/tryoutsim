@@ -218,7 +218,7 @@ When part 6 cannot be shown, the block states it plainly and keeps everything el
 The Product Owner decisions above close the behavioural side of R-A, R-B and R-C; what remains is technical.
 | # | Risk | Where it shows | Status |
 |---|---|---|---|
-| R-A | Explanation and frozen question could be shown together while describing different versions | §2.2.3 | **RESOLVED (behaviour, PO 2026-11-09)** — strict version matching; a mismatch hides the explanation. Remaining: **UNRESOLVED — TECHNICAL DESIGN REQUIRED** for the version-identity mechanism (E78-T4) |
+| R-A | Explanation and frozen question could be shown together while describing different versions | §2.2.3 | **RESOLVED (behaviour, PO 2026-11-09)** — strict version matching; a mismatch hides the explanation. Version-identity mechanism shipped (E78-T4 resolved) |
 | R-B | A TKP key with no justifications (older data) | Alasan cells empty + one sentence | **RESOLVED (behaviour, PO 2026-11-09)** — every option and weight render, the absence is stated, nothing is invented. Latihan-link resolution: **UNRESOLVED — TECHNICAL DESIGN REQUIRED** (T-02) |
 | R-C | A correct TWK/TIU answer whose re-keyed question would show a different answer's explanation | §2.2.3 | **RESOLVED** by the same rule as R-A: a re-key bumps the version, so the explanation is hidden |
 
