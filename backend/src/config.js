@@ -60,7 +60,10 @@ function integer(name, fallback) {
  * Pool values follow SCHEMA_CONTRACT_REVIEW §3: a bounded pool and a finite
  * connect timeout, because `pg`'s default connect timeout is "wait forever".
  *
- * @returns {{port: number, host: string, cookieSecure: boolean, backupDir: string, restoreDatabaseUrl: string | null, databaseUrl: string, pool: {max: number, connectionTimeoutMillis: number, statementTimeoutMs: number, idleInTransactionTimeoutMs: number}}}
+ * `prismaTransactionTimeoutMs` overrides Prisma's 5 s default for interactive transactions; the default
+ * is unchanged, but a network database needs a larger window than a loopback one (the DB test suite sets it).
+ *
+ * @returns {{port: number, host: string, cookieSecure: boolean, backupDir: string, restoreDatabaseUrl: string | null, databaseUrl: string, pool: {max: number, connectionTimeoutMillis: number, statementTimeoutMs: number, idleInTransactionTimeoutMs: number}, prismaTransactionTimeoutMs: number}}
  */
 export function loadConfig() {
   return {
@@ -83,5 +86,6 @@ export function loadConfig() {
       statementTimeoutMs: integer('PG_STATEMENT_TIMEOUT_MS', 30000),
       idleInTransactionTimeoutMs: integer('PG_IDLE_IN_TX_TIMEOUT_MS', 15000),
     },
+    prismaTransactionTimeoutMs: integer('PRISMA_TX_TIMEOUT_MS', 5000),
   };
 }

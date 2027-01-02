@@ -19,7 +19,10 @@ import { createPool } from './pool.js';
  */
 export function connect(config) {
   const pool = createPool({ ...config.pool, databaseUrl: config.databaseUrl });
-  const prisma = new PrismaClient({ adapter: new PrismaPg(pool) });
+  const prisma = new PrismaClient({
+    adapter: new PrismaPg(pool),
+    transactionOptions: { timeout: config.prismaTransactionTimeoutMs },
+  });
 
   return {
     prisma,
