@@ -19,7 +19,7 @@ import { loadConfig } from '../src/config.js';
 /** Default stock each subtest needs inside one SKD simulation (30/35/45), times a few parallel tryouts. */
 const TARGETS = { TWK: 150, TIU: 175, TKP: 225 };
 const REQUESTS_PER_MINUTE = 20;
-const JOB_SIZE = 5;
+const JOB_SIZE = 2;
 /** How many times one job is re-submitted after a rate-limit failure before the run stops. */
 const MAX_RATE_LIMIT_RETRIES = 5;
 
@@ -40,10 +40,20 @@ function parseArgs(argv) {
   };
 }
 
-/** The leaf competencies a test may draw from, from the seeded taxonomy. */
+/**
+ * The leaf competencies a test may draw from, from the seeded taxonomy: master data, not the leftovers a test run may
+ * have left behind. Only the alpha-numeric ids with an all-caps path are taxonomy leaves (`TWK.PILAR_NEGARA`,
+ * `TIU.NUMERIK.DERET`); a fixture competency (`TWK.d2s<digits>`) is never a prompt source.
+ * @param {import('../src/generated/prisma/client.ts').PrismaClient} prisma
+ * @param {string} test
+ * @returns {Promise<string[]>}
+ */
 async function leavesOf(prisma, test) {
   const rows = await prisma.competency.findMany({ where: { test }, include: { _count: { select: { children: true } } } });
-  return rows.filter((row) => row._count.children === 0).map((row) => row.id);
+  return rows
+    .filter((row) => row._count.children === 0)
+    .map((row) => row.id)
+    .filter((id) => /^[A-Z_]+(\.[A-Z_]+)+$/.test(id));
 }
 
 /** Eligible stock per test — `active` and `dynamicEligible`, the session predicate (PACKAGE_SPECIFICATION §4.1). */
@@ -95,7 +105,9 @@ try {
     const started = have;
     let created = 0;
     let rejected = 0;
+    let unparsed = 0;
     let limited = 0;
+    let emptyJobs = 0;
     console.log(`${test}: stock ${have}, target ${target}`);
     // Round-robin over the test's competencies so a refill is spread, not stacked on one leaf.
     let next = 0;
@@ -136,10 +148,15 @@ try {
       }
       created += report.created;
       rejected += report.rejected;
+      unparsed += report.unparsed;
+      // A job that stores nothing three runs in a row means the provider can no longer answer this competency: stop
+      // rather than burn the quota on repeat requests (the scorer sees what it stored, nothing else).
+      emptyJobs = report.created === 0 ? emptyJobs + 1 : 0;
+      if (emptyJobs >= 3) throw new Error(`${test}: three consecutive jobs stored nothing; stopping.`);
       have = (await stock(prisma))[test];
-      console.log(`${test}: job ${report.jobId} ${report.status} created ${report.created}/${report.requested}, rejected ${report.rejected}; stock ${have}/${target}`);
+      console.log(`${test}: job ${report.jobId} ${report.status} created ${report.created}/${report.requested}, rejected ${report.rejected}, unparsed ${report.unparsed}; stock ${have}/${target}`);
     }
-    summary[test] = { started, now: have, created, rejected, limited };
+    summary[test] = { started, now: have, created, rejected, unparsed, limited };
   }
   console.log('SUMMARY', JSON.stringify(summary));
 } finally {
