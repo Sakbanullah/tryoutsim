@@ -47,3 +47,16 @@ graphify-out/
 # local backup archives and scratch output
 backups/
 tmp-backups/
+
+# QA scratch — generation runs, verification scripts and screenshots (local only)
+qa-generated/
+qa-*.mjs
+qa-*.cjs
+qa-*.js
+qa-*.png
+qa-*.html
+frontend/tsconfig.tsbuildinfo
+
+# Local copies of public regulatory instruments used as evidence
+/*.pdf
+/*.txt
