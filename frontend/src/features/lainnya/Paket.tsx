@@ -7,9 +7,9 @@ import { BackLink } from '../../shell/Layout'
 import { useApi } from '../shared/useApi'
 import type { Load } from '../shared/useApi'
 import { formatDate } from '../shared/format'
+import { labelOf } from '../shared/taxonomy'
 import { actionMessage, useAction } from '../shared/useAction'
 import { SelectionBar, RowCheckbox, useSelection } from '../shared/selection'
-import { labelOf } from '../shared/taxonomy'
 import { Badge, Button, EmptyState, Notice, Panel } from '../../ui/ui'
 import { Block, PageHeader } from '../../ui/page'
 import { IconChevronRight, IconLock, IconLayers } from '../../ui/icons'
@@ -282,6 +282,12 @@ function DefinitionList({ definition }: { definition: PackageDefinition }) {
         <div className="col-span-2">
           <dt className="text-sm text-muted">Submateri</dt>
           <dd className="mt-0.5">{definition.competencyIds.map(labelOf).join(' · ')}</dd>
+        </div>
+      ) : null}
+      {definition.questionIds?.length ? (
+        <div className="col-span-2">
+          <dt className="text-sm text-muted">Roster tetap</dt>
+          <dd className="mt-0.5">{definition.questionIds.length} soal tersusun dalam urutan tetap</dd>
         </div>
       ) : null}
       {definition.difficultyMix ? (

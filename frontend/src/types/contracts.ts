@@ -557,6 +557,8 @@ export type PackageDefinition = {
   kind: 'full_simulation' | 'subtest' | 'submateri'
   test?: Test
   competencyIds?: string[]
+  /** Curated packages may pin an exact roster; order is preserved. */
+  questionIds?: string[]
   itemCount: number
   difficultyMix?: { easy: number; medium: number; hard: number }
   repeatPolicy: 'avoid_answered' | 'allow_repeat'
